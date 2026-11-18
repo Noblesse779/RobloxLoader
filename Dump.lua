@@ -21,6 +21,9 @@ local function notify(text)
     end)
 end
 
+-- ทั้งหมดอยู่ใน main(): พังตรงไหนจะขึ้นแจ้งเตือนบอกบรรทัด ไม่เงียบหาย
+local stage = "เริ่ม"
+local function main()
 if typeof(writefile) ~= "function" then
     notify("ตัวรันนี้ไม่มี writefile เซฟไฟล์ไม่ได้")
     return
@@ -60,6 +63,7 @@ local index = {}
 local function out(line) index[#index + 1] = line end
 
 ---------------------------------------------------------------- ข้อมูลเกม
+stage = "ข้อมูลเกม"
 local placeName = "?"
 pcall(function()
     placeName = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
@@ -71,6 +75,7 @@ out("ผู้เล่นในเซิฟ: " .. #Players:GetPlayers())
 out("")
 
 ---------------------------------------------------------------- รีโมท
+stage = "รีโมท"
 local REMOTE_CLASSES = {
     RemoteEvent = "RE", RemoteFunction = "RF", UnreliableRemoteEvent = "URE",
     BindableEvent = "BE", BindableFunction = "BF",
@@ -98,6 +103,7 @@ for _, r in ipairs(remotes) do out(r) end
 out("")
 
 ---------------------------------------------------------------- ค่าในตัวผู้เล่น
+stage = "ค่าผู้เล่น"
 local function dumpValues(root, depth, prefix)
     for _, child in ipairs(root:GetChildren()) do
         local line = prefix .. child.Name .. " (" .. child.ClassName .. ")"
@@ -131,6 +137,7 @@ end
 out("")
 
 ---------------------------------------------------------------- ปุ่ม E ในแมพ
+stage = "ปุ่ม E"
 local prompts = {}
 for _, inst in ipairs(workspace:GetDescendants()) do
     if inst:IsA("ProximityPrompt") then
@@ -144,6 +151,7 @@ for _, p in ipairs(prompts) do out(p) end
 out("")
 
 ---------------------------------------------------------------- โครงสร้างแมพ
+stage = "โครงสร้างแมพ"
 local function tree(root, depth, prefix)
     local counts, order = {}, {}
     for _, child in ipairs(root:GetChildren()) do
@@ -171,6 +179,7 @@ tree(workspace, CONFIG.workspaceDepth, "")
 out("")
 
 ---------------------------------------------------------------- สคริปต์
+stage = "รวบรวมสคริปต์"
 local ROBLOX_SKIP = {
     "PlayerModule", "RbxCharacterSounds", "ChatScript", "BubbleChat", "PlayerScriptsLoader",
     "ChatServiceRunner", "ClientChatModules", "ChatModules", "CoreGui", "CorePackages",
@@ -224,6 +233,7 @@ if not canDecompile then
     return
 end
 
+stage = "decompile"
 local fileNo, buf, size, failed = 1, {}, 0, 0
 local function flush()
     if #buf == 0 then return end
@@ -241,7 +251,15 @@ for i, s in ipairs(scripts) do
     if hash and hashes[hash] then
         body = "-- (โค้ดเหมือนกับ " .. hashes[hash] .. ")\n"
     else
-        local ok, src = pcall(decompile, s.inst)
+        -- บาง decompile ค้างกับสคริปต์ใหญ่: รอไม่เกิน 10 วิ แล้วข้ามไปตัวถัดไป
+        local ok, src, finished = false, "ค้างเกิน 10 วิ", false
+        task.spawn(function()
+            ok, src = pcall(decompile, s.inst)
+            finished = true
+        end)
+        local waitUntil = os.clock() + 10
+        while not finished and os.clock() < waitUntil do task.wait(0.05) end
+        if not finished then ok, src = false, "ค้างเกิน 10 วิ (ข้าม)" end
         if ok and typeof(src) == "string" then
             body = src
         else
@@ -263,3 +281,10 @@ notify(string.format("เสร็จ! %d สคริปต์ (พลาด %d
 pcall(function()
     if typeof(setclipboard) == "function" then setclipboard(indexText) end
 end)
+end
+
+local ok, err = xpcall(main, debug.traceback)
+if not ok then
+    notify("Dump พังตอน " .. stage .. ": " .. tostring(err):sub(1, 150))
+    warn("[Dump] " .. tostring(err))
+end
