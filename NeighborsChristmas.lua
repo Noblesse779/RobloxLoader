@@ -30,13 +30,18 @@ local cfg = {
     elf = false,       -- จับเอลฟ์ที่ซ่อนอยู่
     allHouses = false, -- รวมบ้านคนอื่น (อาจถูกดึงกลับ)
     goBack = true,     -- เก็บเสร็จกลับจุดเดิม
-    advent = false,    -- รับรางวัลปฏิทินอัตโนมัติ
+    advent = false,
+    daily = false,     -- รับของขวัญรายวัน    -- รับรางวัลปฏิทินอัตโนมัติ
     esp = false,       -- โชว์ตำแหน่งของทั้งหมด
     antiAfk = false,   -- กันหลุดเพราะไม่ขยับ
+    move = "เดิน",     -- วิธีไป: เดิน / ลอย / วาร์ป
+    standDist = 4,     -- ยืนห่างของกี่ studs (ไม่ยืนซ้อน)
+    flySpeed = 30,     -- ความเร็วตอนลอย (studs/วิ)
+    settle = 0.5,      -- รอให้เซิร์ฟเห็นตัวก่อนกด E (วิ)
     delay = 0.35,
     loopWait = 5,
 }
-local stat = { candy = 0, ornament = 0, gift = 0, elf = 0, last = "-", found = 0, advent = "-" }
+local stat = { candy = 0, ornament = 0, gift = 0, elf = 0, last = "-", found = 0, advent = "-", daily = "-" }
 
 local function root()
     local c = LocalPlayer.Character
@@ -140,15 +145,134 @@ local function scan(want, includeAll)
     return list
 end
 
----------------------------------------------------------------- กดปุ่ม E
-local function press(pp)
-    if typeof(fireproximityprompt) == "function" then
-        if pcall(fireproximityprompt, pp) then return end
+---------------------------------------------------------------- เดินไปยืนข้างๆ แล้วกด E
+-- ทำไมเดิมกดไม่ติด: วาร์ปแล้วกดทันที (0.15 วิ) เซิร์ฟยังเห็นตัวเราอยู่ที่เดิม -> ระยะเกินเลยไม่นับ
+-- และยืนซ้อนบนของ = มุมกล้อง/สายตาบัง ปุ่ม E ไม่ขึ้น
+-- แก้: ยืนห่าง ~4 studs บนพื้น หันหน้าเข้าหา รอให้เซิร์ฟเห็นก่อน แล้วค่อยกด + เช็คผลจริง
+local TweenService = game:GetService("TweenService")
+local VIM = game:GetService("VirtualInputManager")
+
+local function charParts()
+    local list = {}
+    if LocalPlayer.Character then table.insert(list, LocalPlayer.Character) end
+    return list
+end
+
+-- หาจุดยืนข้างของ (บนพื้น ห่างประมาณ cfg.standDist)
+local function standSpot(objPos)
+    local r = root()
+    local from = r and r.Position or objPos + Vector3.new(5, 0, 0)
+    local dir = Vector3.new(from.X - objPos.X, 0, from.Z - objPos.Z)
+    if dir.Magnitude < 0.5 then dir = Vector3.new(1, 0, 0) end
+    dir = dir.Unit
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = charParts()
+    local hum = getHum()
+    local lift = (hum and hum.HipHeight or 2) + (r and r.Size.Y / 2 or 1)
+    -- ลองหลายทิศ เอาจุดที่มีพื้น
+    for _, ang in ipairs({ 0, 45, -45, 90, -90, 135, -135, 180 }) do
+        local d = CFrame.Angles(0, math.rad(ang), 0):VectorToWorldSpace(dir)
+        local spot = objPos + d * cfg.standDist
+        local hit = workspace:Raycast(spot + Vector3.new(0, 6, 0), Vector3.new(0, -14, 0), params)
+        if hit and math.abs(hit.Position.Y - objPos.Y) < 8 then
+            return hit.Position + Vector3.new(0, lift, 0)
+        end
     end
-    pcall(function()
+    return objPos + dir * cfg.standDist + Vector3.new(0, 1, 0)
+end
+
+local function faceTo(objPos)
+    local r = root()
+    if r then
+        local p = r.Position
+        r.CFrame = CFrame.lookAt(p, Vector3.new(objPos.X, p.Y, objPos.Z))
+    end
+end
+
+local function tweenTo(pos)
+    local r = root()
+    if not r then return false end
+    local dist = (r.Position - pos).Magnitude
+    local tw = TweenService:Create(r, TweenInfo.new(math.max(dist / cfg.flySpeed, 0.1), Enum.EasingStyle.Linear),
+        { CFrame = CFrame.new(pos) })
+    local hb = game:GetService("RunService").Heartbeat:Connect(function()
+        if r.Parent then r.AssemblyLinearVelocity = Vector3.zero end
+    end)
+    tw:Play()
+    tw.Completed:Wait()
+    hb:Disconnect()
+    return true
+end
+
+local function walkTo(pos)
+    local hum, r = getHum(), root()
+    if not (hum and r) then return false end
+    local t = os.clock() + (r.Position - pos).Magnitude / math.max(hum.WalkSpeed, 8) + 2.5
+    local lastPos, stuck = r.Position, 0
+    hum:MoveTo(pos)
+    while os.clock() < t and alive() do
+        local flat = Vector3.new(r.Position.X - pos.X, 0, r.Position.Z - pos.Z).Magnitude
+        if flat < 2.5 and math.abs(r.Position.Y - pos.Y) < 5 then return true end
+        if (r.Position - lastPos).Magnitude < 0.3 then
+            stuck += 1
+            if stuck == 3 then hum.Jump = true end
+        else
+            stuck = 0
+        end
+        lastPos = r.Position
+        hum:MoveTo(pos)
+        task.wait(0.2)
+    end
+    return false
+end
+
+-- ไปยืนข้างของ
+local function goNear(objPos)
+    if not unseat() then return false end
+    local r = root()
+    if not r then return false end
+    local spot = standSpot(objPos)
+    if (r.Position - spot).Magnitude > 2.5 then
+        r.AssemblyLinearVelocity = Vector3.zero
+        if cfg.move == "เดิน" then
+            if not walkTo(spot) then tweenTo(spot) end -- เดินไม่ถึง (บนหลังคา ฯลฯ) ลอยไปต่อ
+        elseif cfg.move == "ลอย" then
+            tweenTo(spot)
+        else
+            r.CFrame = CFrame.new(spot)
+        end
+    end
+    faceTo(objPos)
+    local hum = getHum()
+    local rr = root()
+    if hum and rr then hum:MoveTo(rr.Position) end -- หยุดเดิน
+    task.wait(cfg.settle) -- รอเซิร์ฟเห็นว่าเรามายืนตรงนี้แล้ว
+    return true
+end
+
+local function pressE(pp)
+    -- 1) ตัวรันส่วนใหญ่มี fireproximityprompt
+    if typeof(fireproximityprompt) == "function" then
+        if pcall(fireproximityprompt, pp, 1) or pcall(fireproximityprompt, pp) then return "fire" end
+    end
+    -- 2) กดผ่าน API ของปุ่ม
+    local ok = pcall(function()
         pp:InputHoldBegin()
-        task.wait((pp.HoldDuration or 0) + 0.05)
+        task.wait((pp.HoldDuration or 0) + 0.1)
         pp:InputHoldEnd()
+    end)
+    if ok then return "hold" end
+    return nil
+end
+
+-- 3) กดปุ่ม E จริงบนคีย์บอร์ด (ใช้ได้เมื่อปุ่ม E ของอันนี้โชว์อยู่บนจอ)
+local function pressKey(pp)
+    local key = pp.KeyboardKeyCode or Enum.KeyCode.E
+    pcall(function()
+        VIM:SendKeyEvent(true, key, false, game)
+        task.wait((pp.HoldDuration or 0) + 0.1)
+        VIM:SendKeyEvent(false, key, false, game)
     end)
 end
 
@@ -157,28 +281,27 @@ local function gone(item)
     return not (pp.Parent and pp.Enabled and pp:IsDescendantOf(workspace))
 end
 
-local function warpTo(pos)
-    local r = root()
-    if not r then return false end
-    if not unseat() then return false end
-    r.AssemblyLinearVelocity = Vector3.zero
-    r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
-    return true
+local function waitResult(item, before, secs)
+    local t = os.clock() + secs
+    while os.clock() < t do
+        if gone(item) or candyCount() > before then return true end
+        task.wait(0.05)
+    end
+    return gone(item) or candyCount() > before
 end
 
 local function collect(item)
-    -- เอลฟ์ขยับได้ อัปเดตตำแหน่งล่าสุดก่อนวาร์ป
-    local pos = posOf(item.obj) or item.pos
-    if not warpTo(pos) then return false end
-    task.wait(0.15)
     local before = candyCount()
-    for _ = 1, 3 do
+    for attempt = 1, 3 do
         if gone(item) then break end
-        if item.kind == "elf" then warpTo(posOf(item.obj) or pos) end
-        press(item.prompt)
-        local t = os.clock() + 0.8
-        while os.clock() < t and not gone(item) and candyCount() == before do task.wait(0.05) end
-        if gone(item) or candyCount() > before then break end
+        local pos = posOf(item.obj) or item.pos -- เอลฟ์ขยับได้ เอาตำแหน่งล่าสุด
+        if attempt == 1 or (root() and (root().Position - pos).Magnitude > item.prompt.MaxActivationDistance - 2) then
+            if not goNear(pos) then return false end
+        end
+        pressE(item.prompt)
+        if waitResult(item, before, 1.2) then break end
+        pressKey(item.prompt)
+        if waitResult(item, before, 1.2) then break end
     end
     local ok = gone(item) or candyCount() > before
     if ok then stat[item.kind] += 1 end
@@ -211,7 +334,16 @@ local function sweep()
     end
     if cfg.goBack and back then
         local r2 = root()
-        if r2 then unseat(); r2.AssemblyLinearVelocity = Vector3.zero; r2.CFrame = back end
+        if r2 then
+            unseat()
+            if cfg.move == "เดิน" then
+                if not walkTo(back.Position) then tweenTo(back.Position) end
+            elseif cfg.move == "ลอย" then
+                tweenTo(back.Position)
+            else
+                r2.AssemblyLinearVelocity = Vector3.zero; r2.CFrame = back
+            end
+        end
     end
     stat.last = ("รอบล่าสุด: ได้ %d/%d"):format(ok, #list)
     busy = false
@@ -257,6 +389,51 @@ task.spawn(function()
     while alive() do
         if cfg.advent then pcall(claimAdvent) end
         local t = os.clock() + 30
+        while alive() and os.clock() < t do task.wait(0.5) end
+    end
+end)
+
+---------------------------------------------------------------- ของขวัญรายวัน (Collect Gift)
+-- จุดรับติดแท็ก "ChristmasGiftCollectionPoint" ปุ่ม "Collect Gift" รับได้ทุก 24 ชม.
+-- (LocalPlayer "LastChristmasPresent" = เวลาที่รับล่าสุด) ส่ง Network "GetChristmasPresent"
+local CollectionService = game:GetService("CollectionService")
+local function dailyReady()
+    return os.time() - (tonumber(LocalPlayer:GetAttribute("LastChristmasPresent")) or 0) >= 86400
+end
+local function claimDaily()
+    if not dailyReady() then stat.daily = "รับแล้ว รอ 24 ชม."; return end
+    for _, point in ipairs(CollectionService:GetTagged("ChristmasGiftCollectionPoint")) do
+        if point:IsDescendantOf(workspace) then
+            local pp
+            for _, d in ipairs(point:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.ActionText == "Collect Gift" then pp = d break end
+            end
+            local pos = posOf(point)
+            if pp and pos then
+                local r = root()
+                local back = r and r.CFrame
+                goNear(pos)
+                pressE(pp)
+                task.wait(1.2)
+                if dailyReady() then pressKey(pp); task.wait(1.2) end
+                stat.daily = dailyReady() and "กดแล้วแต่ยังไม่ได้" or "รับแล้ว ✓"
+                if cfg.goBack and back and root() then tweenTo(back.Position) end
+                return
+            end
+        end
+    end
+    stat.daily = "ไม่เจอจุดรับในแมพนี้"
+end
+
+task.spawn(function()
+    while alive() do
+        if cfg.daily then
+            while busy do task.wait(0.2) end
+            busy = true
+            pcall(claimDaily)
+            busy = false
+        end
+        local t = os.clock() + 60
         while alive() and os.clock() < t do task.wait(0.5) end
     end
 end)
@@ -403,6 +580,21 @@ tog(s1, "XElf", "🧝 จับเอลฟ์ที่ซ่อน", "Hidden El
 local s2 = Tabs.farm:AddSection("ตั้งค่า")
 tog(s2, "XAll", "รวมบ้านคนอื่นด้วย", "ปิด = เฉพาะบ้านเรา • เปิดแล้วเกมอาจดึงตัวกลับบ้าน", "allHouses")
 tog(s2, "XBack", "เก็บเสร็จกลับจุดเดิม", "", "goBack")
+s2:AddDropdown("XMove", {
+    Title = "วิธีไป",
+    Description = "เดิน = ปลอดภัยสุด (ไปไม่ถึงจะลอยต่อ) • ลอย = ค่อยๆ ลอยไป • วาร์ป = เร็วแต่เสี่ยงโดนดึงกลับ",
+    Values = { "เดิน", "ลอย", "วาร์ป" },
+    Multi = false,
+    Default = 1,
+}):OnChanged(function(v) cfg.move = v end)
+s2:AddSlider("XStand", {
+    Title = "ยืนห่างของ (studs)", Description = "ยืนข้างๆ ไม่ซ้อน ปุ่ม E กดได้ไม่เกิน ~13",
+    Default = cfg.standDist, Min = 2, Max = 10, Rounding = 0,
+}):OnChanged(function(v) cfg.standDist = v end)
+s2:AddSlider("XSettle", {
+    Title = "รอก่อนกด E (วิ)", Description = "ถ้ายังกดไม่ติด เพิ่มค่านี้ (เน็ตช้าต้องรอนานขึ้น)",
+    Default = cfg.settle, Min = 0.2, Max = 2, Rounding = 1,
+}):OnChanged(function(v) cfg.settle = v end)
 s2:AddSlider("XDelay", {
     Title = "พักระหว่างแต่ละอัน (วิ)", Default = cfg.delay, Min = 0.1, Max = 2, Rounding = 2,
 }):OnChanged(function(v) cfg.delay = v end)
@@ -422,6 +614,10 @@ s2:AddButton({ Title = "ลุกจากเก้าอี้", Callback = fun
 local statusPara = Tabs.farm:AddParagraph({ Title = "สถานะ", Content = "-" })
 
 local s3 = Tabs.other:AddSection("ปฏิทิน / ตัวช่วย")
+tog(s3, "XDaily", "🎁 รับของขวัญรายวัน", "จุด Collect Gift รับได้ทุก 24 ชม.", "daily")
+s3:AddButton({ Title = "🎁 รับของขวัญรายวันตอนนี้", Callback = function()
+    task.spawn(function() while busy do task.wait(0.2) end busy = true pcall(claimDaily) busy = false end)
+end })
 tog(s3, "XAdvent", "📅 รับรางวัลปฏิทินอัตโนมัติ", "รับวันละครั้งตามที่เกมให้", "advent")
 s3:AddButton({ Title = "📅 รับปฏิทินตอนนี้", Callback = function() task.spawn(claimAdvent) end })
 tog(s3, "XEsp", "👁 ESP โชว์ของทุกบ้าน", "กรอบสี + ระยะ ของแคนดี้/ของประดับ/ของขวัญ/เอลฟ์", "esp")
@@ -443,9 +639,9 @@ task.spawn(function()
         pcall(function()
             local h = myHouse()
             local hum = getHum()
-            statusPara:SetDesc(("แคนดี้: %d  •  บ้าน: %s%s\nได้แล้ว 🍬%d 🎄%d 🎁%d 🧝%d  •  เจอ %d\n%s\nปฏิทิน: %s"):format(
+            statusPara:SetDesc(("แคนดี้: %d  •  บ้าน: %s%s\nได้แล้ว 🍬%d 🎄%d 🎁%d 🧝%d  •  เจอ %d\n%s\nปฏิทิน: %s  •  รายวัน: %s"):format(
                 candyCount(), h and h.Name or "-", (hum and hum.SeatPart) and "  •  (นั่งอยู่)" or "",
-                stat.candy, stat.ornament, stat.gift, stat.elf, stat.found, stat.last, stat.advent))
+                stat.candy, stat.ornament, stat.gift, stat.elf, stat.found, stat.last, stat.advent, stat.daily))
         end)
         task.wait(0.5)
     end
