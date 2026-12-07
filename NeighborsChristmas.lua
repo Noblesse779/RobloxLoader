@@ -9,6 +9,8 @@
 --     (วันนี้ = workspace:GetAttribute("AdventDay"), ที่รับแล้ว = LocalPlayer "AdventClaims")
 --   ClientAntiCheat: ออกนอกเขตบ้านที่อยู่ (CurrentInternalMap) จะถูกดึงกลับ
 --     -> ค่าเริ่มต้นเก็บเฉพาะบ้านของเรา
+--   เข้าบ้านแล้วเกมสุ่มให้นั่งเก้าอี้ -> ลุกก่อนทุกครั้ง (Sit=false + ลบ SeatWeld) ไม่งั้นวาร์ปไม่ไป
+--   หน้าต่างใช้ Fluent (dawid-scripts) เหมือนสคริปต์อื่นใน repo
 -- ทุกฟังก์ชันเริ่มที่ "ปิด"
 
 local Players = game:GetService("Players")
@@ -40,6 +42,33 @@ local function root()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart")
 end
+local function getHum()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+
+-- เข้าบ้าน/สุ่มห้องแล้วตัวจะนั่งเก้าอี้อยู่ ต้องลุกก่อน ไม่งั้นวาร์ปแล้วเก้าอี้ดึงตัวกลับ
+local function unseat()
+    local hum = getHum()
+    if not hum or not (hum.SeatPart or hum.Sit) then return true end
+    for _ = 1, 3 do
+        local seat = hum.SeatPart
+        hum.Sit = false
+        hum.Jump = true
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+        if seat then
+            for _, w in ipairs(seat:GetChildren()) do
+                if w:IsA("JointInstance") and w.Name == "SeatWeld" then pcall(w.Destroy, w) end
+            end
+        end
+        local t = os.clock() + 0.6
+        while hum.SeatPart and os.clock() < t do task.wait(0.05) end
+        if not hum.SeatPart then break end
+    end
+    task.wait(0.15)
+    return hum.SeatPart == nil
+end
+
 local function candyCount() return tonumber(LocalPlayer:GetAttribute("CandyCane")) or 0 end
 
 ---------------------------------------------------------------- หาบ้าน / ของ
@@ -131,6 +160,7 @@ end
 local function warpTo(pos)
     local r = root()
     if not r then return false end
+    if not unseat() then return false end
     r.AssemblyLinearVelocity = Vector3.zero
     r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
     return true
@@ -168,6 +198,7 @@ local function sweep()
         busy = false
         return
     end
+    unseat()
     local r = root()
     local back = r and r.CFrame
     local ok = 0
@@ -180,7 +211,7 @@ local function sweep()
     end
     if cfg.goBack and back then
         local r2 = root()
-        if r2 then r2.AssemblyLinearVelocity = Vector3.zero; r2.CFrame = back end
+        if r2 then unseat(); r2.AssemblyLinearVelocity = Vector3.zero; r2.CFrame = back end
     end
     stat.last = ("รอบล่าสุด: ได้ %d/%d"):format(ok, #list)
     busy = false
@@ -310,164 +341,113 @@ task.spawn(function()
     espFolder:Destroy()
 end)
 
----------------------------------------------------------------- หน้าต่าง
-local old = guiParent:FindFirstChild("XmasHubUI")
-if old then old:Destroy() end
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "XmasHubUI"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = guiParent
-
-local W, ROW = 260, 32
-local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(W, 40)
-frame.Position = UDim2.new(0, 20, 0.5, -230)
-frame.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.Draggable = true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -76, 0, 30)
-title.Position = UDim2.fromOffset(12, 4)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.GothamBold
-title.TextSize = 15
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = Color3.fromRGB(255, 120, 120)
-title.Text = "🎄 Neighbors คริสต์มาส"
-title.Parent = frame
-
-local function smallBtn(x, txt)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(26, 26)
-    b.Position = UDim2.new(1, x, 0, 6)
-    b.BackgroundColor3 = Color3.fromRGB(45, 48, 58)
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.GothamBold
-    b.Text = txt
-    b.Parent = frame
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    return b
-end
-local close = smallBtn(-32, "✕")
-local mini = smallBtn(-62, "–")
-
-local body = Instance.new("Frame")
-body.BackgroundTransparency = 1
-body.Position = UDim2.fromOffset(0, 38)
-body.Size = UDim2.new(1, 0, 0, 0)
-body.Parent = frame
-
-local y = 0
-local function section(text)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -24, 0, 20)
-    l.Position = UDim2.fromOffset(12, y)
-    l.BackgroundTransparency = 1
-    l.Font = Enum.Font.GothamBold
-    l.TextSize = 12
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.TextColor3 = Color3.fromRGB(140, 150, 170)
-    l.Text = text
-    l.Parent = body
-    y += 22
-end
-
-local function toggle(text, key)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -24, 0, ROW - 4)
-    b.Position = UDim2.fromOffset(12, y)
-    b.Font = Enum.Font.Gotham
-    b.TextSize = 13
-    b.TextXAlignment = Enum.TextXAlignment.Left
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Parent = body
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
-    local pad = Instance.new("UIPadding", b); pad.PaddingLeft = UDim.new(0, 8)
-    local function paint()
-        b.Text = (cfg[key] and "✅ " or "⬜ ") .. text
-        b.BackgroundColor3 = cfg[key] and Color3.fromRGB(40, 110, 70) or Color3.fromRGB(45, 48, 58)
+---------------------------------------------------------------- หน้าต่าง (Fluent แบบเดียวกับสคริปต์อื่น)
+local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
+local FLUENT_CACHE = "AutoFish/fluent.lua" -- ใช้ไฟล์เดียวกับตัวอื่น
+local function loadFluent(useCache)
+    local canCache = typeof(readfile) == "function" and typeof(writefile) == "function"
+        and typeof(isfile) == "function"
+    local source
+    if useCache and canCache and isfile(FLUENT_CACHE) then
+        source = readfile(FLUENT_CACHE)
+    else
+        source = game:HttpGet(FLUENT_URL)
+        if canCache then
+            pcall(function()
+                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("AutoFish")) then
+                    makefolder("AutoFish")
+                end
+                writefile(FLUENT_CACHE, source)
+            end)
+        end
     end
-    b.MouseButton1Click:Connect(function() cfg[key] = not cfg[key]; paint() end)
-    paint()
-    y += ROW
+    return loadstring(source)()
 end
 
-local function button(text, color, fn)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, -24, 0, ROW - 4)
-    b.Position = UDim2.fromOffset(12, y)
-    b.BackgroundColor3 = color
-    b.TextColor3 = Color3.new(1, 1, 1)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 13
-    b.Text = text
-    b.Parent = body
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
-    b.MouseButton1Click:Connect(function() task.spawn(fn) end)
-    y += ROW
+local ok, Fluent = pcall(loadFluent, true)
+if not ok or typeof(Fluent) ~= "table" then ok, Fluent = pcall(loadFluent, false) end
+if not ok or typeof(Fluent) ~= "table" then
+    warn("[Xmas] โหลดหน้าต่างไม่ได้: " .. tostring(Fluent))
+    return
+end
+if env.XmasFluent then pcall(function() env.XmasFluent:Destroy() end) end
+env.XmasFluent = Fluent
+
+local Window = Fluent:CreateWindow({
+    Title = "Neighbors คริสต์มาส",
+    SubTitle = "เก็บแคนดี้ • ของประดับ • เอลฟ์",
+    TabWidth = 150,
+    Size = UDim2.fromOffset(560, 400),
+    Acrylic = false,
+    Theme = "Darker",
+    MinimizeKey = Enum.KeyCode.H,
+})
+local Tabs = {
+    farm = Window:AddTab({ Title = "เก็บของ", Icon = "gift" }),
+    other = Window:AddTab({ Title = "อื่นๆ", Icon = "settings" }),
+}
+
+local function tog(sec, id, title, desc, key)
+    sec:AddToggle(id, { Title = title, Description = desc, Default = cfg[key] }):OnChanged(function(v)
+        cfg[key] = v
+    end)
 end
 
-section("เก็บอัตโนมัติ (วาร์ป)")
-toggle("🍬 เก็บแคนดี้เคน", "candy")
-toggle("🎄 เก็บของประดับ", "ornament")
-toggle("🎁 เปิดของขวัญ", "gift")
-toggle("🧝 จับเอลฟ์ที่ซ่อน", "elf")
-toggle("รวมบ้านคนอื่นด้วย (อาจไม่ได้)", "allHouses")
-toggle("เก็บเสร็จกลับจุดเดิม", "goBack")
-button("เก็บรอบเดียวตอนนี้ (ทุกอย่าง)", Color3.fromRGB(70, 90, 160), function()
-    local saved = { cfg.candy, cfg.ornament, cfg.gift, cfg.elf }
-    cfg.candy, cfg.ornament, cfg.gift, cfg.elf = true, true, true, true
-    while busy do task.wait(0.1) end
-    pcall(sweep)
-    cfg.candy, cfg.ornament, cfg.gift, cfg.elf = saved[1], saved[2], saved[3], saved[4]
-end)
-section("อื่นๆ")
-toggle("📅 รับรางวัลปฏิทินอัตโนมัติ", "advent")
-button("📅 รับปฏิทินตอนนี้", Color3.fromRGB(70, 90, 160), function() pcall(claimAdvent) end)
-toggle("👁 ESP โชว์ของทุกบ้าน", "esp")
-toggle("💤 กันหลุด AFK", "antiAfk")
+local s1 = Tabs.farm:AddSection("เก็บอัตโนมัติ (วาร์ปไปกด E ให้)")
+tog(s1, "XCandy", "🍬 เก็บแคนดี้เคน", "วาร์ปไปเก็บแคนดี้รอบบ้าน วนเช็คทุก 5 วิ", "candy")
+tog(s1, "XOrn", "🎄 เก็บของประดับ", "Ornament ที่ซ่อนอยู่รอบบ้าน", "ornament")
+tog(s1, "XGift", "🎁 เปิดของขวัญ", "กล่อง Present (Open Gift)", "gift")
+tog(s1, "XElf", "🧝 จับเอลฟ์ที่ซ่อน", "Hidden Elves (Catch the elf)", "elf")
 
-local info = Instance.new("TextLabel")
-info.Size = UDim2.new(1, -24, 0, 66)
-info.Position = UDim2.fromOffset(12, y + 2)
-info.BackgroundTransparency = 1
-info.Font = Enum.Font.Gotham
-info.TextSize = 12
-info.TextWrapped = true
-info.TextXAlignment = Enum.TextXAlignment.Left
-info.TextYAlignment = Enum.TextYAlignment.Top
-info.TextColor3 = Color3.fromRGB(190, 196, 210)
-info.Parent = body
-y += 70
+local s2 = Tabs.farm:AddSection("ตั้งค่า")
+tog(s2, "XAll", "รวมบ้านคนอื่นด้วย", "ปิด = เฉพาะบ้านเรา • เปิดแล้วเกมอาจดึงตัวกลับบ้าน", "allHouses")
+tog(s2, "XBack", "เก็บเสร็จกลับจุดเดิม", "", "goBack")
+s2:AddSlider("XDelay", {
+    Title = "พักระหว่างแต่ละอัน (วิ)", Default = cfg.delay, Min = 0.1, Max = 2, Rounding = 2,
+}):OnChanged(function(v) cfg.delay = v end)
+s2:AddButton({
+    Title = "เก็บรอบเดียวตอนนี้ (ทุกอย่าง)",
+    Callback = function()
+        task.spawn(function()
+            local saved = { cfg.candy, cfg.ornament, cfg.gift, cfg.elf }
+            cfg.candy, cfg.ornament, cfg.gift, cfg.elf = true, true, true, true
+            while busy do task.wait(0.1) end
+            pcall(sweep)
+            cfg.candy, cfg.ornament, cfg.gift, cfg.elf = saved[1], saved[2], saved[3], saved[4]
+        end)
+    end,
+})
+s2:AddButton({ Title = "ลุกจากเก้าอี้", Callback = function() task.spawn(unseat) end })
+local statusPara = Tabs.farm:AddParagraph({ Title = "สถานะ", Content = "-" })
 
-body.Size = UDim2.new(1, 0, 0, y)
-local FULL = 38 + y + 6
-frame.Size = UDim2.fromOffset(W, FULL)
+local s3 = Tabs.other:AddSection("ปฏิทิน / ตัวช่วย")
+tog(s3, "XAdvent", "📅 รับรางวัลปฏิทินอัตโนมัติ", "รับวันละครั้งตามที่เกมให้", "advent")
+s3:AddButton({ Title = "📅 รับปฏิทินตอนนี้", Callback = function() task.spawn(claimAdvent) end })
+tog(s3, "XEsp", "👁 ESP โชว์ของทุกบ้าน", "กรอบสี + ระยะ ของแคนดี้/ของประดับ/ของขวัญ/เอลฟ์", "esp")
+tog(s3, "XAfk", "💤 กันหลุด AFK", "", "antiAfk")
+s3:AddButton({
+    Title = "ปิดสคริปต์",
+    Description = "หยุดทุกอย่างและปิดหน้าต่าง",
+    Callback = function()
+        env.XmasRun = (env.XmasRun or 0) + 1
+        pcall(function() Fluent:Destroy() end)
+    end,
+})
 
-local minimized = false
-mini.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    body.Visible = not minimized
-    frame.Size = UDim2.fromOffset(W, minimized and 40 or FULL)
-end)
-close.MouseButton1Click:Connect(function()
-    env.XmasRun = (env.XmasRun or 0) + 1
-    gui:Destroy()
-end)
+Window:SelectTab(1)
+Fluent:Notify({ Title = "Neighbors คริสต์มาส", Content = "โหลดแล้ว • กด H ซ่อน/โชว์หน้าต่าง", Duration = 5 })
 
 task.spawn(function()
-    while alive() and gui.Parent do
-        local h = myHouse()
-        info.Text = ("แคนดี้: %d | บ้าน: %s\nได้: 🍬%d 🎄%d 🎁%d 🧝%d • เจอ %d\n%s\nปฏิทิน: %s"):format(
-            candyCount(), h and h.Name or "-", stat.candy, stat.ornament, stat.gift, stat.elf,
-            stat.found, stat.last, stat.advent)
+    while alive() and not Fluent.Unloaded do
+        pcall(function()
+            local h = myHouse()
+            local hum = getHum()
+            statusPara:SetDesc(("แคนดี้: %d  •  บ้าน: %s%s\nได้แล้ว 🍬%d 🎄%d 🎁%d 🧝%d  •  เจอ %d\n%s\nปฏิทิน: %s"):format(
+                candyCount(), h and h.Name or "-", (hum and hum.SeatPart) and "  •  (นั่งอยู่)" or "",
+                stat.candy, stat.ornament, stat.gift, stat.elf, stat.found, stat.last, stat.advent))
+        end)
         task.wait(0.5)
     end
-    if gui.Parent then gui:Destroy() end
+    if alive() then env.XmasRun += 1 end
 end)
