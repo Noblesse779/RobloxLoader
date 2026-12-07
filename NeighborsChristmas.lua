@@ -42,7 +42,7 @@ local cfg = {
     delay = 0.35,
     loopWait = 5,
 }
-local stat = { candy = 0, ornament = 0, gift = 0, elf = 0, last = "-", found = 0, advent = "-", daily = "-" }
+local stat = { candy = 0, ornament = 0, gift = 0, elf = 0, last = "-", found = 0, advent = "-", daily = "-", method = "-" }
 
 local function root()
     local c = LocalPlayer.Character
@@ -102,7 +102,7 @@ local function kindOf(pp)
     local obj = pp.Parent
     local name = obj and obj.Name or ""
     local act = pp.ActionText or ""
-    if act == "Catch the elf" or name == "HidingElf" then return "elf", obj end
+    if act == "Catch the elf" or name == "HidingElf" or name == "Elf" then return "elf", obj end
     if name == "CandyCane" then return "candy", obj end
     if name:sub(1, 8) == "Ornament" then return "ornament", obj end
     if name == "Present" or act == "Open Gift" then return "gift", obj end
@@ -252,34 +252,33 @@ local function goNear(objPos)
     return true
 end
 
-local function pressE(pp)
-    -- 1) ตัวรันส่วนใหญ่มี fireproximityprompt
-    if typeof(fireproximityprompt) == "function" then
-        if pcall(fireproximityprompt, pp, 1) or pcall(fireproximityprompt, pp) then return "fire" end
+-- ทำให้ปุ่มนี้เป็น "ปุ่มที่โชว์อยู่" ปุ่มเดียว: ปิดปุ่มอื่นที่อยู่ใกล้ๆ ชั่วคราว (เฉพาะเครื่องเรา)
+-- ไม่งั้นถ้ามีหลายปุ่มใกล้กัน (ของขวัญ+แคนดี้+ป้าย) ปุ่ม E จะไปกดอันอื่น
+local function focusPrompt(pp)
+    local restore = {}
+    local r = root()
+    pcall(function() pp.RequiresLineOfSight = false end)
+    if r then
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d ~= pp and d:IsA("ProximityPrompt") and d.Enabled then
+                local pos = posOf(d.Parent)
+                if pos and (pos - r.Position).Magnitude < 25 then
+                    d.Enabled = false
+                    table.insert(restore, d)
+                end
+            end
+        end
     end
-    -- 2) กดผ่าน API ของปุ่ม
-    local ok = pcall(function()
-        pp:InputHoldBegin()
-        task.wait((pp.HoldDuration or 0) + 0.1)
-        pp:InputHoldEnd()
-    end)
-    if ok then return "hold" end
-    return nil
-end
-
--- 3) กดปุ่ม E จริงบนคีย์บอร์ด (ใช้ได้เมื่อปุ่ม E ของอันนี้โชว์อยู่บนจอ)
-local function pressKey(pp)
-    local key = pp.KeyboardKeyCode or Enum.KeyCode.E
-    pcall(function()
-        VIM:SendKeyEvent(true, key, false, game)
-        task.wait((pp.HoldDuration or 0) + 0.1)
-        VIM:SendKeyEvent(false, key, false, game)
-    end)
+    return function()
+        for _, d in ipairs(restore) do if d.Parent then d.Enabled = true end end
+    end
 end
 
 local function gone(item)
     local pp = item.prompt
-    return not (pp.Parent and pp.Enabled and pp:IsDescendantOf(workspace))
+    local obj = pp.Parent
+    if obj and obj:GetAttribute("ClaimedBy") then return true end -- ของขวัญที่เปิดแล้ว
+    return not (obj and pp.Enabled and pp:IsDescendantOf(workspace))
 end
 
 local function waitResult(item, before, secs)
@@ -291,21 +290,68 @@ local function waitResult(item, before, secs)
     return gone(item) or candyCount() > before
 end
 
+-- กด E 3 วิธี ลองทีละวิธี เช็คผลจริงทุกครั้ง
+local METHODS = {
+    { name = "fire", fn = function(pp)
+        if typeof(fireproximityprompt) ~= "function" then return false end
+        return pcall(fireproximityprompt, pp, 1) or pcall(fireproximityprompt, pp)
+    end },
+    { name = "hold", fn = function(pp)
+        return pcall(function()
+            pp:InputHoldBegin()
+            task.wait((pp.HoldDuration or 0) + 0.15)
+            pp:InputHoldEnd()
+        end)
+    end },
+    { name = "คีย์ E", fn = function(pp)
+        local key = pp.KeyboardKeyCode or Enum.KeyCode.E
+        return pcall(function()
+            VIM:SendKeyEvent(true, key, false, game)
+            task.wait((pp.HoldDuration or 0) + 0.15)
+            VIM:SendKeyEvent(false, key, false, game)
+        end)
+    end },
+}
+local goodMethod -- วิธีที่เคยได้ผล ใช้ก่อนรอบหน้า
+
+local function pressAll(item, before)
+    local order = {}
+    if goodMethod then table.insert(order, goodMethod) end
+    for _, m in ipairs(METHODS) do if m ~= goodMethod then table.insert(order, m) end end
+    local unfocus = focusPrompt(item.prompt)
+    local ok = false
+    for _, m in ipairs(order) do
+        if gone(item) then ok = true break end
+        if m.fn(item.prompt) and waitResult(item, before, 1.2) then
+            goodMethod = m
+            stat.method = m.name
+            ok = true
+            break
+        end
+    end
+    unfocus()
+    return ok
+end
+
+-- ใช้กับของขวัญรายวัน
+local function pressE(pp)
+    local fake = { prompt = pp }
+    return pressAll(fake, candyCount())
+end
+
 local function collect(item)
     local before = candyCount()
-    for attempt = 1, 3 do
+    for attempt = 1, 2 do
         if gone(item) then break end
         local pos = posOf(item.obj) or item.pos -- เอลฟ์ขยับได้ เอาตำแหน่งล่าสุด
-        if attempt == 1 or (root() and (root().Position - pos).Magnitude > item.prompt.MaxActivationDistance - 2) then
+        local r = root()
+        if attempt == 1 or not r or (r.Position - pos).Magnitude > item.prompt.MaxActivationDistance - 2 then
             if not goNear(pos) then return false end
         end
-        pressE(item.prompt)
-        if waitResult(item, before, 1.2) then break end
-        pressKey(item.prompt)
-        if waitResult(item, before, 1.2) then break end
+        if pressAll(item, before) then break end
     end
     local ok = gone(item) or candyCount() > before
-    if ok then stat[item.kind] += 1 end
+    if ok then stat[item.kind] += 1 else stat.method = "กดไม่ติดทุกวิธี" end
     return ok
 end
 
@@ -352,7 +398,7 @@ end
 
 task.spawn(function()
     while alive() do
-        pcall(sweep)
+        local okS, errS = pcall(sweep); if not okS then busy = false; stat.last = "ผิดพลาด: " .. tostring(errS) end
         local t = os.clock() + cfg.loopWait
         while alive() and os.clock() < t do task.wait(0.25) end
     end
@@ -415,8 +461,7 @@ local function claimDaily()
                 local back = r and r.CFrame
                 goNear(pos)
                 pressE(pp)
-                task.wait(1.2)
-                if dailyReady() then pressKey(pp); task.wait(1.2) end
+                task.wait(0.5)
                 stat.daily = dailyReady() and "กดแล้วแต่ยังไม่ได้" or "รับแล้ว ✓"
                 if cfg.goBack and back and root() then tweenTo(back.Position) end
                 return
@@ -648,7 +693,7 @@ s2:AddButton({
             local saved = { cfg.candy, cfg.ornament, cfg.gift, cfg.elf }
             cfg.candy, cfg.ornament, cfg.gift, cfg.elf = true, true, true, true
             while busy do task.wait(0.1) end
-            pcall(sweep)
+            local okS, errS = pcall(sweep); if not okS then busy = false; stat.last = "ผิดพลาด: " .. tostring(errS) end
             cfg.candy, cfg.ornament, cfg.gift, cfg.elf = saved[1], saved[2], saved[3], saved[4]
         end)
     end,
@@ -683,9 +728,9 @@ task.spawn(function()
         pcall(function()
             local h = myHouse()
             local hum = getHum()
-            statusPara:SetDesc(("แคนดี้: %d  •  บ้าน: %s%s\nได้แล้ว 🍬%d 🎄%d 🎁%d 🧝%d  •  เจอ %d\n%s\nปฏิทิน: %s  •  รายวัน: %s"):format(
+            statusPara:SetDesc(("แคนดี้: %d  •  บ้าน: %s%s\nได้แล้ว 🍬%d 🎄%d 🎁%d 🧝%d  •  เจอ %d\n%s\nวิธีกด E: %s\nปฏิทิน: %s  •  รายวัน: %s"):format(
                 candyCount(), h and h.Name or "-", (hum and hum.SeatPart) and "  •  (นั่งอยู่)" or "",
-                stat.candy, stat.ornament, stat.gift, stat.elf, stat.found, stat.last, stat.advent, stat.daily))
+                stat.candy, stat.ornament, stat.gift, stat.elf, stat.found, stat.last, stat.method, stat.advent, stat.daily))
         end)
         task.wait(0.5)
     end
