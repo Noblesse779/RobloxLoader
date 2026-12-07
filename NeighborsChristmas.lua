@@ -33,6 +33,7 @@ local cfg = {
     advent = false,
     daily = false,     -- รับของขวัญรายวัน    -- รับรางวัลปฏิทินอัตโนมัติ
     esp = false,       -- โชว์ตำแหน่งของทั้งหมด
+    espSnow = false,   -- โชว์กองหิมะ (Take Snowball)
     antiAfk = false,   -- กันหลุดเพราะไม่ขยับ
     move = "เดิน",     -- วิธีไป: เดิน / ลอย / วาร์ป
     standDist = 4,     -- ยืนห่างของกี่ studs (ไม่ยืนซ้อน)
@@ -454,8 +455,9 @@ local COLORS = {
     ornament = Color3.fromRGB(255, 210, 70),
     gift = Color3.fromRGB(90, 200, 255),
     elf = Color3.fromRGB(90, 255, 120),
+    snow = Color3.fromRGB(235, 245, 255),
 }
-local LABEL = { candy = "🍬 แคนดี้", ornament = "🎄 ของประดับ", gift = "🎁 ของขวัญ", elf = "🧝 เอลฟ์" }
+local LABEL = { candy = "🍬 แคนดี้", ornament = "🎄 ของประดับ", gift = "🎁 ของขวัญ", elf = "🧝 เอลฟ์", snow = "❄️ กองหิมะ" }
 local espFolder = Instance.new("Folder")
 espFolder.Name = "XmasESP"
 espFolder.Parent = guiParent
@@ -467,9 +469,49 @@ local function clearEsp()
     end
 end
 
+-- กองหิมะ: ปุ่ม "Take Snowball" (กองติดแท็ก "Snowballs") อยู่ในป้อมหิมะ ไม่ได้อยู่ใน Places
+-- สแกนทั้งแมพครั้งเดียว แล้วฟังของที่เกิดใหม่
+local snowPrompts = {}
+local function trackSnow(d)
+    if d:IsA("ProximityPrompt") and (d.ActionText == "Take Snowball"
+        or (d.Parent and d.Parent:HasTag("Snowballs"))) then
+        snowPrompts[d] = true
+    end
+end
+task.spawn(function()
+    for _, d in ipairs(workspace:GetDescendants()) do trackSnow(d) end
+    for _, inst in ipairs(CollectionService:GetTagged("Snowballs")) do
+        local pp = inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if pp then snowPrompts[pp] = true end
+    end
+end)
+local snowConn = workspace.DescendantAdded:Connect(function(d)
+    if alive() then trackSnow(d) end
+end)
+
+local function snowList()
+    local list = {}
+    for pp in pairs(snowPrompts) do
+        if not pp:IsDescendantOf(workspace) then
+            snowPrompts[pp] = nil
+        else
+            local obj = pp.Parent
+            local pos = posOf(obj)
+            -- ข้ามต้นแบบที่ซ่อนไว้ใต้แมพ (y ต่ำมาก)
+            if pos and pos.Y > -500 then
+                table.insert(list, { prompt = pp, pos = pos, kind = "snow", obj = obj })
+            end
+        end
+    end
+    return list
+end
+
 local function updateEsp()
-    if not cfg.esp then clearEsp(); return end
-    local list = scan({ candy = true, ornament = true, gift = true, elf = true }, true)
+    if not (cfg.esp or cfg.espSnow) then clearEsp(); return end
+    local list = cfg.esp and scan({ candy = true, ornament = true, gift = true, elf = true }, true) or {}
+    if cfg.espSnow then
+        for _, it in ipairs(snowList()) do table.insert(list, it) end
+    end
     local seen = {}
     local r = root()
     for _, item in ipairs(list) do
@@ -500,7 +542,7 @@ local function updateEsp()
             e = { hl = hl, bb = bb, t = t }
             espMap[item.prompt] = e
         end
-        local mineTxt = item.house == myHouse() and "" or (" [" .. item.house.Name .. "]")
+        local mineTxt = (not item.house or item.house == myHouse()) and "" or (" [" .. item.house.Name .. "]")
         local dist = r and math.floor((item.pos - r.Position).Magnitude) or 0
         e.t.Text = ("%s %dm%s"):format(LABEL[item.kind], dist, mineTxt)
     end
@@ -515,6 +557,7 @@ task.spawn(function()
         task.wait(1)
     end
     clearEsp()
+    snowConn:Disconnect()
     espFolder:Destroy()
 end)
 
@@ -621,6 +664,7 @@ end })
 tog(s3, "XAdvent", "📅 รับรางวัลปฏิทินอัตโนมัติ", "รับวันละครั้งตามที่เกมให้", "advent")
 s3:AddButton({ Title = "📅 รับปฏิทินตอนนี้", Callback = function() task.spawn(claimAdvent) end })
 tog(s3, "XEsp", "👁 ESP โชว์ของทุกบ้าน", "กรอบสี + ระยะ ของแคนดี้/ของประดับ/ของขวัญ/เอลฟ์", "esp")
+tog(s3, "XEspSnow", "❄️ ESP กองหิมะ", "โชว์กองหิมะ (Take Snowball) ทั้งแมพ สีขาว + ระยะ", "espSnow")
 tog(s3, "XAfk", "💤 กันหลุด AFK", "", "antiAfk")
 s3:AddButton({
     Title = "ปิดสคริปต์",
