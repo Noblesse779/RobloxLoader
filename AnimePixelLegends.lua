@@ -19,7 +19,6 @@
 --   Tavern  : Func("Tavern"):InvokeServer("collect", "sN") / ("reroll")
 --   สุ่ม     : UI.DoRoll(จำนวน, idแบนเนอร์|nil) ของเกมเอง  ราคา Defs.SummonCost(data, จำนวน)
 --   โค้ด     : Func("Code"):InvokeServer(โค้ด)
--- หน้าต่างสร้างเองในสคริปต์ (ไม่ใช้ไลบรารีภายนอก)
 -- ไม่แตะรีโมท AddCurrency / GiveGems / GiveUnit / UnlockAll / Admin
 -- ทุกฟังก์ชันเริ่มที่ "ปิด"  เปิดสคริปต์แล้วไม่เปลี่ยนค่าในเกมจนกว่าจะกดเอง
 
@@ -38,13 +37,6 @@ local logs = {}
 local function log(s)
     table.insert(logs, 1, os.date("%H:%M:%S ") .. tostring(s))
     while #logs > 12 do table.remove(logs) end
-end
-
--- สวิตช์ในหน้าต่าง (ให้ลูปปิดสวิตช์ตัวเองได้)
-local Toggles = {}
-local function setToggle(id, v)
-    local t = Toggles[id]
-    if t then pcall(t.set, v) end
 end
 
 local function req(parent, name)
@@ -290,12 +282,12 @@ pcall(function()
             if not p.win and cfg.storyStopLose and cfg.storyLoop then
                 cfg.storyLoop = false
                 stat.story = "แพ้ -> หยุดลูป Story แล้ว"
-                setToggle("APLStoryLoop", false)
+                pcall(function() env.APLFluent.Options.APLStoryLoop:SetValue(false) end)
             end
             if cfg.storyMax > 0 and stat.storyRuns >= cfg.storyMax and cfg.storyLoop then
                 cfg.storyLoop = false
                 stat.story = ("ครบ %d รอบ -> หยุด"):format(cfg.storyMax)
-                setToggle("APLStoryLoop", false)
+                pcall(function() env.APLFluent.Options.APLStoryLoop:SetValue(false) end)
             end
             lock("Story", cfg.storyGap)
         elseif kind == "raidend" then
@@ -304,7 +296,7 @@ pcall(function()
             log("Raid จบ " .. ((type(p) == "table" and p.win) and "ชนะ" or ""))
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
-                setToggle("APLRaidLoop", false)
+                pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
             end
             lock("Raid", cfg.raidGap)
         elseif kind == "rushend" or kind == "erushend" then
@@ -424,7 +416,7 @@ task.spawn(function()
             if cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
                 cfg.sumLoop = false
                 stat.summon = ("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax)
-                setToggle("APLSumLoop", false)
+                pcall(function() env.APLFluent.Options.APLSumLoop:SetValue(false) end)
             else
                 pcall(rollOnce)
             end
@@ -445,573 +437,414 @@ task.spawn(function()
     end
 end)
 
----------------------------------------------------------------- หน้าต่าง (สร้างเอง ไม่พึ่งไลบรารี)
-local UIS = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local C = {
-    bg = Color3.fromRGB(20, 21, 27), top = Color3.fromRGB(26, 27, 35), side = Color3.fromRGB(24, 25, 32),
-    card = Color3.fromRGB(33, 35, 44), card2 = Color3.fromRGB(42, 44, 55), line = Color3.fromRGB(55, 58, 72),
-    accent = Color3.fromRGB(110, 140, 255), text = Color3.fromRGB(236, 238, 246), dim = Color3.fromRGB(150, 155, 172),
-    on = Color3.fromRGB(70, 195, 125), off = Color3.fromRGB(68, 70, 84), red = Color3.fromRGB(230, 90, 90),
-}
-local FONT, FONTB = Enum.Font.Gotham, Enum.Font.GothamBold
-
-local function new(class, props, kids)
-    local o = Instance.new(class)
-    for k, v in pairs(props or {}) do
-        if k ~= "Parent" then o[k] = v end
-    end
-    for _, k in ipairs(kids or {}) do k.Parent = o end
-    if props and props.Parent then o.Parent = props.Parent end
-    return o
-end
-local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r or 8), Parent = o }) return o end
-local function pad(o, l, r, t, b)
-    new("UIPadding", { PaddingLeft = UDim.new(0, l), PaddingRight = UDim.new(0, r or l),
-        PaddingTop = UDim.new(0, t or l), PaddingBottom = UDim.new(0, b or t or l), Parent = o })
-end
-local function tw(o, t, props) pcall(function() TweenService:Create(o, TweenInfo.new(t), props):Play() end) end
-
-local guiParent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui")
-pcall(function() local old = guiParent:FindFirstChild("APL_UI"); if old then old:Destroy() end end)
-pcall(function() local old = LocalPlayer.PlayerGui:FindFirstChild("APL_UI"); if old then old:Destroy() end end)
-if env.APLFluent then pcall(function() env.APLFluent:Destroy() end); env.APLFluent = nil end
-
-local gui = new("ScreenGui", { Name = "APL_UI", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50 })
-local okParent = pcall(function() gui.Parent = guiParent end)
-if not okParent or not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
-
-local W, H = 640, 440
-local main = corner(new("Frame", {
-    Size = UDim2.fromOffset(W, H), Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2),
-    BackgroundColor3 = C.bg, BorderSizePixel = 0, Parent = gui,
-}), 10)
-new("UIStroke", { Color = C.line, Thickness = 1, Parent = main })
-local scale = new("UIScale", { Parent = main })
-pcall(function()
-    local vp = workspace.CurrentCamera.ViewportSize
-    scale.Scale = math.clamp(math.min(vp.X / (W + 40), vp.Y / (H + 40)), 0.55, 1)
-end)
-
--- แถบบน
-local top = corner(new("Frame", { Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = C.top, BorderSizePixel = 0, Parent = main }), 10)
-new("Frame", { Size = UDim2.new(1, 0, 0, 10), Position = UDim2.new(0, 0, 1, -10), BackgroundColor3 = C.top, BorderSizePixel = 0, Parent = top })
-new("TextLabel", { Text = "⚔ อนิเมะพิกเซลเลเจนด์", Font = FONTB, TextSize = 15, TextColor3 = C.text, BackgroundTransparency = 1,
-    TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(14, 0), Parent = top })
-local subLbl = new("TextLabel", { Text = "กด H ซ่อน/โชว์", Font = FONT, TextSize = 12, TextColor3 = C.dim, BackgroundTransparency = 1,
-    TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.new(0, 200, 1, 0), Position = UDim2.new(1, -290, 0, 0), Parent = top })
-local function topBtn(x, txt, col)
-    local b = corner(new("TextButton", { Text = txt, Font = FONTB, TextSize = 14, TextColor3 = C.text, AutoButtonColor = true,
-        BackgroundColor3 = col or C.card, Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, x, 0.5, -14), Parent = top }), 6)
-    return b
-end
-local btnClose = topBtn(-36, "✕", C.red)
-local btnMin = topBtn(-70, "–")
-
--- ลาก
-do
-    local dragging, start, startPos
-    top.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging, start, startPos = true, i.Position, main.Position
-            i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragging = false end end)
+---------------------------------------------------------------- หน้าต่าง (Fluent)
+local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
+local FLUENT_CACHE = "AutoFish/fluent.lua"
+local function loadFluent(useCache)
+    local canCache = typeof(readfile) == "function" and typeof(writefile) == "function"
+        and typeof(isfile) == "function"
+    local source
+    if useCache and canCache and isfile(FLUENT_CACHE) then
+        source = readfile(FLUENT_CACHE)
+    else
+        source = game:HttpGet(FLUENT_URL)
+        if canCache then
+            pcall(function()
+                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("AutoFish")) then
+                    makefolder("AutoFish")
+                end
+                writefile(FLUENT_CACHE, source)
+            end)
         end
-    end)
-    UIS.InputChanged:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local d = i.Position - start
-            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X / scale.Scale, startPos.Y.Scale, startPos.Y.Offset + d.Y / scale.Scale)
-        end
-    end)
-end
-
-local body = new("Frame", { Size = UDim2.new(1, 0, 1, -40), Position = UDim2.fromOffset(0, 40), BackgroundTransparency = 1, Parent = main })
-local side = new("ScrollingFrame", { Size = UDim2.new(0, 150, 1, 0), BackgroundColor3 = C.side, BorderSizePixel = 0,
-    ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = body })
-new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = side })
-pad(side, 8, 8, 10, 10)
-local content = new("Frame", { Size = UDim2.new(1, -150, 1, 0), Position = UDim2.fromOffset(150, 0), BackgroundTransparency = 1, Parent = body })
-
-local minimized = false
-local function setMin(v)
-    minimized = v
-    body.Visible = not v
-    main.Size = UDim2.fromOffset(W, v and 40 or H)
-end
-btnMin.MouseButton1Click:Connect(function() setMin(not minimized) end)
-UIS.InputBegan:Connect(function(i, gp)
-    if not gp and i.KeyCode == Enum.KeyCode.H and alive() then main.Visible = not main.Visible end
-end)
-
--- แท็บ
-local tabs, current = {}, nil
-local function selectTab(t)
-    for _, x in ipairs(tabs) do
-        x.page.Visible = false
-        x.btn.BackgroundColor3 = C.side
-        x.btn.TextColor3 = C.dim
-        x.bar.Visible = false
     end
-    t.page.Visible = true
-    t.btn.BackgroundColor3 = C.card
-    t.btn.TextColor3 = C.text
-    t.bar.Visible = true
-    current = t
+    return loadstring(source)()
 end
-local function addTab(name)
-    local t = { order = 0 }
-    t.btn = corner(new("TextButton", { Text = "   " .. name, Font = FONTB, TextSize = 13, TextColor3 = C.dim,
-        TextXAlignment = Enum.TextXAlignment.Left, BackgroundColor3 = C.side, AutoButtonColor = false,
-        Size = UDim2.new(1, 0, 0, 34), LayoutOrder = #tabs + 1, Parent = side }), 7)
-    t.bar = corner(new("Frame", { Size = UDim2.fromOffset(3, 18), Position = UDim2.new(0, 2, 0.5, -9), BackgroundColor3 = C.accent,
-        BorderSizePixel = 0, Visible = false, Parent = t.btn }), 2)
-    t.page = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
-        ScrollBarThickness = 4, ScrollBarImageColor3 = C.line, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        Visible = false, Parent = content })
-    new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = t.page })
-    pad(t.page, 12, 16, 12, 12)
-    t.btn.MouseButton1Click:Connect(function() selectTab(t) end)
-    table.insert(tabs, t)
-    if not current then selectTab(t) end
+local okF, Fluent = pcall(loadFluent, true)
+if not okF or typeof(Fluent) ~= "table" then okF, Fluent = pcall(loadFluent, false) end
+if not okF or typeof(Fluent) ~= "table" then
+    warn("[APL] โหลดหน้าต่างไม่ได้: " .. tostring(Fluent))
+    return
+end
+if env.APLFluent then pcall(function() env.APLFluent:Destroy() end) end
+env.APLFluent = Fluent
+
+local Window = Fluent:CreateWindow({
+    Title = "อนิเมะพิกเซลเลเจนด์",
+    SubTitle = "ตั้งค่าได้ทุกอย่าง",
+    TabWidth = 140,
+    Size = UDim2.fromOffset(600, 460),
+    Acrylic = false,
+    Theme = "Darker",
+    MinimizeKey = Enum.KeyCode.H,
+})
+
+local ready = false -- กันไม่ให้ค่าเริ่มต้นของหน้าต่างไปเปลี่ยนค่าในเกมตอนเปิด
+local uiErrors = 0
+-- สร้างแต่ละปุ่มแบบกันพัง: ปุ่มไหนพังก็ข้ามไป ที่เหลือยังขึ้นครบ
+local function safe(what, fn)
+    local ok, e = pcall(fn)
+    if not ok then
+        uiErrors += 1
+        log("สร้าง " .. what .. " ไม่ได้: " .. tostring(e))
+        if uiErrors <= 3 then
+            pcall(function() Fluent:Notify({ Title = "สร้างปุ่ม " .. what .. " ไม่ได้", Content = tostring(e), Duration = 12 }) end)
+        end
+    end
+end
+local function tab(title, icon)
+    local t
+    local ok = pcall(function() t = Window:AddTab({ Title = title, Icon = icon }) end)
+    if not ok or not t then t = Window:AddTab({ Title = title }) end
     return t
 end
-local function nextOrder(t) t.order += 1; return t.order end
-
--- การ์ดหนึ่งแถว: ข้อความซ้าย + ตัวควบคุมขวา
-local function row(t, title, desc, ctrlW)
-    local card = corner(new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundColor3 = C.card, BorderSizePixel = 0, LayoutOrder = nextOrder(t), Parent = t.page }), 8)
-    new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = card })
-    local head = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
-        LayoutOrder = 1, Parent = card })
-    local texts = new("Frame", { Size = UDim2.new(1, -(ctrlW + 24), 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1, Parent = head })
-    new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder, Parent = texts })
-    pad(texts, 12, 0, 9, 9)
-    new("TextLabel", { Text = title, Font = FONTB, TextSize = 13, TextColor3 = C.text, BackgroundTransparency = 1,
-        TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1, Parent = texts })
-    if desc and desc ~= "" then
-        new("TextLabel", { Text = desc, Font = FONT, TextSize = 11, TextColor3 = C.dim, BackgroundTransparency = 1,
-            TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, Size = UDim2.new(1, 0, 0, 0),
-            AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = texts })
-    end
-    local ctrl = new("Frame", { Size = UDim2.fromOffset(ctrlW, 30), AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -10, 0.5, 0), BackgroundTransparency = 1, Parent = head })
-    return card, ctrl, head
-end
-
-local UIERR = 0
-local function guard(what, fn)
-    local ok, e = pcall(fn)
-    if not ok then UIERR += 1; log("สร้าง " .. what .. " ไม่ได้: " .. tostring(e)) end
-end
-
-local Lib = {}
-function Lib.section(t, text)
-    guard(text, function()
-        new("TextLabel", { Text = text, Font = FONTB, TextSize = 12, TextColor3 = C.accent, BackgroundTransparency = 1,
-            TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 24), LayoutOrder = nextOrder(t), Parent = t.page })
-    end)
-end
-function Lib.para(t, title)
-    local obj = { set = function() end }
-    guard(title, function()
-        local card = corner(new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-            BackgroundColor3 = C.card2, BorderSizePixel = 0, LayoutOrder = nextOrder(t), Parent = t.page }), 8)
-        new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = card })
-        pad(card, 12, 12, 9, 9)
-        new("TextLabel", { Text = title, Font = FONTB, TextSize = 13, TextColor3 = C.accent, BackgroundTransparency = 1,
-            TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 1, Parent = card })
-        local bodyL = new("TextLabel", { Text = "-", Font = FONT, TextSize = 12, TextColor3 = C.text, BackgroundTransparency = 1,
-            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
-            Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = card })
-        obj.set = function(s) bodyL.Text = s end
-    end)
-    return obj
-end
-function Lib.toggle(t, id, title, desc, default, cb)
-    local obj = { value = default == true, set = function() end }
-    guard(title, function()
-        local _, ctrl = row(t, title, desc, 50)
-        local sw = corner(new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(44, 24),
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = C.off, Parent = ctrl }), 12)
-        local knob = corner(new("Frame", { Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3),
-            BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = sw }), 9)
-        local function paint()
-            tw(sw, 0.15, { BackgroundColor3 = obj.value and C.on or C.off })
-            tw(knob, 0.15, { Position = obj.value and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3) })
-        end
-        obj.set = function(v) -- เปลี่ยนค่าจากโค้ด (เรียก callback ด้วย)
-            v = v == true
-            if v == obj.value then return end
-            obj.value = v; paint(); pcall(cb, v)
-        end
-        sw.MouseButton1Click:Connect(function() obj.set(not obj.value) end)
-        paint()
-        pcall(cb, obj.value, true) -- ค่าเริ่มต้น (true = ตอนเปิดสคริปต์)
-    end)
-    if id then Toggles[id] = obj end
-    return obj
-end
-function Lib.button(t, title, desc, cb, color)
-    guard(title, function()
-        local _, ctrl = row(t, title, desc, 90)
-        local b = corner(new("TextButton", { Text = "กด", Font = FONTB, TextSize = 13, TextColor3 = C.text, AutoButtonColor = true,
-            BackgroundColor3 = color or C.accent, Size = UDim2.fromOffset(84, 28), AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, 0, 0.5, 0), Parent = ctrl }), 6)
-        b.MouseButton1Click:Connect(function()
-            b.Text = "..."
-            task.spawn(function()
-                local ok, e = pcall(cb)
-                if not ok then log(title .. ": " .. tostring(e)) end
-                b.Text = "กด"
-            end)
+local function toggle(sec, id, title, desc, default, fn)
+    safe(title, function()
+        sec:AddToggle(id, { Title = title, Description = desc or "", Default = default }):OnChanged(function(v)
+            fn(v, ready)
         end)
     end)
 end
-function Lib.slider(t, title, desc, default, min, max, step, cb)
-    local obj = { value = default }
-    guard(title, function()
-        local _, ctrl = row(t, title, desc, 190)
-        local valL = new("TextLabel", { Text = tostring(default), Font = FONTB, TextSize = 12, TextColor3 = C.text,
-            BackgroundTransparency = 1, Size = UDim2.fromOffset(40, 30), AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, 0, 0, 0), Parent = ctrl })
-        local bar = corner(new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = C.off,
-            Size = UDim2.new(1, -48, 0, 8), Position = UDim2.new(0, 0, 0.5, -4), Parent = ctrl }), 4)
-        local fill = corner(new("Frame", { BackgroundColor3 = C.accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0), Parent = bar }), 4)
-        local function setV(v, fire)
-            v = math.clamp(math.floor((v - min) / step + 0.5) * step + min, min, max)
-            obj.value = v
-            fill.Size = UDim2.new((v - min) / math.max(max - min, 1e-9), 0, 1, 0)
-            valL.Text = tostring(v)
-            if fire then pcall(cb, v) end
-        end
-        local drag = false
-        local function at(x)
-            local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
-            setV(min + rel * (max - min), true)
-        end
-        bar.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                drag = true; at(i.Position.X)
-            end
-        end)
-        UIS.InputChanged:Connect(function(i)
-            if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then at(i.Position.X) end
-        end)
-        UIS.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
-        end)
-        setV(default, false)
-        pcall(cb, obj.value)
+local function dropdown(sec, id, title, desc, values, default, fn)
+    local dd
+    safe(title, function()
+        dd = sec:AddDropdown(id, { Title = title, Description = desc or "", Values = values, Multi = false, Default = default })
+        dd:OnChanged(function(v) fn(v) end)
     end)
-    return obj
+    return dd
 end
-function Lib.input(t, title, desc, default, numeric, cb)
-    guard(title, function()
-        local _, ctrl = row(t, title, desc, 160)
-        local box = corner(new("TextBox", { Text = default or "", PlaceholderText = numeric and "ตัวเลข" or "พิมพ์ที่นี่",
-            Font = FONT, TextSize = 13, TextColor3 = C.text, PlaceholderColor3 = C.dim, BackgroundColor3 = C.card2,
-            ClearTextOnFocus = false, Size = UDim2.fromOffset(160, 28), AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, 0, 0.5, 0), Parent = ctrl }), 6)
-        local last = box.Text
-        box.FocusLost:Connect(function()
-            local v = box.Text
-            if numeric and v ~= "" and not tonumber(v) then box.Text = last; return end
-            last = v
-            pcall(cb, v)
-        end)
-        pcall(cb, box.Text)
+local function slider(sec, id, title, desc, default, min, max, rounding, fn)
+    safe(title, function()
+        sec:AddSlider(id, { Title = title, Description = desc or "", Default = default, Min = min, Max = max, Rounding = rounding })
+            :OnChanged(function(v) fn(v) end)
     end)
 end
-function Lib.dropdown(t, title, desc, values, defaultIndex, cb)
-    local obj = { values = values, value = values[defaultIndex or 1], setValues = function() end }
-    guard(title, function()
-        local card, ctrl = row(t, title, desc, 200)
-        local btn = corner(new("TextButton", { Text = "", Font = FONT, TextSize = 12, TextColor3 = C.text,
-            TextTruncate = Enum.TextTruncate.AtEnd, BackgroundColor3 = C.card2, AutoButtonColor = true,
-            Size = UDim2.fromOffset(200, 28), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Parent = ctrl }), 6)
-        local list = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
-            Visible = false, LayoutOrder = 2, Parent = card })
-        new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
-        pad(list, 10, 10, 0, 8)
-        local function show() btn.Text = tostring(obj.value or "-") .. "  ▾" end
-        local function build()
-            for _, c in ipairs(list:GetChildren()) do if c:IsA("TextButton") then c:Destroy() end end
-            for i, v in ipairs(obj.values) do
-                local o = corner(new("TextButton", { Text = "  " .. tostring(v), Font = FONT, TextSize = 12,
-                    TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = (v == obj.value) and C.accent or C.text,
-                    BackgroundColor3 = C.card2, AutoButtonColor = true, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = i, Parent = list }), 5)
-                o.MouseButton1Click:Connect(function()
-                    obj.value = v; list.Visible = false; show(); build(); pcall(cb, v)
-                end)
-            end
-        end
-        btn.MouseButton1Click:Connect(function() list.Visible = not list.Visible end)
-        obj.setValues = function(vals, pick)
-            obj.values = vals
-            obj.value = pick or vals[1]
-            show(); build(); pcall(cb, obj.value)
-        end
-        show(); build()
-        pcall(cb, obj.value)
+local function input(sec, id, title, desc, default, numeric, fn)
+    safe(title, function()
+        sec:AddInput(id, { Title = title, Description = desc or "", Default = default, Numeric = numeric, Finished = true })
+            :OnChanged(function(v) fn(v) end)
     end)
-    return obj
+end
+local function button(sec, title, desc, fn)
+    safe(title, function()
+        sec:AddButton({ Title = title, Description = desc or "", Callback = function() task.spawn(function() pcall(fn) end) end })
+    end)
+end
+local function para(t, title)
+    local p
+    safe(title, function() p = t:AddParagraph({ Title = title, Content = "-" }) end)
+    return p
 end
 
-btnClose.MouseButton1Click:Connect(function()
-    env.APLRun = (env.APLRun or 0) + 1
-    gui:Destroy()
-end)
+local Tabs = {
+    story = tab("Story", "map"),
+    raid = tab("Raid / บอส", "swords"),
+    summon = tab("สุ่ม", "star"),
+    reward = tab("รางวัล", "gift"),
+    misc = tab("อื่นๆ", "settings"),
+    status = tab("สถานะ", "list"),
+}
 
----------------------------------------------------------------- เนื้อหา
+-- ตัวช่วยกลาง (ใช้หลายแท็บ)
 local function indexIn(list, v) for i, x in ipairs(list) do if x == v then return i end end return 1 end
-local ready = false
+local storyPara, raidPara, sumPara, rewPara, allPara, logPara
+local tabErrors = {}
+-- สร้างแต่ละแท็บแยกกัน: แท็บไหนพัง/ค้าง แท็บอื่นยังขึ้นครบ + เด้งแจ้งเตือนบอกสาเหตุ
+local building = 0
+local function buildTab(name, fn)
+    building += 1
+    task.spawn(function()
+        local ok, e = xpcall(fn, function(err) return tostring(err) .. "\n" .. (debug and debug.traceback and debug.traceback() or "") end)
+        if not ok then
+            uiErrors += 1
+            local short = tostring(e):match("^[^\n]*") or tostring(e)
+            table.insert(tabErrors, name .. ": " .. short)
+            log("แท็บ " .. name .. " สร้างไม่ครบ: " .. short)
+            pcall(function() Fluent:Notify({ Title = "แท็บ " .. name .. " มีปัญหา", Content = short, Duration = 15 }) end)
+        end
+        building -= 1
+    end)
+    task.wait() -- ให้แต่ละแท็บเริ่มสร้างทีละอัน
+end
 
 ------------------------------------------------ Story
-local T1 = addTab("📖  Story")
-local storyPara = Lib.para(T1, "สถานะ Story")
-Lib.section(T1, "เลือกด่าน")
-local diffNames, chapterNames = {}, {}
-if Story and Story.Diffs then for i, d in ipairs(Story.Diffs) do diffNames[i] = tostring(d.name or i) end end
-if Story and Story.Chapters then for i, c in ipairs(Story.Chapters) do chapterNames[i] = ("%d. %s"):format(i, tostring(c.name)) end end
-if #diffNames == 0 then diffNames = { "NORMAL" } end
-if #chapterNames == 0 then chapterNames = { "1" }; log("อ่านรายชื่อบท Story ไม่ได้") end
-local function stageNames(ch)
-    local out = {}
-    local c = Story and Story.Chapters and Story.Chapters[ch]
-    if c and c.stages then for i, s in ipairs(c.stages) do out[i] = ("%d-%d %s"):format(ch, i, tostring(s.name)) end end
-    if #out == 0 then out = { "1" } end
-    return out
-end
-Lib.dropdown(T1, "ระดับความยาก", "NORMAL → HARD → NIGHTMARE → ABYSS", diffNames, 1, function(v)
-    cfg.storyDiff = indexIn(diffNames, v); storyTarget = nil
-end)
-local stageDD
-Lib.dropdown(T1, "บท (Chapter)", nil, chapterNames, 1, function(v)
-    cfg.storyChapter = indexIn(chapterNames, v); cfg.storyIndex = 1; storyTarget = nil
-    if stageDD then stageDD.setValues(stageNames(cfg.storyChapter)) end
-end)
-stageDD = Lib.dropdown(T1, "ด่าน", "ด่าน 5 = บอสประจำบท", stageNames(1), 1, function(v)
-    cfg.storyIndex = indexIn(stageNames(cfg.storyChapter), v); storyTarget = nil
-end)
-Lib.dropdown(T1, "วิธีเล่น", "ซ้ำ = ฟาร์มด่านเดียว • ไล่ต่อ = ผ่านแล้วไปด่านถัดไปเอง • เกมเลือก = ด่านที่ยังไม่ผ่าน",
-    { "เล่นด่านที่เลือกซ้ำ", "ไล่ต่อจากด่านที่เลือก", "ด่านที่ยังไม่ผ่าน (เกมเลือก)" }, 1, function(v)
-        cfg.storyMode = v; storyTarget = nil
-    end)
-Lib.section(T1, "การวนลูป")
-Lib.toggle(T1, "APLStoryLoop", "▶ วนเล่น Story", "ว่างเมื่อไหร่ลงด่านที่เลือกให้ (ปิดออโต้ของเกมไว้จะไม่ซ้อนกัน)", false, function(v)
-    cfg.storyLoop = v
-    if v then storyTarget = nil; stat.storyRuns = 0 end
-end)
-Lib.slider(T1, "พักระหว่างรอบ (วินาที)", nil, 3, 1, 30, 1, function(v) cfg.storyGap = v end)
-Lib.input(T1, "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.storyMax = tonumber(v) or 0 end)
-Lib.toggle(T1, nil, "หยุดเมื่อแพ้", nil, false, function(v) cfg.storyStopLose = v end)
-Lib.button(T1, "เริ่มด่านที่เลือกตอนนี้", "ครั้งเดียว", function() startStory() end)
-Lib.button(T1, "ออกจากด่าน", "กลับไปโหมด Infinite", function()
-    local r, err = invoke("Story", "leave"); stat.story = "ออกจากด่าน: " .. msgOf(r, err)
-end, C.red)
-Lib.section(T1, "ออโต้ของเกมเอง")
-Lib.dropdown(T1, "ปุ่ม AUTO Story ของเกม", "เปลี่ยนค่าในเกมเมื่อเลือกเท่านั้น",
-    { "ไม่เปลี่ยน", "ปิด", "NEXT (ไปด่านต่อ)", "REPEAT (ซ้ำด่านเดิม)" }, 1, function(v)
-        if not ready or v == "ไม่เปลี่ยน" then return end
-        local val = (v == "NEXT (ไปด่านต่อ)" and true) or (v == "REPEAT (ซ้ำด่านเดิม)" and "repeat") or false
-        local d = data(); if d then d.storyAuto = val end
-        fire("Setting", "storyAuto", val)
-        log("ตั้งออโต้ Story ของเกม = " .. tostring(val))
-    end)
-Lib.toggle(T1, nil, "สู้อัตโนมัติ (ปุ่ม AUTO ตอนสู้)", "ใช้กับทุกโหมด", false, function(v, init)
-    if init then return end
-    local d = data(); if d then d.auto = v end
-    fire("Setting", "auto", v)
-end)
+buildTab("Story", function()
+    storyPara = para(Tabs.story, "สถานะ Story")
+    local sS = Tabs.story:AddSection("เลือกด่าน")
+    local diffNames, chapterNames = {}, {}
+    if Story and Story.Diffs then for i, d in ipairs(Story.Diffs) do diffNames[i] = d.name or tostring(i) end end
+    if Story and Story.Chapters then
+        for i, c in ipairs(Story.Chapters) do chapterNames[i] = ("%d. %s"):format(i, tostring(c.name)) end
+    end
+    local function stageNames(ch)
+        local out = {}
+        local c = Story and Story.Chapters and Story.Chapters[ch]
+        if c and c.stages then
+            for i, s in ipairs(c.stages) do out[i] = ("%d-%d %s"):format(ch, i, tostring(s.name)) end
+        end
+        if #out == 0 then out = { "1" } end
+        return out
+    end
 
+    if #diffNames > 0 then
+        dropdown(sS, "APLStoryDiff", "ระดับความยาก", "NORMAL → HARD → NIGHTMARE → ABYSS", diffNames, 1, function(v)
+            cfg.storyDiff = indexIn(diffNames, v); storyTarget = nil
+        end)
+    end
+    local stageDD
+    if #chapterNames > 0 then
+        dropdown(sS, "APLStoryCh", "บท (Chapter)", nil, chapterNames, 1, function(v)
+            cfg.storyChapter = indexIn(chapterNames, v); cfg.storyIndex = 1; storyTarget = nil
+            if stageDD then pcall(function() stageDD:SetValues(stageNames(cfg.storyChapter)); stageDD:SetValue(stageNames(cfg.storyChapter)[1]) end) end
+        end)
+        stageDD = dropdown(sS, "APLStoryStage", "ด่าน", "ด่าน 5 = บอสประจำบท", stageNames(1), 1, function(v)
+            cfg.storyIndex = indexIn(stageNames(cfg.storyChapter), v); storyTarget = nil
+        end)
+    else
+        log("อ่านรายชื่อบท Story ไม่ได้")
+    end
+    dropdown(sS, "APLStoryMode", "วิธีเล่น", "ซ้ำ = ฟาร์มด่านเดียว • ไล่ต่อ = ผ่านแล้วไปด่านถัดไปเอง • เกมเลือก = ด่านที่ยังไม่ผ่านทั้งหมด",
+        { "เล่นด่านที่เลือกซ้ำ", "ไล่ต่อจากด่านที่เลือก", "ด่านที่ยังไม่ผ่าน (เกมเลือก)" }, 1, function(v)
+            cfg.storyMode = v; storyTarget = nil
+        end)
+
+    local sS2 = Tabs.story:AddSection("การวนลูป")
+    toggle(sS2, "APLStoryLoop", "▶ วนเล่น Story", "ว่างเมื่อไหร่ลงด่านตามที่เลือกให้ (สคริปต์คุมเอง ปิดออโต้ของเกมด้านล่างไว้จะไม่ซ้อนกัน)", false, function(v)
+        cfg.storyLoop = v
+        if v then storyTarget = nil; stat.storyRuns = 0 end
+    end)
+    slider(sS2, "APLStoryGap", "พักระหว่างรอบ (วินาที)", nil, 3, 1, 30, 0, function(v) cfg.storyGap = v end)
+    input(sS2, "APLStoryMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.storyMax = tonumber(v) or 0 end)
+    toggle(sS2, "APLStoryStopLose", "หยุดเมื่อแพ้", nil, false, function(v) cfg.storyStopLose = v end)
+    button(sS2, "เริ่มด่านที่เลือกตอนนี้ (ครั้งเดียว)", nil, function() startStory() end)
+    button(sS2, "ออกจากด่าน", "กลับไปโหมด Infinite", function()
+        local r, err = invoke("Story", "leave"); stat.story = "ออกจากด่าน: " .. msgOf(r, err)
+    end)
+
+    local sS3 = Tabs.story:AddSection("ออโต้ของเกมเอง")
+    dropdown(sS3, "APLGameStoryAuto", "ออโต้ Story ของเกม", "ปุ่ม AUTO ในหน้าผลของเกม (เปลี่ยนค่าในเกมเมื่อเลือกเท่านั้น)",
+        { "ไม่เปลี่ยน", "ปิด", "NEXT (ไปด่านต่อ)", "REPEAT (ซ้ำด่านเดิม)" }, 1, function(v)
+            if not ready or v == "ไม่เปลี่ยน" then return end
+            local val = (v == "NEXT (ไปด่านต่อ)" and true) or (v == "REPEAT (ซ้ำด่านเดิม)" and "repeat") or false
+            local d = data(); if d then d.storyAuto = val end
+            fire("Setting", "storyAuto", val)
+            log("ตั้งออโต้ Story ของเกม = " .. tostring(val))
+        end)
+    toggle(sS3, "APLAutoBattle", "สู้อัตโนมัติ (ปุ่ม AUTO ตอนสู้)", "ใช้กับทุกโหมด", false, function(v, isReady)
+        if not isReady then return end
+        local d = data(); if d then d.auto = v end
+        fire("Setting", "auto", v)
+    end)
+
+end)
 ------------------------------------------------ Raid / บอส
-local T2 = addTab("👹  Raid / บอส")
-local raidPara = Lib.para(T2, "สถานะ")
-Lib.section(T2, "Raid")
-local raidKeys, raidNames = {}, {}
-if Raid and Raid.List then
-    for i, k in ipairs(Raid.List) do
-        raidKeys[i] = k
-        local b = Raid.Bosses and Raid.Bosses[k]
-        raidNames[i] = b and b.name and tostring(b.name) or k
-    end
-end
-local raidDiffNames = {}
-if Raid and Raid.Diffs then for i, d in ipairs(Raid.Diffs) do raidDiffNames[i] = tostring(d.name or i) end end
-if #raidNames > 0 then
-    cfg.raidBoss = raidKeys[1]
-    Lib.dropdown(T2, "บอส Raid", nil, raidNames, 1, function(v) cfg.raidBoss = raidKeys[indexIn(raidNames, v)] end)
-end
-if #raidDiffNames > 0 then
-    Lib.dropdown(T2, "ระดับ Raid", nil, raidDiffNames, 1, function(v) cfg.raidDiff = indexIn(raidDiffNames, v) end)
-end
-Lib.toggle(T2, "APLRaidLoop", "▶ วนเล่น Raid (คนเดียว)", "สร้างห้องเอง เริ่มทันที จบแล้วลงใหม่", false, function(v)
-    cfg.raidLoop = v; if v then stat.raidRuns = 0 end
-end)
-Lib.slider(T2, "พักระหว่างรอบ Raid (วินาที)", nil, 5, 1, 60, 1, function(v) cfg.raidGap = v end)
-Lib.input(T2, "หยุด Raid เมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
-Lib.button(T2, "สร้างห้อง + เริ่ม Raid ตอนนี้", nil, function() startRaid() end)
-Lib.button(T2, "ออกจากห้อง Raid", nil, function() local r, e = invoke("Raid", "leave"); stat.raid = "ออก: " .. msgOf(r, e) end, C.red)
-Lib.toggle(T2, nil, "AUTO RAID ของเกม", "ให้เกมลงซ้ำเองเมื่อเป็นหัวปาร์ตี้", false, function(v, init)
-    if init then return end
-    local d = data(); if d then d.raidAuto = v end
-    fire("Setting", "raidAuto", v)
-end)
-
-Lib.section(T2, "Boss Rush (คูลดาวน์ 1 ชม.)")
-local rushNames, rushIds = {}, {}
-if BossRush and BossRush.Rushes then
-    for i, r in ipairs(BossRush.Rushes) do rushNames[i] = tostring(r.name or r.id); rushIds[i] = r.id end
-end
-if #rushNames > 0 then
-    cfg.rushId = rushIds[1]
-    Lib.dropdown(T2, "เลือก Rush", nil, rushNames, 1, function(v) cfg.rushId = rushIds[indexIn(rushNames, v)] end)
-end
-Lib.toggle(T2, "APLRushLoop", "▶ เริ่ม Rush เองเมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
-Lib.button(T2, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
-Lib.toggle(T2, nil, "ไปบอสต่อเอง (rushAuto ของเกม)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, init)
-    if init then return end
-    local d = data()
-    if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.rushAuto = v end
-    fire("Setting", "opt", { "rushAuto", v })
-end)
-
-Lib.section(T2, "Elemental Rush")
-local elemKeys, elemNames = {}, {}
-if ElemRush and ElemRush.List then
-    for i, k in ipairs(ElemRush.List) do
-        elemKeys[i] = k
-        local b = ElemRush.Bosses and ElemRush.Bosses[k]
-        elemNames[i] = b and b.name and tostring(b.name) or k
-    end
-end
-if #elemNames > 0 then
-    cfg.elemKey = elemKeys[1]
-    Lib.dropdown(T2, "บอสธาตุ", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน", elemNames, 1, function(v) cfg.elemKey = elemKeys[indexIn(elemNames, v)] end)
-end
-Lib.toggle(T2, "APLElemLoop", "▶ วนเล่น Elem Rush", "ลงจนหมดสิทธิ์ของวัน", false, function(v) cfg.elemLoop = v end)
-Lib.slider(T2, "พักระหว่างรอบ Elem (วินาที)", nil, 5, 1, 60, 1, function(v) cfg.elemGap = v end)
-Lib.button(T2, "เริ่ม Elem Rush ตอนนี้", nil, function() startElem() end)
-
-Lib.section(T2, "World Boss")
-Lib.toggle(T2, "APLWbLoop", "▶ ลง World Boss ตามรอบ", nil, false, function(v) cfg.wbLoop = v; if v then lastWb = -1e9 end end)
-Lib.slider(T2, "ลง World Boss ทุกกี่นาที", nil, 5, 1, 120, 1, function(v) cfg.wbEvery = v * 60 end)
-Lib.button(T2, "สู้ World Boss ตอนนี้", nil, function() fightWB() end)
-Lib.button(T2, "เปิดกระเป๋ารางวัลบอส", nil, function() local r, e = invoke("WorldBoss", "openbag"); stat.wb = "เปิดกระเป๋า: " .. msgOf(r, e) end)
-
------------------------------------------------- สุ่ม
-local T3 = addTab("🎲  สุ่ม")
-local sumPara = Lib.para(T3, "สถานะการสุ่ม")
-Lib.section(T3, "ตั้งค่าการสุ่ม")
-local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
-pcall(function()
-    for _, b in ipairs(Defs.Banners or {}) do
-        local live = true
-        pcall(function() live = Defs.BannerLive(b, serverNow()) end)
-        if live then
-            table.insert(bannerNames, tostring(b.name or b.id))
-            table.insert(bannerIds, b.id)
+buildTab("Raid / บอส", function()
+    raidPara = para(Tabs.raid, "สถานะ")
+    local sR = Tabs.raid:AddSection("Raid")
+    local raidKeys, raidNames = {}, {}
+    if Raid and Raid.List then
+        for i, k in ipairs(Raid.List) do
+            raidKeys[i] = k
+            local b = Raid.Bosses and Raid.Bosses[k]
+            raidNames[i] = b and b.name and (tostring(b.name) .. " (" .. k .. ")") or k
         end
     end
-end)
-Lib.dropdown(T3, "แบนเนอร์", "เฉพาะที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
-    cfg.sumBanner = bannerIds[indexIn(bannerNames, v)] or nil
-end)
-Lib.dropdown(T3, "สุ่มครั้งละ", nil, { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
-Lib.input(T3, "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
-Lib.input(T3, "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
-Lib.slider(T3, "เว้นระหว่างครั้ง (วินาที)", nil, 1, 1, 10, 1, function(v) cfg.sumGap = v end)
-Lib.toggle(T3, "APLSumLoop", "▶ สุ่มต่อเนื่อง", nil, false, function(v) cfg.sumLoop = v; if v then stat.rolls = 0 end end)
-Lib.button(T3, "สุ่มครั้งเดียวตอนนี้", nil, function() rollOnce() end)
-Lib.toggle(T3, nil, "ข้ามแอนิเมชันตอนสุ่ม", "AUTO SKIP ของเกม", false, function(v, init)
-    if init then return end
-    pcall(function()
-        if UI and UI.AutoSkipOn and UI.ToggleAutoSkip and (UI.AutoSkipOn() == true) ~= v then UI.ToggleAutoSkip() end
+    local raidDiffNames = {}
+    if Raid and Raid.Diffs then for i, d in ipairs(Raid.Diffs) do raidDiffNames[i] = d.name or tostring(i) end end
+    if #raidNames > 0 then
+        cfg.raidBoss = raidKeys[1]
+        dropdown(sR, "APLRaidBoss", "บอส", nil, raidNames, 1, function(v) cfg.raidBoss = raidKeys[indexIn(raidNames, v)] end)
+    end
+    if #raidDiffNames > 0 then
+        dropdown(sR, "APLRaidDiff", "ระดับ", nil, raidDiffNames, 1, function(v) cfg.raidDiff = indexIn(raidDiffNames, v) end)
+    end
+    toggle(sR, "APLRaidLoop", "▶ วนเล่น Raid (เล่นคนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
+        cfg.raidLoop = v; if v then stat.raidRuns = 0 end
     end)
-end)
+    slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
+    input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
+    button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
+    button(sR, "ออกจากห้อง Raid", nil, function() local r, e = invoke("Raid", "leave"); stat.raid = "ออก: " .. msgOf(r, e) end)
+    toggle(sR, "APLGameRaidAuto", "AUTO RAID ของเกม", "ให้เกมลงซ้ำเองเมื่อเป็นหัวปาร์ตี้", false, function(v, isReady)
+        if not isReady then return end
+        local d = data(); if d then d.raidAuto = v end
+        fire("Setting", "raidAuto", v)
+    end)
 
------------------------------------------------- รางวัล
-local T4 = addTab("🎁  รางวัล")
-local rewPara = Lib.para(T4, "สถานะรางวัล")
-Lib.section(T4, "เลือกรางวัลที่จะรับ")
-Lib.toggle(T4, nil, "รางวัลรายวัน", "daily", true, function(v) cfg.claim.daily = v end)
-Lib.toggle(T4, nil, "โบนัส", "bonus", true, function(v) cfg.claim.bonus = v end)
-Lib.toggle(T4, nil, "รางวัลออฟไลน์", "offline", true, function(v) cfg.claim.offline = v end)
-Lib.toggle(T4, nil, "ภารกิจ + ความสำเร็จ", "CLAIM ALL", true, function(v) cfg.claim.all = v end)
-Lib.toggle(T4, nil, "รางวัลกลุ่ม", "ต้องอยู่กลุ่มของเกม", false, function(v) cfg.claim.group = v end)
-Lib.toggle(T4, "APLClaimLoop", "▶ รับอัตโนมัติตามรอบ", "รับเฉพาะอันที่เปิดไว้ข้างบน", false, function(v) cfg.claimLoop = v end)
-Lib.slider(T4, "รับทุกกี่วินาที", nil, 90, 30, 600, 10, function(v) cfg.claimEvery = v end)
-Lib.button(T4, "รับตอนนี้", nil, function() claimNow() end)
-Lib.section(T4, "Tavern")
-Lib.toggle(T4, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที (ส่งภารกิจใหม่ต้องเลือกทีมในเกม)", false, function(v) cfg.tavernLoop = v end)
-Lib.button(T4, "เก็บ Tavern ตอนนี้", nil, function() tavernNow() end)
-Lib.button(T4, "สุ่มภารกิจใหม่ (Reroll)", "อาจใช้ของตามที่เกมกำหนด", function()
-    local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
-end)
-Lib.section(T4, "โค้ด")
-local codeText = ""
-Lib.input(T4, "โค้ด", "หลายโค้ดคั่นด้วย , หรือเว้นวรรค (กด Enter)", "", false, function(v) codeText = v end)
-Lib.button(T4, "แลกโค้ด", nil, function()
-    local res = {}
-    for code in codeText:gmatch("[^,%s]+") do
-        local r, err = invoke("Code", code)
-        table.insert(res, code .. ": " .. msgOf(r, err))
-        task.wait(0.6)
+    local sB = Tabs.raid:AddSection("Boss Rush (คูลดาวน์ 1 ชม.)")
+    local rushNames, rushIds = {}, {}
+    if BossRush and BossRush.Rushes then
+        for i, r in ipairs(BossRush.Rushes) do rushNames[i] = tostring(r.name or r.id); rushIds[i] = r.id end
     end
-    stat.code = #res > 0 and table.concat(res, "\n") or "ยังไม่ได้ใส่โค้ด"
-end)
-
------------------------------------------------- อื่นๆ
-local T5 = addTab("⚙  อื่นๆ")
-Lib.section(T5, "ตัวช่วย")
-Lib.toggle(T5, nil, "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
-Lib.button(T5, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
-Lib.button(T5, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-    for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop" }) do
-        setToggle(id, false)
+    if #rushNames > 0 then
+        cfg.rushId = rushIds[1]
+        dropdown(sB, "APLRushId", "เลือก Rush", nil, rushNames, 1, function(v) cfg.rushId = rushIds[indexIn(rushNames, v)] end)
     end
-end, C.red)
-Lib.button(T5, "ปิดสคริปต์", "หยุดทุกอย่างและปิดหน้าต่าง", function()
-    env.APLRun = (env.APLRun or 0) + 1
-    gui:Destroy()
-end, C.red)
+    toggle(sB, "APLRushLoop", "▶ เริ่มเองเมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
+    button(sB, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
+    toggle(sB, "APLGameRushAuto", "ไปบอสต่อเอง (rushAuto ของเกม)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
+        if not isReady then return end
+        local d = data()
+        if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.rushAuto = v end
+        fire("Setting", "opt", { "rushAuto", v })
+    end)
 
------------------------------------------------- สถานะ
-local T6 = addTab("📊  สถานะ")
-local allPara = Lib.para(T6, "ภาพรวม")
-local logPara = Lib.para(T6, "บันทึก")
+    local sE = Tabs.raid:AddSection("Elemental Rush")
+    local elemKeys, elemNames = {}, {}
+    if ElemRush and ElemRush.List then
+        for i, k in ipairs(ElemRush.List) do
+            elemKeys[i] = k
+            local b = ElemRush.Bosses and ElemRush.Bosses[k]
+            elemNames[i] = b and b.name and tostring(b.name) or k
+        end
+    end
+    if #elemNames > 0 then
+        cfg.elemKey = elemKeys[1]
+        dropdown(sE, "APLElemKey", "บอสธาตุ", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน", elemNames, 1, function(v) cfg.elemKey = elemKeys[indexIn(elemNames, v)] end)
+    end
+    toggle(sE, "APLElemLoop", "▶ วนเล่น Elem Rush", "ลงจนหมดสิทธิ์ของวัน", false, function(v) cfg.elemLoop = v end)
+    slider(sE, "APLElemGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.elemGap = v end)
+    button(sE, "เริ่ม Elem Rush ตอนนี้", nil, function() startElem() end)
 
-ready = true
-subLbl.Text = UIERR > 0 and ("⚠ สร้างไม่ได้ %d ปุ่ม ดูแท็บสถานะ"):format(UIERR) or "กด H ซ่อน/โชว์"
+    local sW = Tabs.raid:AddSection("World Boss")
+    toggle(sW, "APLWbLoop", "▶ ลง World Boss ตามรอบ", nil, false, function(v) cfg.wbLoop = v; if v then lastWb = -1e9 end end)
+    slider(sW, "APLWbEvery", "ทุกกี่นาที", nil, 5, 1, 120, 0, function(v) cfg.wbEvery = v * 60 end)
+    button(sW, "สู้ World Boss ตอนนี้", nil, function() fightWB() end)
+    button(sW, "เปิดกระเป๋ารางวัลบอส", nil, function() local r, e = invoke("WorldBoss", "openbag"); stat.wb = "เปิดกระเป๋า: " .. msgOf(r, e) end)
 
-task.spawn(function()
-    while alive() and gui.Parent do
+end)
+------------------------------------------------ สุ่ม
+buildTab("สุ่ม", function()
+    sumPara = para(Tabs.summon, "สถานะการสุ่ม")
+    local sSu = Tabs.summon:AddSection("ตั้งค่าการสุ่ม")
+    local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
+    pcall(function()
+        for _, b in ipairs(Defs.Banners or {}) do
+            local live = true
+            pcall(function() live = Defs.BannerLive(b, serverNow()) end)
+            if live then
+                table.insert(bannerNames, ("%s%s"):format(tostring(b.name or b.id), b.tag and (" • " .. b.tag) or ""))
+                table.insert(bannerIds, b.id)
+            end
+        end
+    end)
+    dropdown(sSu, "APLBanner", "แบนเนอร์", "เฉพาะแบนเนอร์ที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
+        local id = bannerIds[indexIn(bannerNames, v)]
+        cfg.sumBanner = id or nil
+    end)
+    dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", nil, { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
+    input(sSu, "APLSumKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
+    input(sSu, "APLSumMax", "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรจะถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
+    slider(sSu, "APLSumGap", "เว้นระหว่างครั้ง (วินาที)", nil, 1, 1, 10, 0, function(v) cfg.sumGap = v end)
+    toggle(sSu, "APLSumLoop", "▶ สุ่มต่อเนื่อง", nil, false, function(v) cfg.sumLoop = v; if v then stat.rolls = 0 end end)
+    button(sSu, "สุ่มครั้งเดียวตอนนี้", nil, function() rollOnce() end)
+    toggle(sSu, "APLSkipAnim", "ข้ามแอนิเมชันตอนสุ่ม (AUTO SKIP ของเกม)", nil, false, function(v, isReady)
+        if not isReady then return end
         pcall(function()
-            local d = data()
-            local gems = d and tonumber(d.gems) or 0
-            local where = busyWhere() or "ว่าง / Infinite"
-            local nd = d and "" or "\n⚠ ยังไม่ได้ข้อมูลผู้เล่น"
-            local sel = "-"
-            pcall(function()
-                local n = stageNum(cfg.storyChapter, cfg.storyIndex)
-                sel = ("%s %s  ดาว %d"):format(diffName(cfg.storyDiff), n and stageCode(n) or "-", (d and n) and starsOf(d, cfg.storyDiff, n) or 0)
-            end)
-            storyPara.set(("ตอนนี้: %s • เพชร %d%s\nเลือกไว้: %s\nรอบนี้: %d (ชนะ %d แพ้ %d) • ได้เพชร %d\n%s"):format(
-                where, gems, nd, sel, stat.storyRuns, stat.storyWin, stat.storyLose, stat.storyGems, stat.story))
-            local left = rushLeft()
-            raidPara.set(("ตอนนี้: %s\nRaid: %s (รอบ %d ชนะ %d)\nBoss Rush: %s%s\nElem: %s\nWorld Boss: %s"):format(
-                where, stat.raid, stat.raidRuns, stat.raidWin, stat.rush,
-                left and (left > 0 and ("\nคูลดาวน์ Rush อีก %d นาที"):format(math.ceil(left / 60)) or "\nRush พร้อมลง") or "",
-                stat.elem, stat.wb))
-            sumPara.set(("เพชร: %d\n%s"):format(gems, stat.summon))
-            rewPara.set(("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
-            allPara.set(("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
-                where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, UIERR))
-            logPara.set(#logs > 0 and table.concat(logs, "\n") or "-")
+            if UI and UI.AutoSkipOn and UI.ToggleAutoSkip and (UI.AutoSkipOn() == true) ~= v then UI.ToggleAutoSkip() end
         end)
+    end)
+
+end)
+------------------------------------------------ รางวัล
+buildTab("รางวัล", function()
+    rewPara = para(Tabs.reward, "สถานะรางวัล")
+    local sC = Tabs.reward:AddSection("รับรางวัล (เลือกได้ทีละอย่าง)")
+    toggle(sC, "APLCDaily", "รางวัลรายวัน (daily)", nil, true, function(v) cfg.claim.daily = v end)
+    toggle(sC, "APLCBonus", "โบนัส (bonus)", nil, true, function(v) cfg.claim.bonus = v end)
+    toggle(sC, "APLCOffline", "รางวัลออฟไลน์ (offline)", nil, true, function(v) cfg.claim.offline = v end)
+    toggle(sC, "APLCAll", "ภารกิจ + ความสำเร็จ (CLAIM ALL)", nil, true, function(v) cfg.claim.all = v end)
+    toggle(sC, "APLCGroup", "รางวัลกลุ่ม (ต้องอยู่กลุ่มเกม)", nil, false, function(v) cfg.claim.group = v end)
+    toggle(sC, "APLClaimLoop", "▶ รับอัตโนมัติตามรอบ", "รับเฉพาะอันที่ติ๊กไว้ข้างบน", false, function(v) cfg.claimLoop = v end)
+    slider(sC, "APLClaimEvery", "ทุกกี่วินาที", nil, 90, 30, 600, 0, function(v) cfg.claimEvery = v end)
+    button(sC, "รับตอนนี้", nil, function() claimNow() end)
+
+    local sT = Tabs.reward:AddSection("Tavern")
+    toggle(sT, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที (ส่งภารกิจใหม่ต้องเลือกทีมในเกม)", false, function(v) cfg.tavernLoop = v end)
+    button(sT, "เก็บตอนนี้", nil, function() tavernNow() end)
+    button(sT, "สุ่มภารกิจใหม่ (Reroll)", "อาจใช้ของในเกมตามที่เกมกำหนด", function()
+        local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
+    end)
+
+    local sCode = Tabs.reward:AddSection("โค้ด")
+    local codeText = ""
+    safe("ช่องโค้ด", function()
+        sCode:AddInput("APLCodes", { Title = "โค้ด", Description = "ใส่หลายโค้ดได้ คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false })
+            :OnChanged(function(v) codeText = v end)
+    end)
+    button(sCode, "แลกโค้ด", nil, function()
+        local res = {}
+        for code in codeText:gmatch("[^,%s]+") do
+            local r, err = invoke("Code", code)
+            table.insert(res, code .. ": " .. msgOf(r, err))
+            task.wait(0.6)
+        end
+        stat.code = #res > 0 and table.concat(res, "\n") or "ยังไม่ได้ใส่โค้ด"
+    end)
+
+end)
+------------------------------------------------ อื่นๆ
+buildTab("อื่นๆ", function()
+    local sM = Tabs.misc:AddSection("ตัวช่วย")
+    toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
+    button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+    button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
+        for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop" }) do
+            pcall(function() Fluent.Options[id]:SetValue(false) end)
+        end
+    end)
+    button(sM, "ปิดสคริปต์", nil, function()
+        env.APLRun = (env.APLRun or 0) + 1
+        pcall(function() Fluent:Destroy() end)
+    end)
+
+end)
+------------------------------------------------ สถานะรวม
+buildTab("สถานะ", function()
+    allPara = para(Tabs.status, "ภาพรวม")
+    logPara = para(Tabs.status, "บันทึก")
+
+end)
+-- รอสร้างครบ (สูงสุด 10 วิ) ค่อยเปิดให้ปุ่มเปลี่ยนค่าในเกมได้
+do
+    local t = os.clock() + 10
+    while building > 0 and os.clock() < t do task.wait(0.1) end
+    if building > 0 then
+        log(("มี %d แท็บสร้างค้างเกิน 10 วิ"):format(building))
+        pcall(function() Fluent:Notify({ Title = "บางแท็บสร้างค้าง", Content = "แคปแท็บสถานะส่งมาให้ดู", Duration = 15 }) end)
+    end
+end
+ready = true
+pcall(function() Window:SelectTab(1) end)
+pcall(function()
+    Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์", Content = uiErrors > 0
+        and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
+        or "โหลดแล้ว • กด H ซ่อน/โชว์", Duration = 6 })
+end)
+
+local function setP(p, s) if p then pcall(function() p:SetDesc(s) end) end end
+task.spawn(function()
+    while alive() and not Fluent.Unloaded do
+        local d = data()
+        local gems = d and tonumber(d.gems) or 0
+        local where = busyWhere() or "ว่าง / Infinite"
+        local nd = d and "" or "\n⚠ ยังไม่ได้ข้อมูลผู้เล่น"
+        local sel = ""
+        pcall(function()
+            local n = stageNum(cfg.storyChapter, cfg.storyIndex)
+            sel = ("%s %s  ดาว %d"):format(diffName(cfg.storyDiff), n and stageCode(n) or "-", d and n and starsOf(d, cfg.storyDiff, n) or 0)
+        end)
+        setP(storyPara, ("ตอนนี้: %s • เพชร %d%s\nเลือกไว้: %s\nรอบนี้: %d (ชนะ %d แพ้ %d) • ได้เพชร %d\n%s"):format(
+            where, gems, nd, sel, stat.storyRuns, stat.storyWin, stat.storyLose, stat.storyGems, stat.story))
+        local left = rushLeft()
+        setP(raidPara, ("ตอนนี้: %s\nRaid: %s (รอบ %d ชนะ %d)\nBoss Rush: %s%s\nElem: %s\nWorld Boss: %s"):format(
+            where, stat.raid, stat.raidRuns, stat.raidWin, stat.rush,
+            left and (left > 0 and ("\nคูลดาวน์ Rush อีก %d นาที"):format(math.ceil(left / 60)) or "\nRush พร้อมลง") or "",
+            stat.elem, stat.wb))
+        setP(sumPara, ("เพชร: %d\n%s"):format(gems, stat.summon))
+        setP(rewPara, ("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
+        setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
+            where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
+        setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
     if alive() then env.APLRun += 1 end
