@@ -2,25 +2,30 @@
 -- อ่านจากดั้มเกม:
 --   เกมเล่นผ่านเมนูทั้งหมด คุยกับเซิร์ฟผ่าน ReplicatedStorage.Shared.Net
 --     Net.Func(ชื่อ):InvokeServer(...)  /  Net.Event(ชื่อ):FireServer(...)
---   ข้อมูลผู้เล่นทั้งหมดอยู่ใน require(Client.UI).Data()  (gems, story, opts, tav, rushClearAt ...)
---   Story  : Func("Story"):InvokeServer("start", ด่าน, ระดับ)   ด่านถัดไป = Story.Continue(data)
---            Event("Setting"):FireServer("storyAuto", true | "repeat")  = ออโต้ของเกมเอง
---   สู้ออโต้: Event("Setting"):FireServer("auto", true)
---   Raid   : Event("Setting"):FireServer("raidAuto", true)
+--   ข้อมูลผู้เล่น = require(Client.UI).Data()  (สำรอง: ดักจาก Remotes.Data)
+--   Story   : Func("Story"):InvokeServer("start", ด่าน, ระดับ) / ("leave")
+--             ด่าน = Story.Chapters[บท].stages[i].n   ระดับ = Story.Diffs[i] (NORMAL/HARD/NIGHTMARE/ABYSS)
+--             ดาวที่ได้ = Story.Prog(data, ระดับ)[ด่าน]
+--             ออโต้ของเกม: Event("Setting"):FireServer("storyAuto", true | "repeat" | false)
+--   จบด่าน  : Remotes.Battle -> ("storyend", {win, stage, diff, gems, frags})
+--   สู้ออโต้ : Event("Setting"):FireServer("auto", bool)
+--   Raid    : Func("Raid"):InvokeServer("create", ระดับ, บอส) แล้ว ("start") / ("leave")
+--             บอส = Raid.List, ระดับ = Raid.Diffs   ออโต้ของเกม: Setting("raidAuto", bool)
 --   Boss Rush: Func("Rush"):InvokeServer("start", id)  คูลดาวน์ BossRush.RestLeft(data.rushClearAt, now)
---            Event("Setting"):FireServer("opt", {"rushAuto", true})
---   World Boss: Func("WorldBoss"):InvokeServer("fight") / ("openbag")
---   รับรางวัล: Func("Claim"):InvokeServer("daily"|"bonus"|"offline"|"all"|"group")
---   Tavern : Func("Tavern"):InvokeServer("collect", "s1") เมื่อภารกิจครบเวลา (Tavern.Runs)
---   สุ่ม    : UI.DoRoll(จำนวน, แบนเนอร์) ของเกมเอง  ราคา Defs.SummonCost(data, จำนวน)
---   โค้ด    : Func("Code"):InvokeServer(โค้ด)
---   AFK    : เกมย้ายเซิร์ฟเองเมื่อไม่ขยับ ~18 นาที (Defs.Afk.rejoinAt = 1080)
+--             ออโต้ของเกม: Setting("opt", {"rushAuto", bool})
+--   Elem Rush: Func("Elem"):InvokeServer("start", key)  key = ElemRush.List
+--   World Boss: Func("WorldBoss"):InvokeServer("fight" | "openbag" | "view")
+--   รางวัล   : Func("Claim"):InvokeServer("daily"|"bonus"|"offline"|"all"|"group")
+--   Tavern  : Func("Tavern"):InvokeServer("collect", "sN") / ("reroll")
+--   สุ่ม     : UI.DoRoll(จำนวน, idแบนเนอร์|nil) ของเกมเอง  ราคา Defs.SummonCost(data, จำนวน)
+--   โค้ด     : Func("Code"):InvokeServer(โค้ด)
 -- ไม่แตะรีโมท AddCurrency / GiveGems / GiveUnit / UnlockAll / Admin
--- ทุกฟังก์ชันเริ่มที่ "ปิด"
+-- ทุกฟังก์ชันเริ่มที่ "ปิด"  เปิดสคริปต์แล้วไม่เปลี่ยนค่าในเกมจนกว่าจะกดเอง
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local VirtualUser = game:GetService("VirtualUser")
+local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
@@ -28,40 +33,64 @@ env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
 local function alive() return env.APLRun == RUN end
 
-local function req(path)
-    local ok, m = pcall(require, path)
+local logs = {}
+local function log(s)
+    table.insert(logs, 1, os.date("%H:%M:%S ") .. tostring(s))
+    while #logs > 12 do table.remove(logs) end
+end
+
+local function req(parent, name)
+    local ok, m = pcall(function() return require(parent:WaitForChild(name, 10)) end)
     if ok then return m end
+    log("โหลด " .. name .. " ไม่ได้: " .. tostring(m))
     return nil
 end
 
-local Net = req(RS:WaitForChild("Shared"):WaitForChild("Net"))
-local Story = req(RS.Shared:WaitForChild("Story"))
-local Defs = req(RS.Shared:WaitForChild("Defs"))
-local BossRush = req(RS.Shared:WaitForChild("BossRush"))
-local Tavern = req(RS.Shared:WaitForChild("Tavern"))
+local Shared = RS:WaitForChild("Shared")
 local Client = RS:WaitForChild("Client")
-local UI = req(Client:WaitForChild("UI"))
-local StoryUI = req(Client:WaitForChild("StoryUI"))
-local RaidUI = req(Client:WaitForChild("RaidUI"))
-local BossRushUI = req(Client:WaitForChild("BossRushUI"))
-local SecretUI = req(Client:WaitForChild("SecretUI"))
-local DungeonUI = req(Client:WaitForChild("DungeonUI"))
-local ElemRushUI = req(Client:WaitForChild("ElemRushUI"))
+local Net = req(Shared, "Net")
+local Story = req(Shared, "Story")
+local Defs = req(Shared, "Defs")
+local BossRush = req(Shared, "BossRush")
+local Raid = req(Shared, "Raid")
+local ElemRush = req(Shared, "ElemRush")
+local Tavern = req(Shared, "Tavern")
+local UI = req(Client, "UI")
+local StoryUI = req(Client, "StoryUI")
+local RaidUI = req(Client, "RaidUI")
+local BossRushUI = req(Client, "BossRushUI")
+local SecretUI = req(Client, "SecretUI")
+local DungeonUI = req(Client, "DungeonUI")
+local ElemRushUI = req(Client, "ElemRushUI")
 
+---------------------------------------------------------------- ค่าตั้ง
 local cfg = {
-    story = false, storyMode = "ไล่ด่านถัดไป",
-    autoBattle = false,
-    raid = false,
-    rush = false, rushId = nil,
-    wboss = false, wbossEvery = 300,
-    claim = false,
-    tavern = false,
-    summon = false, summonCount = 10, keepGems = 0, skipAnim = false,
+    -- Story
+    storyLoop = false,
+    storyDiff = 1, storyChapter = 1, storyIndex = 1,
+    storyMode = "เล่นด่านที่เลือกซ้ำ",
+    storyGap = 3, storyMax = 0, storyStopLose = false,
+    -- Raid
+    raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 5, raidMax = 0,
+    -- Rush
+    rushLoop = false, rushId = nil,
+    -- Elem
+    elemLoop = false, elemKey = nil, elemGap = 5,
+    -- World Boss
+    wbLoop = false, wbEvery = 300,
+    -- สุ่ม
+    sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1,
+    -- รางวัล
+    claimLoop = false, claimEvery = 90,
+    claim = { daily = true, bonus = true, offline = true, all = true, group = false },
+    tavernLoop = false,
+    -- อื่นๆ
     antiAfk = false,
 }
 local stat = {
-    story = "-", rush = "-", wboss = "-", claim = "-", tavern = "-", summon = "-", code = "-",
-    rolls = 0, claims = 0, tavernGot = 0,
+    story = "-", raid = "-", rush = "-", elem = "-", wb = "-", summon = "-", claim = "-", tavern = "-", code = "-",
+    storyRuns = 0, storyWin = 0, storyLose = 0, storyGems = 0,
+    raidRuns = 0, raidWin = 0, rolls = 0, claims = 0, tavernGot = 0,
 }
 
 ---------------------------------------------------------------- เรียกเซิร์ฟ
@@ -77,6 +106,7 @@ local function fire(name, ...)
     local args = table.pack(...)
     pcall(function() Net.Event(name):FireServer(table.unpack(args, 1, args.n)) end)
 end
+local function okOf(r) return type(r) == "table" and r.ok == true end
 local function msgOf(r, err)
     if type(r) == "table" then
         if r.ok then return "สำเร็จ" end
@@ -99,7 +129,6 @@ local function data()
     end
     return captured
 end
-
 local function serverNow()
     if Defs and Defs.ServerNow then
         local ok, t = pcall(Defs.ServerNow)
@@ -108,8 +137,8 @@ local function serverNow()
     return os.time()
 end
 
--- ว่างอยู่ไหม (ไม่ได้อยู่ใน Story/Raid/Rush/Secret/Dungeon/Elem)  โหมด Infinite = ว่าง
-local wbLockUntil = 0
+-- กำลังอยู่ในโหมดไหน (Infinite = ว่าง)
+local lockUntil, lockName = 0, nil
 local function check(mod, fn)
     if mod and mod[fn] then
         local ok, r = pcall(mod[fn])
@@ -121,177 +150,289 @@ local function busyWhere()
     if check(StoryUI, "InStory") then return "Story" end
     if check(RaidUI, "InRaid") then return "Raid" end
     if check(BossRushUI, "InRush") then return "Boss Rush" end
+    if check(ElemRushUI, "InFight") then return "Elem Rush" end
     if check(SecretUI, "InFight") then return "Secret" end
     if check(DungeonUI, "InFight") then return "Dungeon" end
-    if check(ElemRushUI, "InFight") then return "Elem Rush" end
-    if os.clock() < wbLockUntil then return "World Boss" end
+    if os.clock() < lockUntil then return lockName end
     return nil
 end
+local function lock(name, secs) lockName = name; lockUntil = os.clock() + secs end
 
 ---------------------------------------------------------------- Story
-local lastStoryTry = 0
-local function storyAutoValue()
-    if not cfg.story then return false end
-    return cfg.storyMode == "เล่นด่านเดิมซ้ำ" and "repeat" or true
+local function diffName(i)
+    return Story and Story.Diffs and Story.Diffs[i] and Story.Diffs[i].name or tostring(i)
 end
-local function applyStoryAuto()
-    local v = storyAutoValue()
-    local d = data()
-    if d then d.storyAuto = v end
-    fire("Setting", "storyAuto", v)
+local function stageNum(ch, idx)
+    local c = Story and Story.Chapters and Story.Chapters[ch]
+    local s = c and c.stages and c.stages[idx]
+    return s and s.n
+end
+local function stageCode(n)
+    local st = Story and Story.Stage and Story.Stage(n)
+    return st and (st.code .. " " .. tostring(st.name)) or ("ด่าน " .. tostring(n))
+end
+local function starsOf(d, diff, n)
+    local ok, prog = pcall(Story.Prog, d, diff)
+    return ok and type(prog) == "table" and (tonumber(prog[n]) or 0) or 0
+end
+local function unlocked(d, diff, n)
+    local ok, r = pcall(function() return Story.Unlocked(Story.Prog(d, diff), n) end)
+    return ok and r == true
 end
 
-local function startStory()
+local storyTarget -- ด่านที่จะลงรอบถัดไป (โหมดไล่ต่อ)
+local lastStoryStart = 0
+local function pickStory()
     local d = data()
-    if not (d and Story) then stat.story = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
-    local ok, diff, stage = pcall(Story.Continue, d)
-    if not ok or not stage then stat.story = "หาด่านไม่ได้"; return end
-    if cfg.storyMode == "เล่นด่านเดิมซ้ำ" then
-        -- ด่านล่าสุดที่ปลดล็อก (ถ้าผ่านหมดแล้ว = ด่านสุดท้าย)
-        local ok2, s2 = pcall(Story.Next, Story.Prog(d, diff))
-        if ok2 and s2 then stage = s2 end
+    if not (d and Story) then return nil, nil, "ยังไม่ได้ข้อมูลผู้เล่น" end
+    local diff = cfg.storyDiff
+    if cfg.storyMode == "ด่านที่ยังไม่ผ่าน (เกมเลือก)" then
+        local ok, dd, n = pcall(Story.Continue, d)
+        if ok and n then return n, dd end
+        return nil, nil, "หาด่านไม่ได้"
     end
-    local r, err = invoke("Story", "start", stage, diff)
-    local st = Story.Stage and Story.Stage(stage)
-    local dname = Story.Diffs and Story.Diffs[diff] and Story.Diffs[diff].name or tostring(diff)
-    stat.story = ("เริ่ม %s %s: %s"):format(dname, st and st.code or ("ด่าน " .. stage), msgOf(r, err))
+    local base = stageNum(cfg.storyChapter, cfg.storyIndex)
+    if not base then return nil, nil, "ด่านที่เลือกไม่ถูกต้อง" end
+    local n = base
+    if cfg.storyMode == "ไล่ต่อจากด่านที่เลือก" then
+        n = storyTarget or base
+        -- ผ่านแล้วขยับไปด่านถัดไปที่ปลดล็อก
+        while starsOf(d, diff, n) > 0 and n < (Story.Count or n) and unlocked(d, diff, n + 1) do n += 1 end
+        storyTarget = n
+    end
+    if not unlocked(d, diff, n) then
+        return nil, nil, ("%s %s ยังไม่ปลดล็อก"):format(diffName(diff), stageCode(n))
+    end
+    return n, diff
+end
+local function startStory()
+    local n, diff, why = pickStory()
+    if not n then stat.story = why; return false end
+    local r, err = invoke("Story", "start", n, diff)
+    stat.story = ("เริ่ม %s %s: %s"):format(diffName(diff), stageCode(n), msgOf(r, err))
+    if okOf(r) then lock("Story", 6) end
+    return okOf(r)
+end
+
+---------------------------------------------------------------- Raid
+local function startRaid()
+    local boss = cfg.raidBoss or (Raid and Raid.List and Raid.List[1])
+    if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
+    local r, err = invoke("Raid", "create", cfg.raidDiff, boss)
+    if not okOf(r) then
+        -- มีห้องอยู่แล้ว ลองเริ่มเลย
+        local r2, err2 = invoke("Raid", "start")
+        stat.raid = ("สร้างห้อง: %s • เริ่ม: %s"):format(msgOf(r, err), msgOf(r2, err2))
+        if okOf(r2) then lock("Raid", 8) end
+        return okOf(r2)
+    end
+    task.wait(0.8)
+    local r2, err2 = invoke("Raid", "start")
+    stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), tostring(cfg.raidDiff), msgOf(r2, err2))
+    if okOf(r2) then lock("Raid", 8) end
+    return okOf(r2)
 end
 
 ---------------------------------------------------------------- Boss Rush
-local function rushReady()
+local function rushLeft()
     local d = data()
-    if not (d and BossRush and BossRush.RestLeft) then return false, 0 end
+    if not (d and BossRush and BossRush.RestLeft) then return nil end
     local ok, left = pcall(BossRush.RestLeft, d.rushClearAt, serverNow())
-    if not ok then return false, 0 end
-    return left <= 0, left
+    return ok and left or nil
 end
 local function startRush()
     local id = cfg.rushId or (BossRush and BossRush.Rushes and BossRush.Rushes[1] and BossRush.Rushes[1].id)
-    if not id then stat.rush = "ไม่มีรายการ Rush"; return end
+    if not id then stat.rush = "ไม่มีรายการ Rush"; return false end
     local r, err = invoke("Rush", "start", id)
     stat.rush = ("เริ่ม %s: %s"):format(tostring(id), msgOf(r, err))
+    if okOf(r) then lock("Boss Rush", 8) end
+    return okOf(r)
+end
+
+---------------------------------------------------------------- Elem Rush
+local function startElem()
+    local key = cfg.elemKey or (ElemRush and ElemRush.List and ElemRush.List[1])
+    if not key then stat.elem = "ไม่มีรายการ"; return false end
+    local r, err = invoke("Elem", "start", key)
+    stat.elem = ("เริ่ม %s: %s"):format(tostring(key), msgOf(r, err))
+    if okOf(r) then lock("Elem Rush", 8) end
+    return okOf(r)
 end
 
 ---------------------------------------------------------------- World Boss
-local lastWb = 0
-local function fightWorldBoss()
+local lastWb = -1e9
+local function fightWB()
     lastWb = os.clock()
     local r, err = invoke("WorldBoss", "fight")
-    stat.wboss = "สู้: " .. msgOf(r, err)
-    if type(r) == "table" and r.ok then wbLockUntil = os.clock() + 150 end
-    task.delay(2, function() invoke("WorldBoss", "openbag") end)
+    stat.wb = "สู้: " .. msgOf(r, err) .. " " .. os.date("%H:%M")
+    if okOf(r) then lock("World Boss", 150) end
+    task.delay(3, function() invoke("WorldBoss", "openbag") end)
+    return okOf(r)
 end
--- จบการสู้บอสโลก = ปลดล็อก
+
+---------------------------------------------------------------- ผลการสู้
 pcall(function()
-    RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind)
-        if type(kind) == "string" and kind:lower():find("end") and os.clock() < wbLockUntil then
-            wbLockUntil = os.clock() + 3
+    RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
+        if not alive() or type(kind) ~= "string" then return end
+        if kind == "storyend" and type(p) == "table" then
+            stat.storyRuns += 1
+            if p.win then stat.storyWin += 1 else stat.storyLose += 1 end
+            stat.storyGems += tonumber(p.gems) or 0
+            log(("Story %s %s: %s +%d เพชร"):format(diffName(p.diff), stageCode(p.stage), p.win and "ชนะ" or "แพ้", tonumber(p.gems) or 0))
+            if not p.win and cfg.storyStopLose and cfg.storyLoop then
+                cfg.storyLoop = false
+                stat.story = "แพ้ -> หยุดลูป Story แล้ว"
+                pcall(function() env.APLFluent.Options.APLStoryLoop:SetValue(false) end)
+            end
+            if cfg.storyMax > 0 and stat.storyRuns >= cfg.storyMax and cfg.storyLoop then
+                cfg.storyLoop = false
+                stat.story = ("ครบ %d รอบ -> หยุด"):format(cfg.storyMax)
+                pcall(function() env.APLFluent.Options.APLStoryLoop:SetValue(false) end)
+            end
+            lock("Story", cfg.storyGap)
+        elseif kind == "raidend" then
+            stat.raidRuns += 1
+            if type(p) == "table" and p.win then stat.raidWin += 1 end
+            log("Raid จบ " .. ((type(p) == "table" and p.win) and "ชนะ" or ""))
+            if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
+                cfg.raidLoop = false
+                pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
+            end
+            lock("Raid", cfg.raidGap)
+        elseif kind == "rushend" or kind == "erushend" then
+            log(kind == "rushend" and "Boss Rush จบ" or "Elem Rush จบ")
+            lock("พัก", cfg.elemGap)
+        elseif kind:lower():find("end") and lockName == "World Boss" then
+            lock("พัก", 3)
         end
     end)
 end)
 
----------------------------------------------------------------- ตัวจัดคิว (เริ่มได้ทีละโหมดเมื่อว่าง)
+---------------------------------------------------------------- ตัวจัดคิว (ทีละโหมด เมื่อว่าง)
+-- ลำดับ: World Boss > Boss Rush > Elem Rush > Raid > Story
+local lastTry = {}
+local function tryEvery(k, secs)
+    if os.clock() - (lastTry[k] or 0) < secs then return false end
+    lastTry[k] = os.clock()
+    return true
+end
 task.spawn(function()
     while alive() do
         pcall(function()
-            local where = busyWhere()
-            if where then return end
-            local now = os.clock()
-            if cfg.wboss and now - lastWb >= cfg.wbossEvery then
-                fightWorldBoss()
-                return
+            if busyWhere() then return end
+            if cfg.wbLoop and os.clock() - lastWb >= cfg.wbEvery then fightWB() return end
+            if cfg.rushLoop then
+                local left = rushLeft()
+                if left and left <= 0 then
+                    if tryEvery("rush", 15) then startRush() return end
+                elseif left then
+                    stat.rush = ("คูลดาวน์อีก %d:%02d"):format(left // 60, math.floor(left % 60))
+                end
             end
-            if cfg.rush then
-                local ready, left = rushReady()
-                if ready then startRush() return end
-                stat.rush = ("คูลดาวน์อีก %d นาที"):format(math.ceil((left or 0) / 60))
-            end
-            if cfg.story and now - lastStoryTry >= 8 then
-                lastStoryTry = now
-                startStory()
-            end
+            if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
+            if cfg.raidLoop and tryEvery("raid", 10) then if startRaid() then return end end
+            if cfg.storyLoop and tryEvery("story", math.max(3, cfg.storyGap)) then startStory() end
         end)
-        task.wait(2)
+        task.wait(1)
     end
 end)
 
----------------------------------------------------------------- รับรางวัล / Tavern
-local CLAIMS = { "daily", "bonus", "offline", "all", "group" }
+---------------------------------------------------------------- รางวัล / Tavern
+local CLAIM_KEYS = { "daily", "bonus", "offline", "all", "group" }
+local function claimNow()
+    local got, list = 0, {}
+    for _, k in ipairs(CLAIM_KEYS) do
+        if cfg.claim[k] then
+            local r = invoke("Claim", k)
+            if okOf(r) then got += 1; table.insert(list, k) end
+            task.wait(0.4)
+        end
+    end
+    stat.claims += got
+    stat.claim = ("%s ได้ %d อย่าง %s (รวม %d)"):format(os.date("%H:%M"), got,
+        #list > 0 and ("[" .. table.concat(list, ",") .. "]") or "", stat.claims)
+end
+local function tavernNow()
+    local d = data()
+    if not (d and Tavern and Tavern.Runs) then stat.tavern = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local ok, runs = pcall(Tavern.Runs, d)
+    if not ok then stat.tavern = "อ่านข้อมูล Tavern ไม่ได้"; return end
+    local done, waiting, soon = 0, 0, nil
+    for _, run in ipairs(runs) do
+        if run.left <= 0 then
+            local r = invoke("Tavern", "collect", run.slot)
+            if okOf(r) then done += 1 end
+            task.wait(0.5)
+        else
+            waiting += 1
+            soon = soon and math.min(soon, run.left) or run.left
+        end
+    end
+    stat.tavernGot += done
+    stat.tavern = ("เก็บแล้ว %d • ไปอยู่ %d%s"):format(stat.tavernGot, waiting,
+        soon and (" • เสร็จอันแรกใน %d นาที"):format(math.ceil(soon / 60)) or "")
+end
+task.spawn(function()
+    local nextClaim, nextTav = 0, 0
+    while alive() do
+        if cfg.claimLoop and os.clock() >= nextClaim then
+            nextClaim = os.clock() + cfg.claimEvery
+            pcall(claimNow)
+        end
+        if cfg.tavernLoop and os.clock() >= nextTav then
+            nextTav = os.clock() + 60
+            pcall(tavernNow)
+        end
+        task.wait(1)
+    end
+end)
+
+---------------------------------------------------------------- สุ่ม
+local function rollOnce()
+    local d = data()
+    if not (d and UI and UI.DoRoll and Defs and Defs.SummonCost) then
+        stat.summon = "ใช้ระบบสุ่มของเกมไม่ได้"
+        return false
+    end
+    local okC, cost = pcall(Defs.SummonCost, d, cfg.sumCount)
+    cost = okC and tonumber(cost) or 0
+    local gems = tonumber(d.gems) or 0
+    if gems - cost < cfg.sumKeep then
+        stat.summon = ("เพชรไม่พอ: มี %d ใช้ %d เก็บไว้ %d"):format(gems, cost, cfg.sumKeep)
+        return false
+    end
+    local ok, r = pcall(UI.DoRoll, cfg.sumCount, cfg.sumBanner)
+    if ok and r then
+        stat.rolls += cfg.sumCount
+        stat.summon = ("สุ่มไปแล้ว %d ครั้ง • เพชรเหลือ ~%d"):format(stat.rolls, gems - cost)
+        return true
+    end
+    stat.summon = "เกมยังไม่พร้อมสุ่ม (กำลังโชว์ผล / แบนเนอร์ปิด)"
+    return false
+end
 task.spawn(function()
     while alive() do
-        if cfg.claim then
-            local got = 0
-            for _, k in ipairs(CLAIMS) do
-                local r = invoke("Claim", k)
-                if type(r) == "table" and r.ok then got += 1 end
-                task.wait(0.4)
-            end
-            stat.claims += got
-            stat.claim = ("รอบล่าสุดได้ %d อย่าง (รวม %d) %s"):format(got, stat.claims, os.date("%H:%M"))
-        end
-        if cfg.tavern then
-            local d = data()
-            if d and Tavern and Tavern.Runs then
-                local ok, runs = pcall(Tavern.Runs, d, Tavern.Now and Tavern.Now() or nil)
-                local done, waiting = 0, 0
-                if ok then
-                    for _, run in ipairs(runs) do
-                        if run.left <= 0 then
-                            local r = invoke("Tavern", "collect", run.slot)
-                            if type(r) == "table" and r.ok then done += 1 end
-                            task.wait(0.5)
-                        else
-                            waiting += 1
-                        end
-                    end
-                end
-                stat.tavernGot += done
-                stat.tavern = ("เก็บแล้ว %d • กำลังไป %d"):format(stat.tavernGot, waiting)
+        if cfg.sumLoop then
+            if cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
+                cfg.sumLoop = false
+                stat.summon = ("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax)
+                pcall(function() env.APLFluent.Options.APLSumLoop:SetValue(false) end)
             else
-                stat.tavern = "ยังไม่ได้ข้อมูลผู้เล่น"
+                pcall(rollOnce)
             end
         end
-        local t = os.clock() + 90
-        while alive() and os.clock() < t do task.wait(0.5) end
-    end
-end)
-
----------------------------------------------------------------- สุ่มตัวละคร
-task.spawn(function()
-    while alive() do
-        if cfg.summon then
-            pcall(function()
-                local d = data()
-                if not (d and UI and UI.DoRoll and Defs and Defs.SummonCost) then
-                    stat.summon = "ใช้ระบบสุ่มของเกมไม่ได้"
-                    return
-                end
-                local cost = Defs.SummonCost(d, cfg.summonCount)
-                local gems = tonumber(d.gems) or 0
-                if gems - cost < cfg.keepGems then
-                    stat.summon = ("เพชรไม่พอ (มี %d ต้องใช้ %d เก็บไว้ %d)"):format(gems, cost, cfg.keepGems)
-                    return
-                end
-                if UI.DoRoll(cfg.summonCount, nil) then
-                    stat.rolls += cfg.summonCount
-                    stat.summon = ("สุ่มแล้ว %d ครั้ง • เพชรเหลือ ~%d"):format(stat.rolls, gems - cost)
-                end
-            end)
-        end
-        task.wait(1.5)
+        task.wait(math.max(1, cfg.sumGap))
     end
 end)
 
 ---------------------------------------------------------------- กันหลุด AFK
-LocalPlayer.Idled:Connect(function()
-    if not (alive() and cfg.antiAfk) then return end
+local function poke()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
-end)
+end
+LocalPlayer.Idled:Connect(function() if alive() and cfg.antiAfk then poke() end end)
 task.spawn(function()
     while alive() do
-        if cfg.antiAfk then
-            pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
-        end
+        if cfg.antiAfk then poke() end
         task.wait(60)
     end
 end)
@@ -318,9 +459,9 @@ local function loadFluent(useCache)
     end
     return loadstring(source)()
 end
-local ok, Fluent = pcall(loadFluent, true)
-if not ok or typeof(Fluent) ~= "table" then ok, Fluent = pcall(loadFluent, false) end
-if not ok or typeof(Fluent) ~= "table" then
+local okF, Fluent = pcall(loadFluent, true)
+if not okF or typeof(Fluent) ~= "table" then okF, Fluent = pcall(loadFluent, false) end
+if not okF or typeof(Fluent) ~= "table" then
     warn("[APL] โหลดหน้าต่างไม่ได้: " .. tostring(Fluent))
     return
 end
@@ -329,171 +470,333 @@ env.APLFluent = Fluent
 
 local Window = Fluent:CreateWindow({
     Title = "อนิเมะพิกเซลเลเจนด์",
-    SubTitle = "ฟาร์มอัตโนมัติ",
-    TabWidth = 150,
-    Size = UDim2.fromOffset(580, 440),
+    SubTitle = "ตั้งค่าได้ทุกอย่าง",
+    TabWidth = 140,
+    Size = UDim2.fromOffset(600, 460),
     Acrylic = false,
     Theme = "Darker",
     MinimizeKey = Enum.KeyCode.H,
 })
+
+local ready = false -- กันไม่ให้ค่าเริ่มต้นของหน้าต่างไปเปลี่ยนค่าในเกมตอนเปิด
+local uiErrors = 0
+-- สร้างแต่ละปุ่มแบบกันพัง: ปุ่มไหนพังก็ข้ามไป ที่เหลือยังขึ้นครบ
+local function safe(what, fn)
+    local ok, e = pcall(fn)
+    if not ok then uiErrors += 1; log("สร้าง " .. what .. " ไม่ได้: " .. tostring(e)) end
+end
+local function tab(title, icon)
+    local t
+    local ok = pcall(function() t = Window:AddTab({ Title = title, Icon = icon }) end)
+    if not ok or not t then t = Window:AddTab({ Title = title }) end
+    return t
+end
+local function toggle(sec, id, title, desc, default, fn)
+    safe(title, function()
+        sec:AddToggle(id, { Title = title, Description = desc, Default = default }):OnChanged(function(v)
+            fn(v, ready)
+        end)
+    end)
+end
+local function dropdown(sec, id, title, desc, values, default, fn)
+    local dd
+    safe(title, function()
+        dd = sec:AddDropdown(id, { Title = title, Description = desc, Values = values, Multi = false, Default = default })
+        dd:OnChanged(function(v) fn(v) end)
+    end)
+    return dd
+end
+local function slider(sec, id, title, desc, default, min, max, rounding, fn)
+    safe(title, function()
+        sec:AddSlider(id, { Title = title, Description = desc, Default = default, Min = min, Max = max, Rounding = rounding })
+            :OnChanged(function(v) fn(v) end)
+    end)
+end
+local function input(sec, id, title, desc, default, numeric, fn)
+    safe(title, function()
+        sec:AddInput(id, { Title = title, Description = desc, Default = default, Numeric = numeric, Finished = true })
+            :OnChanged(function(v) fn(v) end)
+    end)
+end
+local function button(sec, title, desc, fn)
+    safe(title, function()
+        sec:AddButton({ Title = title, Description = desc, Callback = function() task.spawn(function() pcall(fn) end) end })
+    end)
+end
+local function para(t, title)
+    local p
+    safe(title, function() p = t:AddParagraph({ Title = title, Content = "-" }) end)
+    return p
+end
+
 local Tabs = {
-    farm = Window:AddTab({ Title = "ฟาร์ม", Icon = "swords" }),
-    summon = Window:AddTab({ Title = "สุ่ม", Icon = "sparkles" }),
-    reward = Window:AddTab({ Title = "รางวัล", Icon = "gift" }),
-    misc = Window:AddTab({ Title = "อื่นๆ", Icon = "settings" }),
+    story = tab("Story", "map"),
+    raid = tab("Raid / บอส", "swords"),
+    summon = tab("สุ่ม", "star"),
+    reward = tab("รางวัล", "gift"),
+    misc = tab("อื่นๆ", "settings"),
+    status = tab("สถานะ", "list"),
 }
 
--- ฟาร์ม
-local sStory = Tabs.farm:AddSection("Story")
-sStory:AddToggle("APLStory", {
-    Title = "ฟาร์ม Story อัตโนมัติ",
-    Description = "เปิดออโต้ของเกม + ว่างเมื่อไหร่เริ่มด่านให้เอง (แพ้แล้วเกมเด้งไป Infinite ก็เริ่มใหม่ให้)",
-    Default = false,
-}):OnChanged(function(v) cfg.story = v; applyStoryAuto() end)
-sStory:AddDropdown("APLStoryMode", {
-    Title = "โหมด",
-    Description = "ไล่ด่านถัดไป = ผ่านแล้วไปด่านต่อ • เล่นด่านเดิมซ้ำ = ฟาร์มด่านล่าสุด",
-    Values = { "ไล่ด่านถัดไป", "เล่นด่านเดิมซ้ำ" },
-    Multi = false,
-    Default = 1,
-}):OnChanged(function(v) cfg.storyMode = v; if cfg.story then applyStoryAuto() end end)
+------------------------------------------------ Story
+local storyPara = para(Tabs.story, "สถานะ Story")
+local sS = Tabs.story:AddSection("เลือกด่าน")
+local diffNames, chapterNames = {}, {}
+if Story and Story.Diffs then for i, d in ipairs(Story.Diffs) do diffNames[i] = d.name or tostring(i) end end
+if Story and Story.Chapters then
+    for i, c in ipairs(Story.Chapters) do chapterNames[i] = ("%d. %s"):format(i, tostring(c.name)) end
+end
+local function stageNames(ch)
+    local out = {}
+    local c = Story and Story.Chapters and Story.Chapters[ch]
+    if c and c.stages then
+        for i, s in ipairs(c.stages) do out[i] = ("%d-%d %s"):format(ch, i, tostring(s.name)) end
+    end
+    if #out == 0 then out = { "1" } end
+    return out
+end
+local function indexIn(list, v) for i, x in ipairs(list) do if x == v then return i end end return 1 end
 
-local sFight = Tabs.farm:AddSection("การสู้ / โหมดอื่น")
-sFight:AddToggle("APLAuto", {
-    Title = "สู้อัตโนมัติ (ปุ่ม AUTO ของเกม)",
-    Default = false,
-}):OnChanged(function(v)
+if #diffNames > 0 then
+    dropdown(sS, "APLStoryDiff", "ระดับความยาก", "NORMAL → HARD → NIGHTMARE → ABYSS", diffNames, 1, function(v)
+        cfg.storyDiff = indexIn(diffNames, v); storyTarget = nil
+    end)
+end
+local stageDD
+if #chapterNames > 0 then
+    dropdown(sS, "APLStoryCh", "บท (Chapter)", nil, chapterNames, 1, function(v)
+        cfg.storyChapter = indexIn(chapterNames, v); cfg.storyIndex = 1; storyTarget = nil
+        if stageDD then pcall(function() stageDD:SetValues(stageNames(cfg.storyChapter)); stageDD:SetValue(stageNames(cfg.storyChapter)[1]) end) end
+    end)
+    stageDD = dropdown(sS, "APLStoryStage", "ด่าน", "ด่าน 5 = บอสประจำบท", stageNames(1), 1, function(v)
+        cfg.storyIndex = indexIn(stageNames(cfg.storyChapter), v); storyTarget = nil
+    end)
+else
+    log("อ่านรายชื่อบท Story ไม่ได้")
+end
+dropdown(sS, "APLStoryMode", "วิธีเล่น", "ซ้ำ = ฟาร์มด่านเดียว • ไล่ต่อ = ผ่านแล้วไปด่านถัดไปเอง • เกมเลือก = ด่านที่ยังไม่ผ่านทั้งหมด",
+    { "เล่นด่านที่เลือกซ้ำ", "ไล่ต่อจากด่านที่เลือก", "ด่านที่ยังไม่ผ่าน (เกมเลือก)" }, 1, function(v)
+        cfg.storyMode = v; storyTarget = nil
+    end)
+
+local sS2 = Tabs.story:AddSection("การวนลูป")
+toggle(sS2, "APLStoryLoop", "▶ วนเล่น Story", "ว่างเมื่อไหร่ลงด่านตามที่เลือกให้ (สคริปต์คุมเอง ปิดออโต้ของเกมด้านล่างไว้จะไม่ซ้อนกัน)", false, function(v)
+    cfg.storyLoop = v
+    if v then storyTarget = nil; stat.storyRuns = 0 end
+end)
+slider(sS2, "APLStoryGap", "พักระหว่างรอบ (วินาที)", nil, 3, 1, 30, 0, function(v) cfg.storyGap = v end)
+input(sS2, "APLStoryMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.storyMax = tonumber(v) or 0 end)
+toggle(sS2, "APLStoryStopLose", "หยุดเมื่อแพ้", nil, false, function(v) cfg.storyStopLose = v end)
+button(sS2, "เริ่มด่านที่เลือกตอนนี้ (ครั้งเดียว)", nil, function() startStory() end)
+button(sS2, "ออกจากด่าน", "กลับไปโหมด Infinite", function()
+    local r, err = invoke("Story", "leave"); stat.story = "ออกจากด่าน: " .. msgOf(r, err)
+end)
+
+local sS3 = Tabs.story:AddSection("ออโต้ของเกมเอง")
+dropdown(sS3, "APLGameStoryAuto", "ออโต้ Story ของเกม", "ปุ่ม AUTO ในหน้าผลของเกม (เปลี่ยนค่าในเกมเมื่อเลือกเท่านั้น)",
+    { "ไม่เปลี่ยน", "ปิด", "NEXT (ไปด่านต่อ)", "REPEAT (ซ้ำด่านเดิม)" }, 1, function(v)
+        if not ready or v == "ไม่เปลี่ยน" then return end
+        local val = (v == "NEXT (ไปด่านต่อ)" and true) or (v == "REPEAT (ซ้ำด่านเดิม)" and "repeat") or false
+        local d = data(); if d then d.storyAuto = val end
+        fire("Setting", "storyAuto", val)
+        log("ตั้งออโต้ Story ของเกม = " .. tostring(val))
+    end)
+toggle(sS3, "APLAutoBattle", "สู้อัตโนมัติ (ปุ่ม AUTO ตอนสู้)", "ใช้กับทุกโหมด", false, function(v, isReady)
+    if not isReady then return end
     local d = data(); if d then d.auto = v end
     fire("Setting", "auto", v)
 end)
-sFight:AddToggle("APLRaid", {
-    Title = "Raid อัตโนมัติ (AUTO RAID ของเกม)",
-    Description = "ต้องเป็นหัวปาร์ตี้ เปิดห้อง Raid เองครั้งแรก แล้วเกมจะลงซ้ำให้",
-    Default = false,
-}):OnChanged(function(v)
-    cfg.raid = v
+
+------------------------------------------------ Raid / บอส
+local raidPara = para(Tabs.raid, "สถานะ")
+local sR = Tabs.raid:AddSection("Raid")
+local raidKeys, raidNames = {}, {}
+if Raid and Raid.List then
+    for i, k in ipairs(Raid.List) do
+        raidKeys[i] = k
+        local b = Raid.Bosses and Raid.Bosses[k]
+        raidNames[i] = b and b.name and (tostring(b.name) .. " (" .. k .. ")") or k
+    end
+end
+local raidDiffNames = {}
+if Raid and Raid.Diffs then for i, d in ipairs(Raid.Diffs) do raidDiffNames[i] = d.name or tostring(i) end end
+if #raidNames > 0 then
+    cfg.raidBoss = raidKeys[1]
+    dropdown(sR, "APLRaidBoss", "บอส", nil, raidNames, 1, function(v) cfg.raidBoss = raidKeys[indexIn(raidNames, v)] end)
+end
+if #raidDiffNames > 0 then
+    dropdown(sR, "APLRaidDiff", "ระดับ", nil, raidDiffNames, 1, function(v) cfg.raidDiff = indexIn(raidDiffNames, v) end)
+end
+toggle(sR, "APLRaidLoop", "▶ วนเล่น Raid (เล่นคนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
+    cfg.raidLoop = v; if v then stat.raidRuns = 0 end
+end)
+slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
+input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
+button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
+button(sR, "ออกจากห้อง Raid", nil, function() local r, e = invoke("Raid", "leave"); stat.raid = "ออก: " .. msgOf(r, e) end)
+toggle(sR, "APLGameRaidAuto", "AUTO RAID ของเกม", "ให้เกมลงซ้ำเองเมื่อเป็นหัวปาร์ตี้", false, function(v, isReady)
+    if not isReady then return end
     local d = data(); if d then d.raidAuto = v end
     fire("Setting", "raidAuto", v)
 end)
 
+local sB = Tabs.raid:AddSection("Boss Rush (คูลดาวน์ 1 ชม.)")
 local rushNames, rushIds = {}, {}
 if BossRush and BossRush.Rushes then
-    for _, r in ipairs(BossRush.Rushes) do
-        local n = tostring(r.name or r.id)
-        table.insert(rushNames, n)
-        rushIds[n] = r.id
-    end
+    for i, r in ipairs(BossRush.Rushes) do rushNames[i] = tostring(r.name or r.id); rushIds[i] = r.id end
 end
-sFight:AddToggle("APLRush", {
-    Title = "Boss Rush อัตโนมัติ",
-    Description = "คูลดาวน์หมดเมื่อไหร่ เริ่มให้ทันที + เปิด rushAuto ของเกม",
-    Default = false,
-}):OnChanged(function(v)
-    cfg.rush = v
+if #rushNames > 0 then
+    cfg.rushId = rushIds[1]
+    dropdown(sB, "APLRushId", "เลือก Rush", nil, rushNames, 1, function(v) cfg.rushId = rushIds[indexIn(rushNames, v)] end)
+end
+toggle(sB, "APLRushLoop", "▶ เริ่มเองเมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
+button(sB, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
+toggle(sB, "APLGameRushAuto", "ไปบอสต่อเอง (rushAuto ของเกม)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
+    if not isReady then return end
     local d = data()
     if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.rushAuto = v end
     fire("Setting", "opt", { "rushAuto", v })
 end)
-if #rushNames > 0 then
-    cfg.rushId = rushIds[rushNames[1]]
-    sFight:AddDropdown("APLRushId", {
-        Title = "เลือก Rush", Values = rushNames, Multi = false, Default = 1,
-    }):OnChanged(function(v) cfg.rushId = rushIds[v] end)
-end
-sFight:AddToggle("APLWBoss", {
-    Title = "World Boss อัตโนมัติ",
-    Description = "ลงสู้ตามรอบเวลา + เปิดกระเป๋ารางวัลบอสให้",
-    Default = false,
-}):OnChanged(function(v) cfg.wboss = v; if v then lastWb = 0 end end)
-sFight:AddSlider("APLWBEvery", {
-    Title = "ลง World Boss ทุกกี่นาที", Default = 5, Min = 1, Max = 60, Rounding = 0,
-}):OnChanged(function(v) cfg.wbossEvery = v * 60 end)
-local farmPara = Tabs.farm:AddParagraph({ Title = "สถานะ", Content = "-" })
 
--- สุ่ม
-local sSum = Tabs.summon:AddSection("สุ่มตัวละคร (ใช้เพชรที่มี)")
-sSum:AddToggle("APLSummon", {
-    Title = "สุ่มอัตโนมัติ",
-    Description = "ใช้ระบบสุ่มของเกม แบนเนอร์ปกติ หยุดเองเมื่อเพชรเหลือถึงที่ตั้งไว้",
-    Default = false,
-}):OnChanged(function(v) cfg.summon = v end)
-sSum:AddDropdown("APLSumCount", {
-    Title = "ครั้งละ", Values = { "1", "10", "50" }, Multi = false, Default = 2,
-}):OnChanged(function(v) cfg.summonCount = tonumber(v) or 10 end)
-sSum:AddInput("APLKeep", {
-    Title = "เก็บเพชรไว้อย่างน้อย", Default = "0", Numeric = true, Finished = true,
-}):OnChanged(function(v) cfg.keepGems = tonumber(v) or 0 end)
-sSum:AddToggle("APLSkipAnim", {
-    Title = "ข้ามแอนิเมชันตอนสุ่ม (AUTO SKIP ของเกม)", Default = false,
-}):OnChanged(function(v)
+local sE = Tabs.raid:AddSection("Elemental Rush")
+local elemKeys, elemNames = {}, {}
+if ElemRush and ElemRush.List then
+    for i, k in ipairs(ElemRush.List) do
+        elemKeys[i] = k
+        local b = ElemRush.Bosses and ElemRush.Bosses[k]
+        elemNames[i] = b and b.name and tostring(b.name) or k
+    end
+end
+if #elemNames > 0 then
+    cfg.elemKey = elemKeys[1]
+    dropdown(sE, "APLElemKey", "บอสธาตุ", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน", elemNames, 1, function(v) cfg.elemKey = elemKeys[indexIn(elemNames, v)] end)
+end
+toggle(sE, "APLElemLoop", "▶ วนเล่น Elem Rush", "ลงจนหมดสิทธิ์ของวัน", false, function(v) cfg.elemLoop = v end)
+slider(sE, "APLElemGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.elemGap = v end)
+button(sE, "เริ่ม Elem Rush ตอนนี้", nil, function() startElem() end)
+
+local sW = Tabs.raid:AddSection("World Boss")
+toggle(sW, "APLWbLoop", "▶ ลง World Boss ตามรอบ", nil, false, function(v) cfg.wbLoop = v; if v then lastWb = -1e9 end end)
+slider(sW, "APLWbEvery", "ทุกกี่นาที", nil, 5, 1, 120, 0, function(v) cfg.wbEvery = v * 60 end)
+button(sW, "สู้ World Boss ตอนนี้", nil, function() fightWB() end)
+button(sW, "เปิดกระเป๋ารางวัลบอส", nil, function() local r, e = invoke("WorldBoss", "openbag"); stat.wb = "เปิดกระเป๋า: " .. msgOf(r, e) end)
+
+------------------------------------------------ สุ่ม
+local sumPara = para(Tabs.summon, "สถานะการสุ่ม")
+local sSu = Tabs.summon:AddSection("ตั้งค่าการสุ่ม")
+local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
+pcall(function()
+    for _, b in ipairs(Defs.Banners or {}) do
+        local live = true
+        pcall(function() live = Defs.BannerLive(b, serverNow()) end)
+        if live then
+            table.insert(bannerNames, ("%s%s"):format(tostring(b.name or b.id), b.tag and (" • " .. b.tag) or ""))
+            table.insert(bannerIds, b.id)
+        end
+    end
+end)
+dropdown(sSu, "APLBanner", "แบนเนอร์", "เฉพาะแบนเนอร์ที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
+    local id = bannerIds[indexIn(bannerNames, v)]
+    cfg.sumBanner = id or nil
+end)
+dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", nil, { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
+input(sSu, "APLSumKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
+input(sSu, "APLSumMax", "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรจะถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
+slider(sSu, "APLSumGap", "เว้นระหว่างครั้ง (วินาที)", nil, 1, 1, 10, 0, function(v) cfg.sumGap = v end)
+toggle(sSu, "APLSumLoop", "▶ สุ่มต่อเนื่อง", nil, false, function(v) cfg.sumLoop = v; if v then stat.rolls = 0 end end)
+button(sSu, "สุ่มครั้งเดียวตอนนี้", nil, function() rollOnce() end)
+toggle(sSu, "APLSkipAnim", "ข้ามแอนิเมชันตอนสุ่ม (AUTO SKIP ของเกม)", nil, false, function(v, isReady)
+    if not isReady then return end
     pcall(function()
         if UI and UI.AutoSkipOn and UI.ToggleAutoSkip and (UI.AutoSkipOn() == true) ~= v then UI.ToggleAutoSkip() end
     end)
 end)
-local sumPara = Tabs.summon:AddParagraph({ Title = "สถานะ", Content = "-" })
 
--- รางวัล
-local sRew = Tabs.reward:AddSection("รับของฟรี")
-sRew:AddToggle("APLClaim", {
-    Title = "รับรางวัลอัตโนมัติ",
-    Description = "รายวัน • โบนัส • ออฟไลน์ • ภารกิจ/ความสำเร็จ (CLAIM ALL) • กลุ่ม  ทุก 90 วิ",
-    Default = false,
-}):OnChanged(function(v) cfg.claim = v end)
-sRew:AddToggle("APLTavern", {
-    Title = "เก็บภารกิจ Tavern อัตโนมัติ",
-    Description = "ภารกิจที่ส่งไปครบเวลาแล้ว เก็บรางวัลให้ (ส่งภารกิจใหม่ต้องเลือกทีมเอง)",
-    Default = false,
-}):OnChanged(function(v) cfg.tavern = v end)
+------------------------------------------------ รางวัล
+local rewPara = para(Tabs.reward, "สถานะรางวัล")
+local sC = Tabs.reward:AddSection("รับรางวัล (เลือกได้ทีละอย่าง)")
+toggle(sC, "APLCDaily", "รางวัลรายวัน (daily)", nil, true, function(v) cfg.claim.daily = v end)
+toggle(sC, "APLCBonus", "โบนัส (bonus)", nil, true, function(v) cfg.claim.bonus = v end)
+toggle(sC, "APLCOffline", "รางวัลออฟไลน์ (offline)", nil, true, function(v) cfg.claim.offline = v end)
+toggle(sC, "APLCAll", "ภารกิจ + ความสำเร็จ (CLAIM ALL)", nil, true, function(v) cfg.claim.all = v end)
+toggle(sC, "APLCGroup", "รางวัลกลุ่ม (ต้องอยู่กลุ่มเกม)", nil, false, function(v) cfg.claim.group = v end)
+toggle(sC, "APLClaimLoop", "▶ รับอัตโนมัติตามรอบ", "รับเฉพาะอันที่ติ๊กไว้ข้างบน", false, function(v) cfg.claimLoop = v end)
+slider(sC, "APLClaimEvery", "ทุกกี่วินาที", nil, 90, 30, 600, 0, function(v) cfg.claimEvery = v end)
+button(sC, "รับตอนนี้", nil, function() claimNow() end)
+
+local sT = Tabs.reward:AddSection("Tavern")
+toggle(sT, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที (ส่งภารกิจใหม่ต้องเลือกทีมในเกม)", false, function(v) cfg.tavernLoop = v end)
+button(sT, "เก็บตอนนี้", nil, function() tavernNow() end)
+button(sT, "สุ่มภารกิจใหม่ (Reroll)", "อาจใช้ของในเกมตามที่เกมกำหนด", function()
+    local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
+end)
+
+local sCode = Tabs.reward:AddSection("โค้ด")
 local codeText = ""
-sRew:AddInput("APLCodes", {
-    Title = "โค้ด", Description = "ใส่ได้หลายโค้ด คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false,
-}):OnChanged(function(v) codeText = v end)
-sRew:AddButton({
-    Title = "แลกโค้ด",
-    Callback = function()
-        task.spawn(function()
-            local res = {}
-            for code in codeText:gmatch("[^,%s]+") do
-                local r, err = invoke("Code", code)
-                table.insert(res, code .. ": " .. msgOf(r, err))
-                task.wait(0.6)
-            end
-            stat.code = #res > 0 and table.concat(res, "\n") or "ยังไม่ได้ใส่โค้ด"
-        end)
-    end,
-})
-local rewPara = Tabs.reward:AddParagraph({ Title = "สถานะ", Content = "-" })
+safe("ช่องโค้ด", function()
+    sCode:AddInput("APLCodes", { Title = "โค้ด", Description = "ใส่หลายโค้ดได้ คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false })
+        :OnChanged(function(v) codeText = v end)
+end)
+button(sCode, "แลกโค้ด", nil, function()
+    local res = {}
+    for code in codeText:gmatch("[^,%s]+") do
+        local r, err = invoke("Code", code)
+        table.insert(res, code .. ": " .. msgOf(r, err))
+        task.wait(0.6)
+    end
+    stat.code = #res > 0 and table.concat(res, "\n") or "ยังไม่ได้ใส่โค้ด"
+end)
 
--- อื่นๆ
-local sMisc = Tabs.misc:AddSection("ตัวช่วย")
-sMisc:AddToggle("APLAfk", {
-    Title = "กันหลุด AFK",
-    Description = "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที เปิดอันนี้ไว้ฟาร์มยาวได้",
-    Default = false,
-}):OnChanged(function(v) cfg.antiAfk = v end)
-sMisc:AddButton({
-    Title = "ปิดสคริปต์",
-    Description = "หยุดทุกอย่าง (ออโต้ที่ตั้งในเกมจะยังอยู่ ปิดสวิตช์ก่อนถ้าไม่อยากให้ค้าง)",
-    Callback = function()
-        env.APLRun = (env.APLRun or 0) + 1
-        pcall(function() Fluent:Destroy() end)
-    end,
-})
+------------------------------------------------ อื่นๆ
+local sM = Tabs.misc:AddSection("ตัวช่วย")
+toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
+button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
+    for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop" }) do
+        pcall(function() Fluent.Options[id]:SetValue(false) end)
+    end
+end)
+button(sM, "ปิดสคริปต์", nil, function()
+    env.APLRun = (env.APLRun or 0) + 1
+    pcall(function() Fluent:Destroy() end)
+end)
 
-Window:SelectTab(1)
-Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์", Content = "โหลดแล้ว • กด H ซ่อน/โชว์", Duration = 5 })
+------------------------------------------------ สถานะรวม
+local allPara = para(Tabs.status, "ภาพรวม")
+local logPara = para(Tabs.status, "บันทึก")
 
+ready = true
+pcall(function() Window:SelectTab(1) end)
+pcall(function()
+    Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์", Content = uiErrors > 0
+        and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
+        or "โหลดแล้ว • กด H ซ่อน/โชว์", Duration = 6 })
+end)
+
+local function setP(p, s) if p then pcall(function() p:SetDesc(s) end) end end
 task.spawn(function()
     while alive() and not Fluent.Unloaded do
+        local d = data()
+        local gems = d and tonumber(d.gems) or 0
+        local where = busyWhere() or "ว่าง / Infinite"
+        local nd = d and "" or "\n⚠ ยังไม่ได้ข้อมูลผู้เล่น"
+        local sel = ""
         pcall(function()
-            local d = data()
-            local gems = d and tonumber(d.gems) or 0
-            local where = busyWhere() or "ว่าง / Infinite"
-            farmPara:SetDesc(("ตอนนี้: %s  •  เพชร: %d%s\nStory: %s\nBoss Rush: %s\nWorld Boss: %s"):format(
-                where, gems, d and "" or "  (ยังไม่ได้ข้อมูลผู้เล่น)", stat.story, stat.rush, stat.wboss))
-            sumPara:SetDesc(("เพชร: %d\n%s"):format(gems, stat.summon))
-            rewPara:SetDesc(("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
+            local n = stageNum(cfg.storyChapter, cfg.storyIndex)
+            sel = ("%s %s  ดาว %d"):format(diffName(cfg.storyDiff), n and stageCode(n) or "-", d and n and starsOf(d, cfg.storyDiff, n) or 0)
         end)
+        setP(storyPara, ("ตอนนี้: %s • เพชร %d%s\nเลือกไว้: %s\nรอบนี้: %d (ชนะ %d แพ้ %d) • ได้เพชร %d\n%s"):format(
+            where, gems, nd, sel, stat.storyRuns, stat.storyWin, stat.storyLose, stat.storyGems, stat.story))
+        local left = rushLeft()
+        setP(raidPara, ("ตอนนี้: %s\nRaid: %s (รอบ %d ชนะ %d)\nBoss Rush: %s%s\nElem: %s\nWorld Boss: %s"):format(
+            where, stat.raid, stat.raidRuns, stat.raidWin, stat.rush,
+            left and (left > 0 and ("\nคูลดาวน์ Rush อีก %d นาที"):format(math.ceil(left / 60)) or "\nRush พร้อมลง") or "",
+            stat.elem, stat.wb))
+        setP(sumPara, ("เพชร: %d\n%s"):format(gems, stat.summon))
+        setP(rewPara, ("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
+        setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
+            where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
+        setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
     if alive() then env.APLRun += 1 end
