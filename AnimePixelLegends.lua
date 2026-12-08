@@ -39,6 +39,11 @@ local function log(s)
     while #logs > 12 do table.remove(logs) end
 end
 
+-- ปิด/เปิดสวิตช์ในหน้าต่างจากโค้ด (ให้ลูปปิดสวิตช์ตัวเองได้)
+local function setToggle(id, v)
+    pcall(function() env.APLFluent.Options[id]:SetValue(v) end)
+end
+
 local function req(parent, name)
     local ok, m = pcall(function() return require(parent:WaitForChild(name, 10)) end)
     if ok then return m end
@@ -80,6 +85,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1,
+    tapReveal = false, tapGap = 0.8,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
     claim = { daily = true, bonus = true, offline = true, all = true, group = false },
@@ -388,14 +394,29 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------- สุ่ม
+-- หน้าผลสุ่มของเกมรอให้แตะ 30 วิ ถ้าไม่ได้เปิด "อัญเชิญอัตโนมัติ" ของเกม (เปิดอยู่ = รอแค่ 1.5 วิ)
+-- โหมดออโต้เลยใช้ระบบอัญเชิญอัตโนมัติของเกมเอง (UI.AutoSummon / ToggleAutoSummon / DoRoll) แล้วสคริปต์คุมเงื่อนไขหยุด
+local VIM = game:GetService("VirtualInputManager")
+local function costOf(d, n)
+    local ok, c = pcall(Defs.SummonCost, d, n)
+    return ok and tonumber(c) or 0
+end
+local function gameAuto()
+    if not (UI and UI.AutoSummon) then return nil end
+    local ok, st = pcall(UI.AutoSummon)
+    return ok and type(st) == "table" and st or nil
+end
+local function stopGameAuto(why)
+    local st = gameAuto()
+    if st and (st.on or st.armed) then pcall(UI.StopAutoSummon, why) end
+end
 local function rollOnce()
     local d = data()
     if not (d and UI and UI.DoRoll and Defs and Defs.SummonCost) then
         stat.summon = "ใช้ระบบสุ่มของเกมไม่ได้"
         return false
     end
-    local okC, cost = pcall(Defs.SummonCost, d, cfg.sumCount)
-    cost = okC and tonumber(cost) or 0
+    local cost = costOf(d, cfg.sumCount)
     local gems = tonumber(d.gems) or 0
     if gems - cost < cfg.sumKeep then
         stat.summon = ("เพชรไม่พอ: มี %d ใช้ %d เก็บไว้ %d"):format(gems, cost, cfg.sumKeep)
@@ -404,24 +425,99 @@ local function rollOnce()
     local ok, r = pcall(UI.DoRoll, cfg.sumCount, cfg.sumBanner)
     if ok and r then
         stat.rolls += cfg.sumCount
-        stat.summon = ("สุ่มไปแล้ว %d ครั้ง • เพชรเหลือ ~%d"):format(stat.rolls, gems - cost)
+        stat.summon = ("สุ่มแล้ว %d ครั้ง • เพชรเหลือ ~%d"):format(stat.rolls, gems - cost)
         return true
     end
     stat.summon = "เกมยังไม่พร้อมสุ่ม (กำลังโชว์ผล / แบนเนอร์ปิด)"
     return false
 end
+
+-- เริ่มอัญเชิญอัตโนมัติของเกม: ติดอาวุธ แล้วกดสุ่มครั้งแรก
+local autoBase = 0
+local function startGameAuto()
+    local st = gameAuto()
+    if not (st and UI.ToggleAutoSummon) then return rollOnce() end
+    if not (st.on or st.armed) then pcall(UI.ToggleAutoSummon) end
+    task.wait(0.2)
+    autoBase = stat.rolls
+    local ok = rollOnce()
+    if ok then stat.summon = "อัญเชิญอัตโนมัติทำงาน..." end
+    return ok
+end
+
+local function sumOff(msg)
+    cfg.sumLoop = false
+    stat.summon = msg
+    stopGameAuto(msg)
+    setToggle("APLSumLoop", false)
+end
+
 task.spawn(function()
     while alive() do
         if cfg.sumLoop then
-            if cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
-                cfg.sumLoop = false
-                stat.summon = ("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax)
-                pcall(function() env.APLFluent.Options.APLSumLoop:SetValue(false) end)
-            else
-                pcall(rollOnce)
-            end
+            pcall(function()
+                local d = data()
+                local st = gameAuto()
+                local gems = d and tonumber(d.gems) or 0
+                local cost = d and costOf(d, cfg.sumCount) or 0
+                if st and st.on then
+                    -- เกมกำลังสุ่มเอง: นับจำนวน + เช็คเงื่อนไขหยุด
+                    stat.rolls = autoBase + (tonumber(st.n) or 0) * cfg.sumCount
+                    stat.summon = ("ออโต้: สุ่มแล้ว %d ครั้ง • เพชร %d"):format(stat.rolls, gems)
+                    if cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
+                        sumOff(("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax))
+                    elseif gems - cost < cfg.sumKeep then
+                        sumOff(("เพชรเหลือ %d ถึงที่เก็บไว้ -> หยุด"):format(gems))
+                    end
+                elseif cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
+                    sumOff(("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax))
+                elseif gems - cost < cfg.sumKeep then
+                    sumOff(("เพชรไม่พอ: มี %d ใช้ %d เก็บไว้ %d -> หยุด"):format(gems, cost, cfg.sumKeep))
+                else
+                    startGameAuto()
+                end
+            end)
         end
         task.wait(math.max(1, cfg.sumGap))
+    end
+end)
+
+-- แตะผ่านหน้าผลสุ่ม (ปุ่มเต็มจอ ZIndex 60 ที่เกมสร้างตอนโชว์ผล) = เหมือนผู้เล่นแตะเอง
+local function findReveal()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    for _, o in ipairs(pg:GetDescendants()) do
+        if o:IsA("TextButton") and o.ZIndex == 60 and o.Visible and o.Text == ""
+            and o.Size == UDim2.fromScale(1, 1) and o.BackgroundTransparency < 0.2 then
+            return o
+        end
+    end
+    return nil
+end
+local function tap(btn)
+    if typeof(firesignal) == "function" then
+        if pcall(firesignal, btn.Activated) then return end
+    end
+    if typeof(getconnections) == "function" then
+        local ok = pcall(function() for _, c in ipairs(getconnections(btn.Activated)) do c:Fire() end end)
+        if ok then return end
+    end
+    pcall(function()
+        local p = btn.AbsolutePosition + btn.AbsoluteSize / 2
+        VIM:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 0)
+        task.wait(0.05)
+        VIM:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
+    end)
+end
+task.spawn(function()
+    while alive() do
+        if cfg.tapReveal then
+            pcall(function()
+                local b = findReveal()
+                if b then tap(b) end
+            end)
+        end
+        task.wait(cfg.tapGap or 0.8)
     end
 end)
 
@@ -719,18 +815,13 @@ buildTab("สุ่ม", function()
     sumPara = para(Tabs.summon, "สถานะการสุ่ม")
 
     local sA = Tabs.summon:AddSection("โหมดสุ่มออโต้")
-    toggle(sA, "APLSumLoop", "▶ สุ่มออโต้ (สคริปต์คุม)", "สุ่มต่อไปเรื่อยๆ ตามแบนเนอร์/จำนวนด้านล่าง หยุดเองเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v)
-        cfg.sumLoop = v; if v then stat.rolls = 0 end
+    toggle(sA, "APLSumLoop", "▶ สุ่มออโต้", "ใช้อัญเชิญอัตโนมัติของเกม (ผลโชว์แค่ 1.5 วิ ไม่ค้าง) สคริปต์คุมให้หยุดเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v, isReady)
+        cfg.sumLoop = v
+        if v then stat.rolls = 0 elseif isReady then stopGameAuto("หยุดสุ่มออโต้") end
     end)
-    toggle(sA, "APLGameAutoSum", "อัญเชิญอัตโนมัติของเกม", "ปุ่ม 'อัญเชิญอัตโนมัติ' ในหน้าสุ่ม เปิดแล้วสคริปต์กดสุ่มครั้งแรกให้ เกมจะสุ่มต่อเองจนเพชรหมด", false, function(v, isReady)
-        if not isReady then return end
-        pcall(function()
-            local st = UI.AutoSummon and UI.AutoSummon()
-            local on = type(st) == "table" and (st.on or st.armed) and true or false
-            if on ~= v then UI.ToggleAutoSummon() end
-            if v then task.wait(0.3); pcall(UI.DoRoll, cfg.sumCount, cfg.sumBanner) end
-        end)
-    end)
+    toggle(sA, "APLTapReveal", "แตะผ่านหน้าผลสุ่มให้อัตโนมัติ", "หน้าผลสุ่มค้างรอแตะ 30 วิ เปิดอันนี้สคริปต์แตะให้เหมือนเราแตะเอง", false, function(v) cfg.tapReveal = v end)
+    slider(sA, "APLTapGap", "แตะทุกกี่วินาที", "", 0.8, 0.3, 3, 1, function(v) cfg.tapGap = v end)
+    button(sA, "หยุดอัญเชิญอัตโนมัติของเกม", "ถ้าเกมยังสุ่มต่อเอง กดอันนี้", function() sumOff("หยุดแล้ว") end)
     button(sA, "สุ่มครั้งเดียวตอนนี้", "ตามแบนเนอร์/จำนวนด้านล่าง", function() rollOnce() end)
 
     local sSu = Tabs.summon:AddSection("ตั้งค่าการสุ่ม")
