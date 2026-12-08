@@ -481,7 +481,9 @@ local Window = Fluent:CreateWindow({
 local ready = false -- กันไม่ให้ค่าเริ่มต้นของหน้าต่างไปเปลี่ยนค่าในเกมตอนเปิด
 local uiErrors = 0
 -- สร้างแต่ละปุ่มแบบกันพัง: ปุ่มไหนพังก็ข้ามไป ที่เหลือยังขึ้นครบ
+local buildStep = "-"
 local function safe(what, fn)
+    buildStep = what
     local ok, e = pcall(fn)
     if not ok then
         uiErrors += 1
@@ -715,35 +717,59 @@ end)
 ------------------------------------------------ สุ่ม
 buildTab("สุ่ม", function()
     sumPara = para(Tabs.summon, "สถานะการสุ่ม")
+
+    local sA = Tabs.summon:AddSection("โหมดสุ่มออโต้")
+    toggle(sA, "APLSumLoop", "▶ สุ่มออโต้ (สคริปต์คุม)", "สุ่มต่อไปเรื่อยๆ ตามแบนเนอร์/จำนวนด้านล่าง หยุดเองเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v)
+        cfg.sumLoop = v; if v then stat.rolls = 0 end
+    end)
+    toggle(sA, "APLGameAutoSum", "อัญเชิญอัตโนมัติของเกม", "ปุ่ม 'อัญเชิญอัตโนมัติ' ในหน้าสุ่ม เปิดแล้วสคริปต์กดสุ่มครั้งแรกให้ เกมจะสุ่มต่อเองจนเพชรหมด", false, function(v, isReady)
+        if not isReady then return end
+        pcall(function()
+            local st = UI.AutoSummon and UI.AutoSummon()
+            local on = type(st) == "table" and (st.on or st.armed) and true or false
+            if on ~= v then UI.ToggleAutoSummon() end
+            if v then task.wait(0.3); pcall(UI.DoRoll, cfg.sumCount, cfg.sumBanner) end
+        end)
+    end)
+    button(sA, "สุ่มครั้งเดียวตอนนี้", "ตามแบนเนอร์/จำนวนด้านล่าง", function() rollOnce() end)
+
     local sSu = Tabs.summon:AddSection("ตั้งค่าการสุ่ม")
-    local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
-    pcall(function()
-        for _, b in ipairs(Defs.Banners or {}) do
-            local live = true
-            pcall(function() live = Defs.BannerLive(b, serverNow()) end)
-            if live then
-                table.insert(bannerNames, ("%s%s"):format(tostring(b.name or b.id), b.tag and (" • " .. b.tag) or ""))
-                table.insert(bannerIds, b.id)
-            end
-        end
-    end)
-    dropdown(sSu, "APLBanner", "แบนเนอร์", "เฉพาะแบนเนอร์ที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
-        local id = bannerIds[indexIn(bannerNames, v)]
-        cfg.sumBanner = id or nil
-    end)
-    dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", nil, { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
+    dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", "", { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
     input(sSu, "APLSumKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
     input(sSu, "APLSumMax", "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรจะถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
-    slider(sSu, "APLSumGap", "เว้นระหว่างครั้ง (วินาที)", nil, 1, 1, 10, 0, function(v) cfg.sumGap = v end)
-    toggle(sSu, "APLSumLoop", "▶ สุ่มต่อเนื่อง", nil, false, function(v) cfg.sumLoop = v; if v then stat.rolls = 0 end end)
-    button(sSu, "สุ่มครั้งเดียวตอนนี้", nil, function() rollOnce() end)
-    toggle(sSu, "APLSkipAnim", "ข้ามแอนิเมชันตอนสุ่ม (AUTO SKIP ของเกม)", nil, false, function(v, isReady)
+    slider(sSu, "APLSumGap", "เว้นระหว่างครั้ง (วินาที)", "", 1, 1, 10, 0, function(v) cfg.sumGap = v end)
+    toggle(sSu, "APLSkipAnim", "ข้ามแอนิเมชันตอนสุ่ม", "ของเกมเอง ต้องมีบัตรผ่าน AUTO SKIP (ไม่มีจะเปิดหน้าซื้อของเกม)", false, function(v, isReady)
         if not isReady then return end
         pcall(function()
             if UI and UI.AutoSkipOn and UI.ToggleAutoSkip and (UI.AutoSkipOn() == true) ~= v then UI.ToggleAutoSkip() end
         end)
     end)
 
+    -- แบนเนอร์: สร้างรายการทีหลัง (กันหน้าแท็บค้างตอนอ่านข้อมูลแบนเนอร์)
+    local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
+    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์", "เฉพาะแบนเนอร์ที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
+        cfg.sumBanner = bannerIds[indexIn(bannerNames, v)] or nil
+    end)
+    task.spawn(function()
+        local names, ids = { "แบนเนอร์ปกติ (Standard)" }, { false }
+        pcall(function()
+            local now = serverNow()
+            for _, b in ipairs(Defs and Defs.Banners or {}) do
+                local live = false
+                pcall(function() live = Defs.BannerLive(b, now) == true end)
+                if live and b.id then
+                    table.insert(names, tostring(b.name or b.id))
+                    table.insert(ids, b.id)
+                end
+            end
+        end)
+        if #names > 1 and bannerDD then
+            bannerNames, bannerIds = names, ids
+            pcall(function() bannerDD:SetValues(names) end)
+            pcall(function() bannerDD:SetValue(names[1]) end)
+        end
+        log(("แบนเนอร์ที่เปิดอยู่: %d"):format(#names - 1))
+    end)
 end)
 ------------------------------------------------ รางวัล
 buildTab("รางวัล", function()
@@ -809,7 +835,7 @@ do
     local t = os.clock() + 10
     while building > 0 and os.clock() < t do task.wait(0.1) end
     if building > 0 then
-        log(("มี %d แท็บสร้างค้างเกิน 10 วิ"):format(building))
+        log(("มี %d แท็บสร้างค้างเกิน 10 วิ (ค้างที่: %s)"):format(building, buildStep))
         pcall(function() Fluent:Notify({ Title = "บางแท็บสร้างค้าง", Content = "แคปแท็บสถานะส่งมาให้ดู", Duration = 15 }) end)
     end
 end
