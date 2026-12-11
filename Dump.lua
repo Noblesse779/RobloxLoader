@@ -2,13 +2,22 @@
 -- ได้: รีโมททั้งหมด, ค่าในตัวผู้เล่น (ของ/เงิน/สถานะ), ปุ่ม E (ProximityPrompt) ในแมพ,
 --      โครงสร้างแมพ, โค้ดสคริปต์ฝั่งเครื่องเรา (decompile) ทั้งหมด
 -- ไฟล์อยู่ที่โฟลเดอร์ workspace ของตัวรัน: GameDump/<PlaceId>/
---   00_index.txt  = สรุป (ส่งอันนี้ก่อน)
---   scripts_N.txt = โค้ด แบ่งไฟล์ละ ~1MB
+--   00_index.txt      = สรุป (ส่งอันนี้ก่อน)
+--   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม รายชื่อไอเทม โมเดล ค่า Value และ attribute)
+--   02_gui.txt        = หน้าเมนูทั้งหมด: ชื่อปุ่ม ข้อความบนจอ ช่องพิมพ์ รูป (ของเราตอนนี้ + StarterGui)
+--   03_map.txt        = แมพแบบละเอียด (ลึกกว่าในไฟล์สรุป + ค่าในโมเดล)
+--   scripts_N.txt     = โค้ด แบ่งไฟล์ละ ~1MB
+-- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด (เดินไปใกล้ๆ ก่อนกด)
 
 local CONFIG = {
     chunkSize = 1000000,   -- ขนาดต่อไฟล์โค้ด
     skipRoblox = true,     -- ข้ามสคริปต์มาตรฐานของ Roblox (กล้อง/ควบคุม/แชท) ไฟล์จะเล็กลงมาก
     workspaceDepth = 3,    -- ความลึกของต้นไม้แมพในไฟล์สรุป
+    storageDepth = 10,     -- ความลึกของ 01_storage.txt
+    mapDepth = 7,          -- ความลึกของ 03_map.txt
+    guiDepth = 14,         -- ความลึกของ 02_gui.txt
+    sameLimit = 25,        -- ของชื่อซ้ำกันเกินนี้ในโฟลเดอร์เดียว ย่อเป็น "xN"
+    maxLines = 150000,     -- บรรทัดสูงสุดต่อไฟล์ (กันไฟล์ใหญ่เกิน)
 }
 
 local Players = game:GetService("Players")
@@ -176,6 +185,103 @@ local function tree(root, depth, prefix)
 end
 out("==== แมพ (workspace)")
 tree(workspace, CONFIG.workspaceDepth, "")
+out("")
+
+
+---------------------------------------------------------------- ไฟล์ละเอียด (storage / gui / map)
+stage = "ไฟล์ละเอียด"
+local SCRIPT_CLASS = { Script = true, LocalScript = true, ModuleScript = true }
+local function valueOf(inst)
+    if inst:IsA("ValueBase") then
+        local ok, v = pcall(function() return inst.Value end)
+        if ok then return " = " .. fmt(v) end
+    end
+    return ""
+end
+local function guiText(inst)
+    local bits = {}
+    if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+        local ok, t = pcall(function() return inst.Text end)
+        if ok and t ~= "" then bits[#bits + 1] = "Text=" .. fmt(t:sub(1, 200)) end
+        if inst:IsA("TextBox") then
+            local ok2, ph = pcall(function() return inst.PlaceholderText end)
+            if ok2 and ph ~= "" then bits[#bits + 1] = "Placeholder=" .. fmt(ph) end
+        end
+    end
+    if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
+        local ok, img = pcall(function() return inst.Image end)
+        if ok and img ~= "" then bits[#bits + 1] = "Image=" .. img end
+    end
+    if inst:IsA("GuiObject") then
+        local ok, vis = pcall(function() return inst.Visible end)
+        if ok and not vis then bits[#bits + 1] = "ซ่อนอยู่" end
+    end
+    if inst:IsA("ScreenGui") then
+        local ok, en = pcall(function() return inst.Enabled end)
+        if ok and not en then bits[#bits + 1] = "ปิดอยู่" end
+    end
+    return #bits > 0 and ("  [" .. table.concat(bits, " | ") .. "]") or ""
+end
+
+-- เขียนต้นไม้ทั้งหมดลงตาราง lines; ของชื่อซ้ำเยอะๆ ย่อเป็น xN (เปิดดูตัวแรกให้)
+local function deepTree(lines, root, depth, prefix, opts)
+    if #lines >= CONFIG.maxLines then return end
+    local okC, children = pcall(function() return root:GetChildren() end)
+    if not okC then return end
+    local groups, order = {}, {}
+    for _, child in ipairs(children) do
+        local key = child.Name .. "\0" .. child.ClassName
+        if not groups[key] then groups[key] = {}; order[#order + 1] = key end
+        table.insert(groups[key], child)
+    end
+    local parts = 0
+    for _, key in ipairs(order) do
+        local list = groups[key]
+        local first = list[1]
+        if opts.collapseParts and first:IsA("BasePart") and #first:GetChildren() == 0 and not next(first:GetAttributes()) then
+            parts += #list
+        else
+            local n = #list
+            local show = (n > CONFIG.sameLimit) and 1 or n
+            for i = 1, show do
+                local c = list[i]
+                local extra = (n > CONFIG.sameLimit) and ("  x" .. n) or ""
+                local line = prefix .. c.Name .. " (" .. c.ClassName .. ")" .. extra .. valueOf(c) .. attrs(c)
+                if opts.gui then line = line .. guiText(c) end
+                if SCRIPT_CLASS[c.ClassName] then line = line .. "  -> โค้ดอยู่ใน scripts_N.txt" end
+                lines[#lines + 1] = line
+                if #lines >= CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; return end
+                if depth > 1 and not SCRIPT_CLASS[c.ClassName] then deepTree(lines, c, depth - 1, prefix .. "  ", opts) end
+            end
+        end
+    end
+    if parts > 0 then lines[#lines + 1] = prefix .. "(ชิ้นส่วนเปล่า " .. parts .. ")" end
+end
+
+local function writeTree(file, title, roots, depth, opts)
+    local lines = { "==== " .. title, "" }
+    for _, r in ipairs(roots) do
+        if r then
+            lines[#lines + 1] = "## " .. path(r) .. " (" .. r.ClassName .. ")" .. attrs(r)
+            deepTree(lines, r, depth, "  ", opts)
+            lines[#lines + 1] = ""
+        end
+        task.wait()
+    end
+    writefile(ROOT .. "/" .. file, table.concat(lines, "\n"))
+    out(("%s = %d บรรทัด"):format(file, #lines))
+end
+
+local function svc(name) local ok, s = pcall(function() return game:GetService(name) end); return ok and s or nil end
+out("==== ไฟล์ละเอียด")
+writeTree("01_storage.txt", "ของในเกมที่เครื่องเราเห็น (ค่าตั้งเกม / ไอเทม / โมเดล / ค่า Value)",
+    { svc("ReplicatedStorage"), svc("ReplicatedFirst"), svc("Lighting"), svc("StarterPack"), svc("Teams"), svc("SoundService") },
+    CONFIG.storageDepth, { collapseParts = true })
+local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+writeTree("02_gui.txt", "หน้าเมนู: ชื่อปุ่ม ข้อความ รูป (ซ่อนอยู่ = ยังไม่เปิด)",
+    { pg, svc("StarterGui") }, CONFIG.guiDepth, { gui = true })
+writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้นส่วนเปล่ารวมเป็นจำนวน)",
+    { workspace }, CONFIG.mapDepth, { collapseParts = true })
 out("")
 
 ---------------------------------------------------------------- สคริปต์
