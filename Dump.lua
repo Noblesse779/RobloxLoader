@@ -12,6 +12,7 @@
 --   07_players.txt    = ผู้เล่นทุกคนในเซิร์ฟ (leaderstats / attribute ที่เกมเปิดให้เห็น)
 --   08_assets.txt     = ไอดีเสียง / ท่าทาง (Animation) / รูป ที่ใช้ในเกม
 --   09_script_gui.txt = หน้าต่างของสคริปต์ที่เรารันอยู่ (ปุ่ม แท็บ ข้อความ) จาก PlayerGui / gethui / CoreGui
+--   10_intercepted.txt = สคริปต์ที่ถูกดักจับผ่าน loadstring / HttpGet (Interceptor)
 --   scripts_N.txt     = โค้ด แบ่งไฟล์ละ ~1MB
 -- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด (เดินไปใกล้ๆ ก่อนกด)
 
@@ -38,6 +39,134 @@ local CONFIG = {
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
+-- ==========================================
+-- Interceptor: ดักจับ loadstring / HttpGet
+-- ==========================================
+local intercepted = {}
+local MAX_INTERCEPT = 200
+
+local function addIntercept(kind, name, content)
+    if #intercepted >= MAX_INTERCEPT then return end
+    content = tostring(content or "")
+    if #content > 2000 then content = string.sub(content, 1, 2000) .. "\n... (ตัดไว้ 2000 ตัวอักษร)" end
+    table.insert(intercepted, {
+        time = os.date("%H:%M:%S"),
+        kind = kind,
+        name = name or "unknown",
+        content = content
+    })
+    -- Save debounce (ไม่ให้เขียนไฟล์ถี่เกินไป)
+    task.spawn(function()
+        if os.clock() - (getgenv().__lastInterceptSave or 0) < 3 then return end
+        getgenv().__lastInterceptSave = os.clock()
+        task.wait(3)
+        if typeof(writefile) == "function" then
+            local root = "GameDump/" .. game.PlaceId
+            pcall(function()
+                if typeof(makefolder) == "function" then
+                    if not (typeof(isfolder) == "function" and isfolder("GameDump")) then makefolder("GameDump") end
+                    if not (typeof(isfolder) == "function" and isfolder(root)) then makefolder(root) end
+                end
+                local lines = {"==== ดักจับ loadstring / HttpGet (" .. #intercepted .. " รายการ)", ""}
+                for i, item in ipairs(intercepted) do
+                    table.insert(lines, string.format("[%s] [%s] %s", item.time, item.kind, item.name))
+                    table.insert(lines, item.content)
+                    table.insert(lines, "")
+                end
+                writefile(root .. "/10_intercepted.txt", table.concat(lines, "\n"))
+            end)
+        end
+    end)
+end
+
+local function saveIntercepted()
+    if #intercepted == 0 then return end
+    local root = "GameDump/" .. game.PlaceId
+    pcall(function()
+        if typeof(makefolder) == "function" then
+            if not (typeof(isfolder) == "function" and isfolder("GameDump")) then makefolder("GameDump") end
+            if not (typeof(isfolder) == "function" and isfolder(root)) then makefolder(root) end
+        end
+        local lines = {"==== ดักจับ loadstring / HttpGet (" .. #intercepted .. " รายการ)", ""}
+        for i, item in ipairs(intercepted) do
+            table.insert(lines, string.format("[%s] [%s] %s", item.time, item.kind, item.name))
+            table.insert(lines, item.content)
+            table.insert(lines, "")
+        end
+        writefile(root .. "/10_intercepted.txt", table.concat(lines, "\n"))
+    end)
+end
+
+local function setupHooks()
+    -- Hook loadstring
+    local oldLoadstring = loadstring
+    if oldLoadstring then
+        local success = pcall(function()
+            hookfunction(loadstring, function(source, chunkname)
+                addIntercept("loadstring", chunkname, source)
+                return oldLoadstring(source, chunkname)
+            end)
+        end)
+        if not success then
+            pcall(function()
+                replaceclosure(loadstring, function(source, chunkname)
+                    addIntercept("loadstring", chunkname, source)
+                    return oldLoadstring(source, chunkname)
+                end)
+            end)
+        end
+    end
+    
+    -- Hook load
+    local oldLoad = load
+    if oldLoad then
+        pcall(function()
+            hookfunction(load, function(script, chunkname, ...)
+                addIntercept("load", chunkname, script)
+                return oldLoad(script, chunkname, ...)
+            end)
+        end)
+    end
+    
+    -- Hook game.HttpGet
+    local oldHttpGet = game.HttpGet
+    if oldHttpGet then
+        local success = pcall(function()
+            hookfunction(game.HttpGet, function(self, url, ...)
+                local result = oldHttpGet(self, url, ...)
+                addIntercept("HttpGet", url, result)
+                return result
+            end)
+        end)
+        if not success then
+            pcall(function()
+                replaceclosure(game.HttpGet, function(self, url, ...)
+                    local result = oldHttpGet(self, url, ...)
+                    addIntercept("HttpGet", url, result)
+                    return result
+                end)
+            end)
+        end
+    end
+    
+    -- Hook game.HttpGetAsync
+    if game.HttpGetAsync then
+        local oldHttpGetAsync = game.HttpGetAsync
+        pcall(function()
+            hookfunction(game.HttpGetAsync, function(self, url, ...)
+                local result = oldHttpGetAsync(self, url, ...)
+                addIntercept("HttpGetAsync", url, result)
+                return result
+            end)
+        end)
+    end
+    print("[Interceptor] ติดตั้ง Hook สำเร็จ")
+end
+
+setupHooks()
+
+-- ==========================================
+
 local function notify(text)
     print("[Dump] " .. text)
     pcall(function()
@@ -61,6 +190,9 @@ pcall(function()
         if not (typeof(isfolder) == "function" and isfolder(ROOT)) then makefolder(ROOT) end
     end
 end)
+
+-- Save Intercepted ทันทีเมื่อเริ่ม Dump (เผื่อมีของค้างอยู่)
+saveIntercepted()
 
 local function path(inst)
     local ok, full = pcall(function() return inst:GetFullName() end)
@@ -753,6 +885,9 @@ for i, s in ipairs(scripts) do
     if i % 100 == 0 then notify("decompile " .. i .. "/" .. #scripts) end
 end
 flush()
+
+-- Save Intercepted ครั้งสุดท้าย
+saveIntercepted()
 
 notify(string.format("เสร็จ! %d สคริปต์ (พลาด %d) %d ไฟล์โค้ด อยู่ใน %s", #scripts, failed, fileNo - 1, ROOT))
 pcall(function()
