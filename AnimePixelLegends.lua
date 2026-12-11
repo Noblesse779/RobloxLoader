@@ -193,11 +193,16 @@ local function unlocked(d, diff, n)
     return ok and r == true
 end
 
+local storyOverride -- โหมดไก่ตันเลือกด่านเอง
 local storyTarget -- ด่านที่จะลงรอบถัดไป (โหมดไล่ต่อ)
 local lastStoryStart = 0
 local function pickStory()
     local d = data()
     if not (d and Story) then return nil, nil, "ยังไม่ได้ข้อมูลผู้เล่น" end
+    if storyOverride then
+        local on, od = storyOverride(d)
+        if on then return on, od end
+    end
     local diff = cfg.storyDiff
     if cfg.storyMode == "ด่านที่ยังไม่ผ่าน (เกมเลือก)" then
         local ok, dd, n = pcall(Story.Continue, d)
@@ -767,6 +772,323 @@ pcall(function()
     end)
 end)
 
+---------------------------------------------------------------- โหมดไก่ตัน (เปิดสวิตช์เดียว เล่นเองทั้งหมด)
+-- ทำงานโดยเปิด/คุมสวิตช์ของแท็บอื่นให้เอง + ดันด่าน Story ที่ยังไม่ผ่านไปเรื่อยๆ
+-- แพ้ติดกันหลายรอบ -> ไปฟาร์มด่านก่อนหน้าสักพัก (ได้เพชร/ของ -> สุ่ม/อัปตัว/ใส่เกียร์) แล้วค่อยกลับมาดันต่อ
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local KT_DIR = "APL"
+local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
+local kt = {
+    on = false, autoStart = false,
+    story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
+    secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true,
+    sumKeep = 0, loseLimit = 3, farmMin = 5,
+    hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
+}
+local canFile = typeof(readfile) == "function" and typeof(writefile) == "function" and typeof(isfile) == "function"
+pcall(function()
+    if canFile and isfile(KT_FILE) then
+        local saved = HttpService:JSONDecode(readfile(KT_FILE))
+        for k, v in pairs(saved) do
+            if k ~= "on" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v end
+        end
+    end
+end)
+local function ktSave()
+    if not canFile then return end
+    pcall(function()
+        if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
+        writefile(KT_FILE, HttpService:JSONEncode(kt))
+    end)
+end
+
+local ktState = { start = 0, doing = "ปิดอยู่", loseStreak = 0, farmUntil = 0, wins = 0, loses = 0, pushed = 0 }
+local function farming() return os.clock() < ktState.farmUntil end
+
+-- เลือกด่าน Story ให้เอง (แทนที่โหมดในแท็บ Story ตอนไก่ตันเปิด)
+storyOverride = function(d)
+    if not (kt.on and kt.story and Story and Story.Continue) then return nil end
+    local ok, dd, n = pcall(Story.Continue, d)
+    if not (ok and n) then return nil end
+    if farming() and n > 1 and starsOf(d, dd, n - 1) > 0 then
+        ktState.doing = ("ฟาร์ม %s %s (อีก %d นาที แล้วกลับไปดัน)"):format(diffName(dd), stageCode(n - 1),
+            math.ceil((ktState.farmUntil - os.clock()) / 60))
+        return n - 1, dd
+    end
+    ktState.doing = ("ดันด่าน %s %s"):format(diffName(dd), stageCode(n))
+    return n, dd
+end
+
+pcall(function()
+    RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
+        if not (alive() and kt.on) or kind ~= "storyend" or type(p) ~= "table" then return end
+        if p.win then
+            ktState.wins += 1
+            if not farming() then ktState.loseStreak = 0; ktState.pushed += 1 end
+        else
+            ktState.loses += 1
+            ktState.loseStreak += 1
+            if ktState.loseStreak >= kt.loseLimit and not farming() then
+                ktState.farmUntil = os.clock() + kt.farmMin * 60
+                ktState.loseStreak = 0
+                heroKick = true
+                log(("ไก่ตัน: แพ้ติด %d รอบ -> ฟาร์มด่านก่อนหน้า %d นาที แล้วกลับไปดันต่อ"):format(kt.loseLimit, kt.farmMin))
+            end
+        end
+    end)
+end)
+
+local KT_MAP = {
+    story = { "APLStoryLoop" }, summon = { "APLSumLoop", "APLTapReveal" },
+    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto" },
+    awaken = { "APLAwakenAuto" }, claim = { "APLClaimLoop" }, tavern = { "APLTavernLoop" },
+    secret = { "APLSecretAuto" }, rush = { "APLRushLoop" }, elem = { "APLElemLoop" }, wb = { "APLWbLoop" },
+    afk = { "APLAfk" },
+}
+local KT_ORDER = { "afk", "claim", "tavern", "secret", "hero", "awaken", "summon", "rush", "elem", "wb", "story" }
+local function optVal(id)
+    local ok, v = pcall(function() return env.APLFluent.Options[id].Value end)
+    return ok and v
+end
+local function ktCanSummon()
+    local d = data()
+    if not d then return false end
+    return (tonumber(d.gems) or 0) - costOf(d, cfg.sumCount) >= kt.sumKeep
+end
+local function ktApply(first)
+    for _, k in ipairs(KT_ORDER) do
+        for _, id in ipairs(KT_MAP[k]) do
+            local want = kt[k] == true
+            if id == "APLSumLoop" then want = want and ktCanSummon() end
+            if optVal(id) ~= want and (first or want) then setToggle(id, want) end
+        end
+    end
+    -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
+    local raidWant = kt.raidFarm and farming()
+    if optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
+end
+local function ktStart()
+    kt.on = true
+    ktState.start = os.clock(); ktState.loseStreak = 0; ktState.farmUntil = 0
+    ktState.wins, ktState.loses, ktState.pushed = 0, 0, 0
+    ktState.doing = "เริ่มไก่ตัน..."
+    cfg.sumKeep = kt.sumKeep
+    setToggle("APLSumKeep", tostring(kt.sumKeep))
+    setToggle("APLStoryStopLose", false)
+    setToggle("APLStoryMax", "0")
+    ktApply(true)
+    heroKick = true
+    log("เปิดโหมดไก่ตัน")
+end
+local function ktStop()
+    kt.on = false
+    for _, ids in pairs(KT_MAP) do for _, id in ipairs(ids) do setToggle(id, false) end end
+    setToggle("APLRaidLoop", false)
+    stopGameAuto("ปิดไก่ตัน")
+    ktState.doing = "ปิดอยู่"
+    log("ปิดโหมดไก่ตัน")
+end
+task.spawn(function()
+    while alive() do
+        if kt.on then
+            pcall(ktApply, false)
+            local b = busyWhere()
+            if b and b ~= "Story" then ktState.doing = "กำลังเล่น " .. b end
+            if not b and not cfg.storyLoop then ktState.doing = "รอ / จัดการตัวละคร" end
+        end
+        task.wait(5)
+    end
+end)
+
+-- ประหยัดเครื่อง
+local function applyPerf(fpsChanged)
+    pcall(function() RunService:Set3dRenderingEnabled(not (kt.on and kt.no3d)) end)
+    if typeof(setfpscap) == "function" and (kt.fps > 0 or fpsChanged) then
+        pcall(setfpscap, kt.fps > 0 and kt.fps or 60)
+    end
+end
+
+---------------------------------------------------------------- HUD ไก่ตัน (หน้าจอสถานะ)
+local function fmt(n)
+    n = math.floor(tonumber(n) or 0)
+    local s = tostring(math.abs(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return (n < 0 and "-" or "") .. s
+end
+local function fmtTime(s)
+    s = math.max(0, math.floor(s))
+    return ("%02d:%02d:%02d"):format(math.floor(s / 3600), math.floor((s % 3600) / 60), s % 60)
+end
+local function mk(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+local ACC1, ACC2 = Color3.fromRGB(139, 92, 246), Color3.fromRGB(56, 189, 248)
+local C_BG, C_TILE, C_TXT, C_SUB = Color3.fromRGB(16, 16, 24), Color3.fromRGB(26, 26, 38), Color3.fromRGB(240, 240, 248), Color3.fromRGB(150, 150, 172)
+local function corner(o, r) mk("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function text(parent, props)
+    local t = mk("TextLabel", {
+        BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextColor3 = C_TXT, TextSize = 13,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+    for k, v in pairs(props) do t[k] = v end
+    return t
+end
+
+local hud = { tiles = {} }
+local function hudBuild()
+    if env.APLHud then pcall(function() env.APLHud:Destroy() end) end
+    local gui = mk("ScreenGui", { Name = "APL_Kaitun", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = -1,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Enabled = false })
+    local okP = pcall(function() gui.Parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui") end)
+    if not okP or not gui.Parent then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+    env.APLHud = gui
+    hud.gui = gui
+
+    hud.back = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(6, 6, 10), BorderSizePixel = 0, Visible = false }, gui)
+    local card = mk("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 56), Size = UDim2.fromOffset(440, 402),
+        BackgroundColor3 = C_BG, BorderSizePixel = 0 }, gui)
+    hud.card = card
+    corner(card, 16)
+    local stroke = mk("UIStroke", { Thickness = 1.6, Color = Color3.new(1, 1, 1), ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
+    mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2), Rotation = 35 }, stroke)
+    hud.scale = mk("UIScale", {}, card)
+    local inner = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 14), Size = UDim2.new(1, -32, 1, -28) }, card)
+
+    -- หัว
+    local title = text(inner, { Text = "⚡ ไก่ตัน", Font = Enum.Font.GothamBlack, TextSize = 24, Size = UDim2.new(1, -120, 0, 28) })
+    mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2) }, title)
+    text(inner, { Text = "Anime Pixel Legends • " .. LocalPlayer.DisplayName, TextColor3 = C_SUB, TextSize = 12,
+        Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, -120, 0, 16) })
+    local pill = mk("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2), Size = UDim2.fromOffset(104, 24),
+        BackgroundColor3 = Color3.fromRGB(40, 40, 56), BorderSizePixel = 0 }, inner)
+    corner(pill, 12)
+    hud.pill = pill
+    hud.pillText = text(pill, { Text = "● ปิดอยู่", Font = Enum.Font.GothamBold, TextSize = 12, Size = UDim2.fromScale(1, 1),
+        TextXAlignment = Enum.TextXAlignment.Center })
+    hud.time = text(inner, { Text = "⏱ 00:00:00", TextColor3 = C_SUB, TextSize = 12, AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 30), Size = UDim2.fromOffset(104, 16), TextXAlignment = Enum.TextXAlignment.Center })
+
+    -- ลากย้ายได้
+    local drag = mk("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, -120, 0, 46), AutoButtonColor = false }, inner)
+    local dragging, startPos, startIn
+    drag.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging, startPos, startIn = true, card.Position, i.Position
+            i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragging = false end end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local dl = i.Position - startIn
+            card.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + dl.X, startPos.Y.Scale, startPos.Y.Offset + dl.Y)
+        end
+    end)
+
+    -- กำลังทำ
+    local doing = mk("Frame", { Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
+    corner(doing, 10)
+    mk("Frame", { Size = UDim2.new(0, 3, 1, -14), Position = UDim2.fromOffset(8, 7), BackgroundColor3 = ACC1, BorderSizePixel = 0 }, doing)
+    hud.doing = text(doing, { Text = "กำลังทำ: -", Position = UDim2.fromOffset(18, 0), Size = UDim2.new(1, -26, 1, 0) })
+
+    -- ความคืบหน้า Story
+    text(inner, { Text = "ความคืบหน้า Story", TextColor3 = C_SUB, TextSize = 12, Position = UDim2.fromOffset(0, 96), Size = UDim2.new(0.5, 0, 0, 16) })
+    hud.progText = text(inner, { Text = "-", TextSize = 12, Font = Enum.Font.GothamBold, Position = UDim2.new(0.4, 0, 0, 96),
+        Size = UDim2.new(0.6, 0, 0, 16), TextXAlignment = Enum.TextXAlignment.Right })
+    local bar = mk("Frame", { Position = UDim2.fromOffset(0, 116), Size = UDim2.new(1, 0, 0, 8), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
+    corner(bar, 4)
+    hud.fill = mk("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, bar)
+    corner(hud.fill, 4)
+    mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2) }, hud.fill)
+
+    -- ช่องตัวเลข 3x3
+    local grid = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 136), Size = UDim2.new(1, 0, 0, 188) }, inner)
+    mk("UIGridLayout", { CellSize = UDim2.new(1 / 3, -6, 0, 58), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+    local tiles = {
+        { "gems", "💎 เพชร" }, { "power", "⚔️ พลังทีม" }, { "units", "👥 ตัวละคร" },
+        { "story", "🏆 ชนะ / แพ้" }, { "rolls", "🎲 สุ่มไปแล้ว" }, { "secret", "👹 บอสลับ" },
+        { "scrolls", "📜 ม้วน XP" }, { "gear", "🛡️ เกียร์" }, { "claims", "🎁 รับรางวัล" },
+    }
+    for i, t in ipairs(tiles) do
+        local f = mk("Frame", { BackgroundColor3 = C_TILE, BorderSizePixel = 0, LayoutOrder = i }, grid)
+        corner(f, 10)
+        text(f, { Text = t[2], TextColor3 = C_SUB, TextSize = 11, Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -16, 0, 14) })
+        hud.tiles[t[1]] = text(f, { Text = "-", Font = Enum.Font.GothamBold, TextSize = 18, Position = UDim2.fromOffset(10, 26), Size = UDim2.new(1, -16, 0, 22) })
+    end
+
+    -- ปุ่มล่าง
+    local function btn(txt, x, w, col, fn)
+        local b = mk("TextButton", { Text = txt, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = C_TXT, AutoButtonColor = true,
+            BackgroundColor3 = col, BorderSizePixel = 0, Position = UDim2.new(x, x > 0 and 4 or 0, 0, 334), Size = UDim2.new(w, -4, 0, 32) }, inner)
+        corner(b, 10)
+        b.Activated:Connect(fn)
+        return b
+    end
+    hud.toggleBtn = btn("⏻ ปิดไก่ตัน", 0, 0.5, Color3.fromRGB(70, 46, 140), function() setToggle("APLKaitun", not kt.on) end)
+    btn("ซ่อน (RightCtrl)", 0.5, 0.5, C_TILE, function() hud.hidden = true end)
+end
+local okHud = pcall(hudBuild)
+if not okHud then log("สร้าง HUD ไม่ได้") end
+UserInputService.InputBegan:Connect(function(i, gp)
+    if not gp and i.KeyCode == Enum.KeyCode.RightControl and alive() then hud.hidden = not hud.hidden end
+end)
+task.spawn(function()
+    while alive() and hud.gui do
+        pcall(function()
+            local show = kt.on and kt.hud and not hud.hidden
+            hud.gui.Enabled = kt.on and kt.hud
+            hud.card.Visible = show
+            hud.back.Visible = kt.on and kt.hud and kt.blackScreen
+            local cam = workspace.CurrentCamera
+            if cam then
+                local v = cam.ViewportSize
+                hud.scale.Scale = math.clamp(math.min((v.X - 24) / 440, (v.Y - 80) / 402), 0.5, 1.15)
+            end
+            if not (kt.on and kt.hud) then return end
+            local d = data()
+            hud.pill.BackgroundColor3 = farming() and Color3.fromRGB(120, 80, 20) or Color3.fromRGB(22, 101, 52)
+            hud.pillText.Text = farming() and "● ฟาร์มอยู่" or "● ทำงาน"
+            hud.time.Text = "⏱ " .. fmtTime(os.clock() - ktState.start)
+            hud.doing.Text = "กำลังทำ: " .. tostring(ktState.doing)
+            hud.toggleBtn.Text = "⏻ ปิดไก่ตัน"
+            local T = hud.tiles
+            T.gems.Text = fmt(d and d.gems)
+            local okP, tp = pcall(function() return Meta.TeamPower(d) end)
+            T.power.Text = okP and fmt(tp) or "-"
+            local units, gear, scrolls = 0, 0, 0
+            if d then
+                for _ in pairs(d.owned or {}) do units += 1 end
+                for _ in pairs(d.gear or {}) do gear += 1 end
+                for _, c in pairs(d.scrolls or {}) do scrolls += tonumber(c) or 0 end
+            end
+            T.units.Text = fmt(units)
+            T.gear.Text = fmt(gear)
+            T.scrolls.Text = fmt(scrolls)
+            T.story.Text = ("%d / %d"):format(ktState.wins, ktState.loses)
+            T.rolls.Text = fmt(stat.rolls)
+            T.secret.Text = ("%d / %d"):format(stat.secretFought, stat.secretSeen)
+            T.claims.Text = fmt(stat.claims)
+            local okC, dd, n = pcall(Story.Continue, d)
+            local total = Story and tonumber(Story.Count) or 0
+            if okC and n then
+                hud.progText.Text = ("%s %s • %d/%d"):format(diffName(dd), stageCode(n), n, total)
+                hud.fill.Size = UDim2.fromScale(total > 0 and math.clamp((n - 1) / total, 0, 1) or 0, 1)
+            elseif not d then
+                hud.progText.Text = "รอข้อมูลผู้เล่น..."
+            else
+                hud.progText.Text = "ผ่านครบแล้ว"
+                hud.fill.Size = UDim2.fromScale(1, 1)
+            end
+        end)
+        task.wait(0.5)
+    end
+    pcall(function() hud.gui:Destroy() end)
+    pcall(function() RunService:Set3dRenderingEnabled(true) end)
+end)
+
 ---------------------------------------------------------------- กันหลุด AFK
 local function poke()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
@@ -811,12 +1133,12 @@ if env.APLFluent then pcall(function() env.APLFluent:Destroy() end) end
 env.APLFluent = Fluent
 
 local Window = Fluent:CreateWindow({
-    Title = "อนิเมะพิกเซลเลเจนด์",
-    SubTitle = "ตั้งค่าได้ทุกอย่าง",
-    TabWidth = 140,
-    Size = UDim2.fromOffset(600, 460),
+    Title = "Anime Pixel Legends",
+    SubTitle = "ไก่ตัน • ตั้งค่าได้ทุกอย่าง",
+    TabWidth = 150,
+    Size = UDim2.fromOffset(620, 480),
     Acrylic = false,
-    Theme = "Darker",
+    Theme = kt.theme,
     MinimizeKey = Enum.KeyCode.H,
 })
 
@@ -880,6 +1202,7 @@ local function para(t, title)
 end
 
 local Tabs = {
+    kaitun = tab("ไก่ตัน", "zap"),
     story = tab("Story", "map"),
     raid = tab("Raid / บอส", "swords"),
     summon = tab("สุ่ม", "star"),
@@ -891,7 +1214,7 @@ local Tabs = {
 
 -- ตัวช่วยกลาง (ใช้หลายแท็บ)
 local function indexIn(list, v) for i, x in ipairs(list) do if x == v then return i end end return 1 end
-local storyPara, raidPara, sumPara, rewPara, allPara, logPara, heroPara
+local storyPara, raidPara, sumPara, rewPara, allPara, logPara, heroPara, ktPara
 local tabErrors = {}
 -- สร้างแต่ละแท็บแยกกัน: แท็บไหนพัง/ค้าง แท็บอื่นยังขึ้นครบ + เด้งแจ้งเตือนบอกสาเหตุ
 local building = 0
@@ -911,6 +1234,57 @@ local function buildTab(name, fn)
     task.wait() -- ให้แต่ละแท็บเริ่มสร้างทีละอัน
 end
 
+------------------------------------------------ ไก่ตัน
+buildTab("ไก่ตัน", function()
+    ktPara = para(Tabs.kaitun, "สถานะไก่ตัน")
+    local sK = Tabs.kaitun:AddSection("▶ โหมดไก่ตัน")
+    toggle(sK, "APLKaitun", "⚡ เปิดโหมดไก่ตัน", "เปิดทีเดียว เล่นเองทั้งหมดตามที่ติ๊กไว้ด้านล่าง: ดันด่าน • สุ่ม • จัดทีม • ใส่/อัปเกียร์ • อัปตัว • รับรางวัล • บอสลับ", false, function(v, isReady)
+        if v then ktStart(); applyPerf() elseif isReady then ktStop(); applyPerf() end
+    end)
+    toggle(sK, "APLKtAutoStart", "เปิดไก่ตันเองทุกครั้งที่รันสคริปต์", "ใช้คู่กับ autoexec ของตัวรัน: หลุด/เข้าเกมใหม่แล้วไก่ตันทำต่อเอง (บันทึกค่าไว้ในเครื่อง)", kt.autoStart, function(v) kt.autoStart = v; ktSave() end)
+
+    local sW = Tabs.kaitun:AddSection("เลือกสิ่งที่ไก่ตันทำ")
+    local function sub(id, key, title, desc)
+        toggle(sW, id, title, desc, kt[key], function(v)
+            kt[key] = v; ktSave()
+            if not v and kt.on and KT_MAP[key] then for _, o in ipairs(KT_MAP[key]) do setToggle(o, false) end end
+        end)
+    end
+    sub("APLKtStory", "story", "ดันด่าน Story", "เล่นด่านที่ยังไม่ผ่านไปเรื่อยๆ (เกมเลือกด่านต่อให้)")
+    sub("APLKtSummon", "summon", "สุ่มตัวละครเมื่อเพชรพอ", "ใช้แบนเนอร์/จำนวนจากแท็บสุ่ม")
+    sub("APLKtHero", "hero", "จัดทีม + ใส่เกียร์ดีสุด + อัปเกียร์ + ม้วน XP + เพิ่มเกรด", "")
+    sub("APLKtAwaken", "awaken", "ปลุกพลัง (Awaken)", "⚠ ใช้เพชร")
+    sub("APLKtClaim", "claim", "รับรางวัลตามรอบ", "")
+    sub("APLKtTavern", "tavern", "เก็บภารกิจ Tavern", "")
+    sub("APLKtSecret", "secret", "สู้บอสลับเมื่อโผล่", "")
+    sub("APLKtRush", "rush", "Boss Rush เมื่อคูลดาวน์หมด", "")
+    sub("APLKtElem", "elem", "Elem Rush", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน")
+    sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
+    sub("APLKtAfk", "afk", "กันหลุด AFK", "")
+
+    local sC = Tabs.kaitun:AddSection("ตั้งค่าไก่ตัน")
+    input(sC, "APLKtSumKeep", "เก็บเพชรไว้อย่างน้อย", "สุ่มเฉพาะเพชรที่เกินจากนี้", tostring(kt.sumKeep), true, function(v)
+        kt.sumKeep = tonumber(v) or 0; ktSave(); if kt.on then cfg.sumKeep = kt.sumKeep; setToggle("APLSumKeep", tostring(kt.sumKeep)) end
+    end)
+    slider(sC, "APLKtLose", "แพ้ติดกันกี่รอบถึงไปฟาร์ม", "", kt.loseLimit, 1, 10, 0, function(v) kt.loseLimit = v; ktSave() end)
+    slider(sC, "APLKtFarm", "ฟาร์มด่านก่อนหน้ากี่นาที", "แล้วกลับไปดันด่านใหม่", kt.farmMin, 1, 60, 0, function(v) kt.farmMin = v; ktSave() end)
+    toggle(sC, "APLKtRaid", "ช่วงฟาร์มให้ลง Raid ด้วย", "ใช้บอส/ระดับจากแท็บ Raid", kt.raidFarm, function(v) kt.raidFarm = v; ktSave() end)
+
+    local sH = Tabs.kaitun:AddSection("หน้าจอ / ประหยัดเครื่อง")
+    toggle(sH, "APLKtHud", "โชว์หน้าจอสถานะไก่ตัน (HUD)", "RightCtrl = ซ่อน/โชว์ • ลากหัวการ์ดเพื่อย้าย", kt.hud, function(v) kt.hud = v; hud.hidden = false; ktSave() end)
+    toggle(sH, "APLKtBlack", "จอดำหลัง HUD", "บังฉากเกมตอนไก่ตันทำงาน", kt.blackScreen, function(v) kt.blackScreen = v; ktSave() end)
+    toggle(sH, "APLKt3d", "ปิดการเรนเดอร์ 3D ตอนไก่ตัน", "ลดการใช้ CPU/GPU มาก (เหมาะเปิดหลายจอ)", kt.no3d, function(v) kt.no3d = v; ktSave(); applyPerf() end)
+    slider(sH, "APLKtFps", "จำกัด FPS", "0 = ไม่จำกัด (ต้องใช้ตัวรันที่มี setfpscap)", kt.fps, 0, 240, 0, function(v, r)
+        local changed = kt.fps ~= v
+        kt.fps = v; ktSave(); if changed then applyPerf(true) end
+    end)
+    local themes = {}
+    pcall(function() for _, t in ipairs(Fluent.Themes) do table.insert(themes, t) end end)
+    if #themes == 0 then themes = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" } end
+    dropdown(sH, "APLTheme", "ธีมหน้าต่าง", "", themes, indexIn(themes, kt.theme), function(v)
+        kt.theme = v; ktSave(); pcall(function() Fluent:SetTheme(v) end)
+    end)
+end)
 ------------------------------------------------ Story
 buildTab("Story", function()
     storyPara = para(Tabs.story, "สถานะ Story")
@@ -1194,7 +1568,7 @@ buildTab("อื่นๆ", function()
     toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
     button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -1221,6 +1595,7 @@ do
 end
 ready = true
 pcall(function() Window:SelectTab(1) end)
+if kt.autoStart then task.delay(3, function() if alive() and not kt.on then setToggle("APLKaitun", true) end end) end
 pcall(function()
     Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์", Content = uiErrors > 0
         and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
@@ -1252,6 +1627,11 @@ task.spawn(function()
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
+        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d"):format(
+            kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
+            ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
+            farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
+            gems, stat.rolls, stat.secretFought))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
