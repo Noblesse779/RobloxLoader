@@ -535,12 +535,47 @@ local function tap(btn)
         VIM:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
     end)
 end
+-- หน้าโชว์ผลของเกมไม่ได้กัน error: การ์ดบางตัวพังกลางทาง -> หน้าค้างถาวร + เกมล็อก "กำลังสุ่ม" (ตัวแปรแรกของ UI.DoRoll)
+-- หน้าไม่ขยับเกิน 12 วิ = พังแล้ว: ลบหน้าทิ้ง ปลดล็อก รีเซ็ตออโต้สุ่มของเกมให้ลูปเริ่มใหม่
+local function revealSig(b)
+    local n, len = 0, 0
+    for _, o in ipairs(b:GetDescendants()) do
+        n += 1
+        if o:IsA("TextLabel") then len += #o.Text end
+    end
+    return n .. ":" .. len
+end
+local function unstickReveal(b)
+    pcall(function() b:Destroy() end)
+    local freed = false
+    pcall(function()
+        local getu = debug.getupvalue or getupvalue
+        local setu = debug.setupvalue or setupvalue
+        if getu and setu and getu(UI.DoRoll, 1) == true then
+            setu(UI.DoRoll, 1, false)
+            freed = true
+        end
+    end)
+    pcall(function() UI.RebuildCards() end)
+    stopGameAuto("หน้าผลสุ่มค้าง")
+    log("หน้าผลสุ่มค้าง (เกม error) -> ปิดหน้าให้แล้ว" .. (freed and " + ปลดล็อกการสุ่ม" or " (ปลดล็อกการสุ่มไม่ได้ อาจต้อง Rejoin)"))
+end
 task.spawn(function()
+    local lastB, lastSig, since = nil, nil, 0
     while alive() do
-        if cfg.tapReveal then
+        if cfg.tapReveal or cfg.sumLoop then
             pcall(function()
                 local b = findReveal()
-                if b then tap(b) end
+                if not b then lastB = nil; return end
+                local sig = revealSig(b)
+                if b ~= lastB or sig ~= lastSig then
+                    lastB, lastSig, since = b, sig, os.clock()
+                elseif os.clock() - since > 12 then
+                    lastB = nil
+                    unstickReveal(b)
+                    return
+                end
+                if cfg.tapReveal then tap(b) end
             end)
         end
         task.wait(cfg.tapGap or 0.3)
