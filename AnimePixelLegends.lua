@@ -70,6 +70,12 @@ local ElemRushUI = req(Client, "ElemRushUI")
 
 ---------------------------------------------------------------- ค่าตั้ง
 local cfg = {
+    -- ตัวละคร / เกียร์
+    teamAuto = false, gearAuto = false, gearOnce = false, gearUp = false, gearUpMax = 0,
+    scrollAuto = false, scroll = { s = true, m = true, l = true }, scrollKeep = 0,
+    dupeAuto = false, dupeTeamOnly = false, awakenAuto = false, awakenTeamOnly = true,
+    heroEvery = 30,
+    secretAuto = false, secretDelay = 1.5,
     -- Story
     storyLoop = false,
     storyDiff = 1, storyChapter = 1, storyIndex = 1,
@@ -94,6 +100,7 @@ local cfg = {
     antiAfk = false,
 }
 local stat = {
+    hero = "-", gear = "-", level = "-", secret = "-", secretSeen = 0, secretFought = 0,
     story = "-", raid = "-", rush = "-", elem = "-", wb = "-", summon = "-", claim = "-", tavern = "-", code = "-",
     storyRuns = 0, storyWin = 0, storyLose = 0, storyGems = 0,
     raidRuns = 0, raidWin = 0, rolls = 0, claims = 0, tavernGot = 0,
@@ -521,6 +528,245 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- ตัวละคร / เกียร์ (อ่านจากดั้ม)
+--   ทีม      : Event("SetTeam"):FireServer({key1..key4})    data.team / data.owned[key] = เกรด
+--   พลังตัว   : Meta.Power(Meta.FighterStats(data, key))     (สูตรเดียวกับเลขพลังในเกม)
+--   เกียร์    : Func("Gear"):InvokeServer("equip", key, ช่อง, gearId) / ("upgrade", gearId)
+--               data.gear[id] = {t, r, l, s}  data.equip[key] = {id ช่อง1, id ช่อง2}  ใส่ชื่อซ้ำในตัวเดียวไม่ได้
+--   อัปเลเวล  : Func("Level"):InvokeServer("scroll", key, "s"|"m"|"l", จำนวน)   data.scrolls
+--   เกรด      : Func("Level"):InvokeServer("dupe", key)  เมื่อ data.dupes[key] > 0 (ใช้ตัวซ้ำที่สุ่มได้)
+--   ปลุกพลัง  : Func("Evolve"):InvokeServer(key)  เช็คก่อนด้วย Defs.CanAwaken(data, key)
+--   บอสลับ    : Remotes.Battle -> ("secret", {op = "offer"}) แล้ว Func("Secret"):InvokeServer("fight")
+local Meta = req(Shared, "Meta")
+local Balance = req(Shared, "Balance")
+
+local function powerOf(d, key)
+    if not (Meta and Meta.Power and Meta.FighterStats) then return 0 end
+    local ok, p = pcall(function() return Meta.Power(Meta.FighterStats(d, key)) end)
+    return ok and tonumber(p) or 0
+end
+local function teamSize() return (Defs and Defs.TeamSize) or 4 end
+local function gearSlots() return (Meta and Meta.GearSlots) or 2 end
+local function nameOf(key)
+    local ok, n = pcall(function() return Defs.Form(key, false).name end)
+    return ok and n or tostring(key)
+end
+
+-- 1) ทีมที่แรงที่สุด
+local function bestTeam(d)
+    local list = {}
+    for key in pairs(d.owned or {}) do
+        list[#list + 1] = { key = key, p = powerOf(d, key) }
+    end
+    table.sort(list, function(a, b) return a.p > b.p end)
+    local team = {}
+    for i = 1, math.min(teamSize(), #list) do team[i] = list[i].key end
+    return team
+end
+local function sameSet(a, b)
+    if #a ~= #b then return false end
+    local s = {}
+    for _, k in ipairs(a) do s[k] = true end
+    for _, k in ipairs(b) do if not s[k] then return false end end
+    return true
+end
+local function doBestTeam(force)
+    local d = data()
+    if not d then stat.hero = "ยังไม่ได้ข้อมูลผู้เล่น"; return false end
+    local team = bestTeam(d)
+    if #team == 0 then return false end
+    if sameSet(team, d.team or {}) then
+        stat.hero = "ทีมแรงสุดอยู่แล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")"
+        return false
+    end
+    if not force and busyWhere() then return false end -- กำลังสู้ด่านอยู่ ไว้ค่อยเปลี่ยน
+    fire("SetTeam", team)
+    d.team = table.clone(team)
+    local names = {}
+    for i, k in ipairs(team) do names[i] = nameOf(k) end
+    stat.hero = "จัดทีมใหม่: " .. table.concat(names, ", ")
+    log(stat.hero)
+    return true
+end
+
+-- 2) เกียร์ที่ดีที่สุดให้ทีม
+local function powerWithGear(d, key, slot, gid)
+    local eq = {}
+    for k, v in pairs(d.equip or {}) do eq[k] = v end
+    local mine = table.clone(eq[key] or {})
+    for i = 1, gearSlots() do mine[i] = mine[i] or "" end
+    mine[slot] = gid or ""
+    eq[key] = mine
+    local clone = table.clone(d)
+    clone.equip = eq
+    return powerOf(clone, key)
+end
+local function doBestGear()
+    local d = data()
+    if not (d and type(d.gear) == "table") then stat.gear = "ยังไม่ได้ข้อมูลเกียร์"; return 0 end
+    local team = d.team or {}
+    local inTeam = {}
+    for _, k in ipairs(team) do inTeam[k] = true end
+    local changed = 0
+    for _, key in ipairs(team) do
+        for slot = 1, gearSlots() do
+            if not alive() or not cfg.gearAuto and not cfg.gearOnce then return changed end
+            d = data()
+            local cur = (d.equip and d.equip[key] and d.equip[key][slot]) or ""
+            local bestId, bestP = cur, powerWithGear(d, key, slot, cur)
+            local n = 0
+            for gid in pairs(d.gear) do
+                if gid ~= cur then
+                    local okW, wk = pcall(Meta.Wearer, d, gid)
+                    local wearer = okW and wk or nil
+                    -- ไม่แย่งของจากตัวอื่นในทีม
+                    if not (wearer and inTeam[wearer] and wearer ~= key) then
+                        local okS, same = pcall(Meta.SameNameSlot, d, key, gid)
+                        if not (okS and same and same ~= slot) then
+                            local p = powerWithGear(d, key, slot, gid)
+                            if p > bestP then bestP, bestId = p, gid end
+                        end
+                    end
+                    n += 1
+                    if n % 40 == 0 then task.wait() end
+                end
+            end
+            if bestId ~= cur and bestId ~= "" then
+                local r, err = invoke("Gear", "equip", key, slot, bestId)
+                if okOf(r) then
+                    changed += 1
+                    log(("ใส่เกียร์ใหม่ให้ %s ช่อง %d"):format(nameOf(key), slot))
+                    task.wait(0.6) -- รอข้อมูลใหม่จากเซิร์ฟ
+                else
+                    stat.gear = "ใส่เกียร์ไม่ได้: " .. msgOf(r, err)
+                end
+            end
+        end
+    end
+    stat.gear = changed > 0 and ("ใส่เกียร์ใหม่ %d ชิ้น %s"):format(changed, os.date("%H:%M")) or ("เกียร์ดีสุดแล้ว " .. os.date("%H:%M"))
+    return changed
+end
+
+-- 3) อัปเกรดเกียร์ที่ทีมใส่อยู่
+local function doGearUpgrade()
+    local d = data()
+    if not (d and d.equip) then return 0 end
+    local ups = 0
+    for _, key in ipairs(d.team or {}) do
+        for _, gid in ipairs(d.equip[key] or {}) do
+            if gid ~= "" and d.gear and d.gear[gid] then
+                for _ = 1, 30 do
+                    if not alive() or not cfg.gearUp then return ups end
+                    local g = data().gear[gid]
+                    if not g or (cfg.gearUpMax > 0 and (tonumber(g.l) or 0) >= cfg.gearUpMax) then break end
+                    local r = invoke("Gear", "upgrade", gid)
+                    if not okOf(r) then break end
+                    ups += 1
+                    task.wait(0.3)
+                end
+            end
+        end
+    end
+    if ups > 0 then stat.gear = ("อัปเกรดเกียร์ %d ครั้ง %s"):format(ups, os.date("%H:%M")); log(stat.gear) end
+    return ups
+end
+
+-- 4) ใช้ม้วน XP กับทีม
+local function doScrolls()
+    local d = data()
+    if not d or type(d.scrolls) ~= "table" then return 0 end
+    local used = 0
+    for _, sid in ipairs({ "l", "m", "s" }) do
+        if cfg.scroll[sid] then
+            for _, key in ipairs(d.team or {}) do
+                local have = tonumber(data().scrolls[sid]) or 0
+                if have <= cfg.scrollKeep then break end
+                local n = math.min(have - cfg.scrollKeep, 10)
+                local r = invoke("Level", "scroll", key, sid, n)
+                if okOf(r) then used += n; task.wait(0.4) end
+            end
+        end
+    end
+    if used > 0 then stat.level = ("ใช้ม้วน XP %d ม้วน %s"):format(used, os.date("%H:%M")); log(stat.level) end
+    return used
+end
+
+-- 5) อัปเกรดด้วยตัวซ้ำ
+local function doDupes()
+    local d = data()
+    if not d or type(d.dupes) ~= "table" then return 0 end
+    local maxG = (Balance and Balance.MaxGrade) or 5
+    local inTeam = {}
+    for _, k in ipairs(d.team or {}) do inTeam[k] = true end
+    local n = 0
+    for key, left in pairs(d.dupes) do
+        if (tonumber(left) or 0) > 0 and (tonumber(d.owned and d.owned[key]) or 0) < maxG and (not cfg.dupeTeamOnly or inTeam[key]) then
+            local r = invoke("Level", "dupe", key)
+            if okOf(r) then n += 1; task.wait(0.4) end
+        end
+    end
+    if n > 0 then stat.level = ("เพิ่มเกรดจากตัวซ้ำ %d ครั้ง %s"):format(n, os.date("%H:%M")); log(stat.level) end
+    return n
+end
+
+-- 6) ปลุกพลัง (Awaken) เมื่อพร้อม
+local function doAwaken()
+    local d = data()
+    if not (d and Defs and Defs.CanAwaken) then return 0 end
+    local keys = {}
+    if cfg.awakenTeamOnly then keys = d.team or {} else for k in pairs(d.owned or {}) do keys[#keys + 1] = k end end
+    local n = 0
+    for _, key in ipairs(keys) do
+        local ok, can = pcall(Defs.CanAwaken, d, key)
+        if ok and can then
+            local r = invoke("Evolve", key)
+            if okOf(r) then n += 1; log("ปลุกพลัง " .. nameOf(key)); task.wait(0.5) end
+        end
+    end
+    return n
+end
+
+-- ตัวจัดการ (ทุก 30 วิ หรือหลังจบด่าน)
+local heroKick = false
+task.spawn(function()
+    local nextRun = 0
+    while alive() do
+        if (os.clock() >= nextRun or heroKick) and not busyWhere() then
+            heroKick = false
+            nextRun = os.clock() + cfg.heroEvery
+            pcall(function()
+                if cfg.dupeAuto then doDupes() end
+                if cfg.scrollAuto then doScrolls() end
+                if cfg.awakenAuto then doAwaken() end
+                if cfg.teamAuto then doBestTeam(false) end
+                if cfg.gearAuto then doBestGear() end
+                if cfg.gearUp then doGearUpgrade() end
+            end)
+        end
+        task.wait(1)
+    end
+end)
+
+-- 7) บอสลับ
+local function fightSecret()
+    local r, err = invoke("Secret", "fight")
+    stat.secret = ("บอสลับ: %s %s"):format(msgOf(r, err), os.date("%H:%M"))
+    log(stat.secret)
+    if okOf(r) then stat.secretFought += 1 end
+end
+pcall(function()
+    RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
+        if not alive() then return end
+        if kind == "secret" and type(p) == "table" and p.op == "offer" then
+            stat.secretSeen += 1
+            log("บอสลับโผล่!")
+            if cfg.secretAuto then task.delay(cfg.secretDelay, fightSecret) end
+        elseif type(kind) == "string" and kind:find("end") then
+            heroKick = true -- จบด่าน = ได้ของใหม่ ลองจัดทีม/เกียร์อีกที
+        end
+    end)
+end)
+
 ---------------------------------------------------------------- กันหลุด AFK
 local function poke()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
@@ -638,13 +884,14 @@ local Tabs = {
     raid = tab("Raid / บอส", "swords"),
     summon = tab("สุ่ม", "star"),
     reward = tab("รางวัล", "gift"),
+    hero = tab("ตัวละคร / เกียร์", "user"),
     misc = tab("อื่นๆ", "settings"),
     status = tab("สถานะ", "list"),
 }
 
 -- ตัวช่วยกลาง (ใช้หลายแท็บ)
 local function indexIn(list, v) for i, x in ipairs(list) do if x == v then return i end end return 1 end
-local storyPara, raidPara, sumPara, rewPara, allPara, logPara
+local storyPara, raidPara, sumPara, rewPara, allPara, logPara, heroPara
 local tabErrors = {}
 -- สร้างแต่ละแท็บแยกกัน: แท็บไหนพัง/ค้าง แท็บอื่นยังขึ้นครบ + เด้งแจ้งเตือนบอกสาเหตุ
 local building = 0
@@ -899,13 +1146,55 @@ buildTab("รางวัล", function()
     end)
 
 end)
+------------------------------------------------ ตัวละคร / เกียร์
+buildTab("ตัวละคร / เกียร์", function()
+    heroPara = para(Tabs.hero, "สถานะตัวละคร / เกียร์")
+    local sT = Tabs.hero:AddSection("ทีม")
+    toggle(sT, "APLTeamAuto", "จัดทีมแรงสุดอัตโนมัติ", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนตอนว่างเท่านั้น ไม่ขัดด่าน)", false, function(v) cfg.teamAuto = v end)
+    button(sT, "จัดทีมแรงสุดตอนนี้", "", function() doBestTeam(true) end)
+
+    local sG = Tabs.hero:AddSection("เกียร์")
+    toggle(sG, "APLGearAuto", "ใส่เกียร์ดีที่สุดให้ทีมอัตโนมัติ", "ลองทุกชิ้นในกระเป๋า เลือกชิ้นที่ทำให้พลังตัวนั้นสูงสุด (ไม่แย่งของจากตัวอื่นในทีม)", false, function(v) cfg.gearAuto = v end)
+    button(sG, "ใส่เกียร์ดีที่สุดตอนนี้", "", function() cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false end)
+    toggle(sG, "APLGearUp", "อัปเกรดเกียร์ที่ทีมใส่อัตโนมัติ", "ใช้ทรัพยากรของเกม อัปจนเงินไม่พอหรือถึงเลเวลที่ตั้ง", false, function(v) cfg.gearUp = v end)
+    slider(sG, "APLGearUpMax", "อัปเกรดถึง +เท่าไหร่", "0 = จนกว่าจะอัปไม่ได้", 0, 0, 30, 0, function(v) cfg.gearUpMax = v end)
+
+    local sL = Tabs.hero:AddSection("อัปตัวละคร")
+    toggle(sL, "APLScrollAuto", "ใช้ม้วน XP กับทีมอัตโนมัติ", "", false, function(v) cfg.scrollAuto = v end)
+    toggle(sL, "APLScrollS", "ใช้ม้วนเล็ก (SMALL)", "", true, function(v) cfg.scroll.s = v end)
+    toggle(sL, "APLScrollM", "ใช้ม้วนกลาง (MEDIUM)", "", true, function(v) cfg.scroll.m = v end)
+    toggle(sL, "APLScrollL", "ใช้ม้วนใหญ่ (LARGE)", "", true, function(v) cfg.scroll.l = v end)
+    input(sL, "APLScrollKeep", "เก็บม้วนไว้อย่างน้อย", "เหลือเท่านี้แล้วหยุดใช้", "0", true, function(v) cfg.scrollKeep = tonumber(v) or 0 end)
+    toggle(sL, "APLDupeAuto", "อัปเกรดด้วยตัวซ้ำอัตโนมัติ", "สุ่มได้ตัวซ้ำ = เพิ่มเกรด (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
+    toggle(sL, "APLDupeTeam", "เพิ่มเกรดเฉพาะตัวในทีม", "", false, function(v) cfg.dupeTeamOnly = v end)
+    toggle(sL, "APLAwakenAuto", "ปลุกพลัง (Awaken) อัตโนมัติเมื่อพร้อม", "⚠ ใช้เพชรตามที่เกมกำหนด", false, function(v) cfg.awakenAuto = v end)
+    toggle(sL, "APLAwakenTeam", "ปลุกพลังเฉพาะตัวในทีม", "", true, function(v) cfg.awakenTeamOnly = v end)
+    slider(sL, "APLHeroEvery", "เช็คทุกกี่วินาที", "จบด่านแล้วเช็คให้ทันทีด้วย", 30, 10, 300, 0, function(v) cfg.heroEvery = v end)
+    button(sL, "ทำทั้งหมดตอนนี้", "เกรด → ม้วน XP → ปลุกพลัง → ทีม → เกียร์ → อัปเกียร์ (เฉพาะที่เปิดไว้)", function()
+        if cfg.dupeAuto then doDupes() end
+        if cfg.scrollAuto then doScrolls() end
+        if cfg.awakenAuto then doAwaken() end
+        doBestTeam(true)
+        cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false
+        if cfg.gearUp then doGearUpgrade() end
+    end)
+
+    local sS = Tabs.hero:AddSection("บอสลับ (Secret Boss)")
+    toggle(sS, "APLSecretAuto", "สู้บอสลับอัตโนมัติเมื่อโผล่", "เด้ง \"A SECRET BOSS APPEARED!\" เมื่อไหร่ กดสู้ให้ทันที", false, function(v) cfg.secretAuto = v end)
+    slider(sS, "APLSecretDelay", "รอก่อนกดสู้ (วินาที)", "", 1.5, 0.5, 10, 1, function(v) cfg.secretDelay = v end)
+    button(sS, "สู้บอสลับที่ค้างอยู่ตอนนี้", "", function() fightSecret() end)
+    button(sS, "เปิด ALWAYS FIGHT ของเกม", "ตั้งค่าในเกมให้สู้บอสลับเองตลอด (sbAuto)", function()
+        local d = data(); if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.sbAuto = true end
+        fire("Setting", "opt", { "sbAuto", true }); log("เปิด ALWAYS FIGHT บอสลับของเกมแล้ว")
+    end)
+end)
 ------------------------------------------------ อื่นๆ
 buildTab("อื่นๆ", function()
     local sM = Tabs.misc:AddSection("ตัวช่วย")
     toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
     button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop" }) do
+        for _, id in ipairs({ "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -961,6 +1250,8 @@ task.spawn(function()
         setP(rewPara, ("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
         setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
+        setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
+            stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
