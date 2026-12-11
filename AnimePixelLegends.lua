@@ -91,7 +91,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1,
-    tapReveal = false, tapGap = 0.8,
+    tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
     claim = { daily = true, bonus = true, offline = true, all = true, group = false },
@@ -529,7 +529,7 @@ task.spawn(function()
                 if b then tap(b) end
             end)
         end
-        task.wait(cfg.tapGap or 0.8)
+        task.wait(cfg.tapGap or 0.3)
     end
 end)
 
@@ -1441,7 +1441,7 @@ buildTab("สุ่ม", function()
         if v then stat.rolls = 0 elseif isReady then stopGameAuto("หยุดสุ่มออโต้") end
     end)
     toggle(sA, "APLTapReveal", "แตะผ่านหน้าผลสุ่มให้อัตโนมัติ", "หน้าผลสุ่มค้างรอแตะ 30 วิ เปิดอันนี้สคริปต์แตะให้เหมือนเราแตะเอง", false, function(v) cfg.tapReveal = v end)
-    slider(sA, "APLTapGap", "แตะทุกกี่วินาที", "", 0.8, 0.3, 3, 1, function(v) cfg.tapGap = v end)
+    slider(sA, "APLTapGap", "แตะทุกกี่วินาที", "", 0.3, 0.1, 3, 1, function(v) cfg.tapGap = v end)
     button(sA, "หยุดอัญเชิญอัตโนมัติของเกม", "ถ้าเกมยังสุ่มต่อเอง กดอันนี้", function() sumOff("หยุดแล้ว") end)
     button(sA, "สุ่มครั้งเดียวตอนนี้", "ตามแบนเนอร์/จำนวนด้านล่าง", function() rollOnce() end)
 
