@@ -67,6 +67,12 @@ local BossRushUI = req(Client, "BossRushUI")
 local SecretUI = req(Client, "SecretUI")
 local DungeonUI = req(Client, "DungeonUI")
 local ElemRushUI = req(Client, "ElemRushUI")
+local Crests = req(Shared, "Crests")
+local Ramen = req(Shared, "Ramen")
+local Pets = req(Shared, "Pets")
+local TokenShop = req(Shared, "TokenShop")
+local Guild = req(Shared, "Guild")
+local Meta = req(Shared, "Meta")
 
 ---------------------------------------------------------------- ค่าตั้ง
 local cfg = {
@@ -96,6 +102,13 @@ local cfg = {
     claimLoop = false, claimEvery = 90,
     claim = { daily = true, bonus = true, offline = true, all = true, group = false },
     tavernLoop = false,
+    -- ฟาร์มเสริม
+    crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0,
+    ramenLoop = false, ramenMeal = nil, ramenCook = true, ramenEat = true,
+    petLoop = false, petBeast = false,
+    guildLoop = false,
+    shopLoop = false, shopBuy = {},
+    extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
 }
@@ -104,6 +117,7 @@ local stat = {
     story = "-", raid = "-", rush = "-", elem = "-", wb = "-", summon = "-", claim = "-", tavern = "-", code = "-",
     storyRuns = 0, storyWin = 0, storyLose = 0, storyGems = 0,
     raidRuns = 0, raidWin = 0, rolls = 0, claims = 0, tavernGot = 0,
+    crest = "-", ramen = "-", pet = "-", guild = "-", shop = "-",
 }
 
 ---------------------------------------------------------------- เรียกเซิร์ฟ
@@ -1101,6 +1115,240 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- ฟาร์มเสริม: Crest / ราเมง / ไข่สัตว์เลี้ยง / กิลด์ / ร้านเหรียญ
+-- Crest  : Func("Crest"):InvokeServer("auto", {ตัวละคร, ระดับเป้าหมาย}) สุ่มทีละครั้ง -> res {hit, out, crest, old, pending}
+--          ได้ตามเป้าแต่ตัวนั้นมี Crest อยู่แล้ว -> ("replace") / ไม่เอา -> ("keep")
+-- ราเมง  : Func("Ramen"):InvokeServer("cook", เมนู, จำนวน) / ("eat", เมนู, false)
+-- ไข่    : Func("Pet"):InvokeServer("hatch" | "beast", จำนวน 1-10)
+-- กิลด์  : Func("Guild"):InvokeServer("view" | "checkin" | "claim" | "quest", id | "milestone", id | "openbag")
+-- ร้าน   : Func("TokenShop"):InvokeServer("buy", "guild" | "arena", ไอเทม)
+local CREST_RARITY = { "ธรรมดา (Common)", "Epic", "Legendary", "Mythic" }
+local function charName(key)
+    local c = Defs and Defs.Chars and Defs.Chars[key]
+    return c and c.name or tostring(key)
+end
+local function crestRarityOf(id)
+    local def = id and Crests and Crests.Defs and Crests.Defs[id]
+    return def and def.r or 0
+end
+local function crestTargets(d)
+    local list = {}
+    if cfg.crestTeamOnly then
+        for _, k in ipairs(d.team or {}) do table.insert(list, k) end
+    else
+        for _, k in ipairs(d.team or {}) do table.insert(list, k) end
+        local inTeam = {}
+        for _, k in ipairs(list) do inTeam[k] = true end
+        for k, v in pairs(d.owned or {}) do
+            if v and not inTeam[k] then table.insert(list, k) end
+        end
+    end
+    return list
+end
+local function doCrest()
+    local d = data()
+    if not (d and Crests) then stat.crest = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local cost = Crests.RollCost or 1
+    local rolls, got = 0, 0
+    for _, key in ipairs(crestTargets(d)) do
+        if not (alive() and cfg.crestLoop) then break end
+        if crestRarityOf(Crests.Of(d, key)) < cfg.crestRarity then
+            while alive() and cfg.crestLoop do
+                d = data()
+                local tok = d and tonumber(d.crestTokens) or 0
+                if tok < cost or tok - cost < cfg.crestKeep then
+                    stat.crest = ("Crest token เหลือ %d (เก็บไว้ %d) • สุ่ม %d ครั้ง ได้ %d ตัว"):format(tok, cfg.crestKeep, rolls, got)
+                    return
+                end
+                local r, err = invoke("Crest", "auto", { key, cfg.crestRarity })
+                local res = okOf(r) and r.res
+                if not res then stat.crest = "หยุด: " .. msgOf(r, err); return end
+                rolls += 1
+                if res.hit then
+                    if res.pending and res.old then invoke("Crest", "replace") end
+                    got += 1
+                    local def = Crests.Defs[res.crest]
+                    log(("Crest %s -> %s"):format(charName(key), def and def.name or tostring(res.crest)))
+                    break
+                end
+                if res.pending then invoke("Crest", "keep") end
+                if res.out then stat.crest = "Crest token หมด"; return end
+                stat.crest = ("กำลังสุ่มให้ %s • ครั้งที่ %d"):format(charName(key), rolls)
+                task.wait(0.2)
+            end
+        end
+    end
+    stat.crest = ("%s สุ่ม %d ครั้ง ได้ตามเป้า %d ตัว"):format(os.date("%H:%M"), rolls, got)
+end
+
+local function doRamen()
+    local d = data()
+    if not (d and Ramen and Ramen.Meals) then stat.ramen = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local id = cfg.ramenMeal or Ramen.Meals[1].id
+    local meal = Ramen.MealById[id]
+    local out = {}
+    if cfg.ramenCook then
+        local ok, n = pcall(Ramen.MaxCook, d, id)
+        n = ok and tonumber(n) or 0
+        if n > 0 then
+            local r, err = invoke("Ramen", "cook", id, n)
+            table.insert(out, ("ทำ %s x%d: %s"):format(meal and meal.name or id, n, msgOf(r, err)))
+            task.wait(0.5)
+        end
+    end
+    if cfg.ramenEat then
+        d = data()
+        local okM, cur, left = pcall(Ramen.Meal, d)
+        if okM and cur then
+            table.insert(out, ("กำลังกิน %s เหลือ %d นาที"):format(cur.name, math.ceil((left or 0) / 60)))
+        else
+            local okF, have = pcall(Ramen.Food, d, id)
+            if okF and (tonumber(have) or 0) > 0 then
+                local r, err = invoke("Ramen", "eat", id, false)
+                table.insert(out, ("กิน %s: %s"):format(meal and meal.name or id, msgOf(r, err)))
+            else
+                table.insert(out, "ไม่มีอาหารในกระเป๋า")
+            end
+        end
+    end
+    stat.ramen = os.date("%H:%M ") .. (#out > 0 and table.concat(out, " • ") or "ไม่มีอะไรต้องทำ")
+end
+
+local function doPets()
+    local d = data()
+    if not (d and Pets and Pets.Eggs) then stat.pet = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local out = {}
+    for _, kind in ipairs(cfg.petBeast and { "egg", "beast" } or { "egg" }) do
+        d = data()
+        local okE, have = pcall(Pets.Eggs, d, kind)
+        local okR, room = pcall(Pets.Room, d)
+        have = okE and tonumber(have) or 0
+        room = okR and tonumber(room) or 0
+        local n = math.min(have, room, Pets.HatchMany or 10)
+        local name = kind == "beast" and "ไข่บีสต์" or "ไข่สัตว์เลี้ยง"
+        if have > 0 and room <= 0 then
+            table.insert(out, name .. ": ช่องเก็บเต็ม (รวม/ขายในเกมก่อน)")
+        elseif n > 0 then
+            local r, err = invoke("Pet", kind == "beast" and "beast" or "hatch", n)
+            if type(r) == "table" and r.results then
+                table.insert(out, ("ฟัก%s %d ฟอง"):format(name, n))
+                log(("ฟัก%s %d ฟอง"):format(name, n))
+            else
+                table.insert(out, name .. ": " .. msgOf(r, err))
+            end
+            task.wait(1)
+        end
+    end
+    stat.pet = os.date("%H:%M ") .. (#out > 0 and table.concat(out, " • ") or "ไม่มีไข่")
+end
+
+local function doGuild()
+    local v, err = invoke("Guild", "view")
+    if not okOf(v) then stat.guild = "ดูกิลด์ไม่ได้: " .. msgOf(v, err); return end
+    local got = {}
+    if not v.checked then
+        if okOf(invoke("Guild", "checkin")) then table.insert(got, "เช็คอิน") end
+        task.wait(0.4)
+    end
+    if type(v.chest) == "table" and v.chest.claim then
+        if okOf(invoke("Guild", "claim")) then table.insert(got, "หีบกิลด์") end
+        task.wait(0.4)
+    end
+    local q = type(v.quests) == "table" and v.quests.list or nil
+    for _, it in ipairs(type(q) == "table" and q or {}) do
+        if not it.got and (tonumber(it.have) or 0) >= (tonumber(it.goal) or math.huge) then
+            if okOf(invoke("Guild", "quest", it.id)) then table.insert(got, "เควส " .. tostring(it.id)) end
+            task.wait(0.4)
+        end
+    end
+    for _, it in ipairs(type(v.milestones) == "table" and v.milestones or {}) do
+        if not it.got and (tonumber(it.have) or 0) >= (tonumber(it.goal) or math.huge) then
+            if okOf(invoke("Guild", "milestone", it.id)) then table.insert(got, "เป้าหมาย " .. tostring(it.id)) end
+            task.wait(0.4)
+        end
+    end
+    for _ = 1, 20 do
+        if not okOf(invoke("Guild", "openbag")) then break end
+        table.insert(got, "ถุงกิลด์")
+        task.wait(0.5)
+    end
+    stat.guild = os.date("%H:%M ") .. (#got > 0 and ("ได้: " .. table.concat(got, ", ")) or "ไม่มีอะไรให้รับ")
+end
+
+local SHOP_NAME = { guild = "ร้านกิลด์", arena = "ร้านอารีน่า" }
+local ITEM_NAME = {
+    ekey = "กุญแจธาตุ", scroll = "ม้วน XP ใหญ่ x5", ore = "แร่ 500", crest = "Crest token",
+    egg = "ไข่สัตว์เลี้ยง", bag = "ถุงกิลด์", mtoken = "Mythic token", gems = "เพชร 1,000",
+}
+local function shopWeek(d)
+    local ok, w = pcall(function() return Guild.Week(Meta.Day(Tavern.Now())) end)
+    return ok and w or nil
+end
+local function doShop()
+    local d = data()
+    if not (d and TokenShop and TokenShop.Shops) then stat.shop = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local bought = {}
+    for _, shopId in ipairs({ "guild", "arena" }) do
+        local shop = TokenShop.Shops[shopId]
+        for _, it in ipairs(shop and shop.items or {}) do
+            if cfg.shopBuy[shopId .. "." .. it.id] then
+                local n = 0
+                for _ = 1, it.max or 1 do
+                    d = data()
+                    local w = shopWeek(d)
+                    if w then
+                        local okL, left = pcall(TokenShop.Left, d, shopId, it.id, w, d.day)
+                        if okL and (tonumber(left) or 0) <= 0 then break end
+                    end
+                    local okC, coins = pcall(TokenShop.Coins, d, shopId)
+                    if okC and (tonumber(coins) or 0) < (it.price or 0) then break end
+                    if not okOf(invoke("TokenShop", "buy", shopId, it.id)) then break end
+                    n += 1
+                    task.wait(0.5)
+                end
+                if n > 0 then table.insert(bought, ("%s x%d"):format(ITEM_NAME[it.id] or it.id, n)) end
+            end
+        end
+    end
+    stat.shop = os.date("%H:%M ") .. (#bought > 0 and ("ซื้อ: " .. table.concat(bought, ", ")) or "ไม่มีอะไรซื้อได้")
+end
+
+task.spawn(function()
+    local nextRun = {}
+    local jobs = {
+        { "crestLoop", doCrest }, { "ramenLoop", doRamen }, { "petLoop", doPets },
+        { "guildLoop", doGuild }, { "shopLoop", doShop },
+    }
+    while alive() do
+        for _, j in ipairs(jobs) do
+            local k, fn = j[1], j[2]
+            if cfg[k] and os.clock() >= (nextRun[k] or 0) then
+                nextRun[k] = os.clock() + cfg.extraEvery
+                local ok, e = pcall(fn)
+                if not ok then log(k .. " พัง: " .. tostring(e)) end
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+---------------------------------------------------------------- ย้ายเซิร์ฟ
+local function serverHop()
+    local HttpService = game:GetService("HttpService")
+    local ok, body = pcall(function()
+        return game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100"):format(game.PlaceId))
+    end)
+    local pick = {}
+    if ok then
+        local okJ, j = pcall(function() return HttpService:JSONDecode(body) end)
+        for _, s in ipairs(okJ and type(j) == "table" and j.data or {}) do
+            if s.id ~= game.JobId and (tonumber(s.playing) or 0) < (tonumber(s.maxPlayers) or 0) then table.insert(pick, s.id) end
+        end
+    end
+    if #pick == 0 then log("หาเซิร์ฟอื่นไม่เจอ เข้าเซิร์ฟสุ่มแทน"); TeleportService:Teleport(game.PlaceId, LocalPlayer); return end
+    TeleportService:TeleportToPlaceInstance(game.PlaceId, pick[math.random(1, #pick)], LocalPlayer)
+end
+
 ---------------------------------------------------------------- หน้าต่าง (Fluent)
 local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
 local FLUENT_CACHE = "AutoFish/fluent.lua"
@@ -1208,13 +1456,14 @@ local Tabs = {
     summon = tab("สุ่ม", "star"),
     reward = tab("รางวัล", "gift"),
     hero = tab("ตัวละคร / เกียร์", "user"),
+    extra = tab("ฟาร์มเสริม", "package"),
     misc = tab("อื่นๆ", "settings"),
     status = tab("สถานะ", "list"),
 }
 
 -- ตัวช่วยกลาง (ใช้หลายแท็บ)
 local function indexIn(list, v) for i, x in ipairs(list) do if x == v then return i end end return 1 end
-local storyPara, raidPara, sumPara, rewPara, allPara, logPara, heroPara, ktPara
+local storyPara, raidPara, sumPara, rewPara, allPara, logPara, heroPara, ktPara, extraPara
 local tabErrors = {}
 -- สร้างแต่ละแท็บแยกกัน: แท็บไหนพัง/ค้าง แท็บอื่นยังขึ้นครบ + เด้งแจ้งเตือนบอกสาเหตุ
 local building = 0
@@ -1562,13 +1811,73 @@ buildTab("ตัวละคร / เกียร์", function()
         fire("Setting", "opt", { "sbAuto", true }); log("เปิด ALWAYS FIGHT บอสลับของเกมแล้ว")
     end)
 end)
+------------------------------------------------ ฟาร์มเสริม
+buildTab("ฟาร์มเสริม", function()
+    extraPara = para(Tabs.extra, "สถานะฟาร์มเสริม")
+    local sAll = Tabs.extra:AddSection("รอบการทำงาน")
+    slider(sAll, "APLExtraEvery", "ทำทุกกี่วินาที", "ใช้กับทุกอย่างในแท็บนี้", 60, 20, 900, 0, function(v) cfg.extraEvery = v end)
+
+    local sC = Tabs.extra:AddSection("Crest (สุ่มตราให้ตัวละคร)")
+    toggle(sC, "APLCrestLoop", "▶ สุ่ม Crest อัตโนมัติ", "ใช้ Crest token ของเกม สุ่มจนได้ระดับที่ตั้งแล้วใส่ให้เลย ตัวที่มีระดับนั้นแล้วจะข้าม", false, function(v) cfg.crestLoop = v end)
+    dropdown(sC, "APLCrestRarity", "สุ่มจนได้อย่างน้อย", nil, CREST_RARITY, CREST_RARITY[3], function(v) cfg.crestRarity = indexIn(CREST_RARITY, v) end)
+    toggle(sC, "APLCrestTeam", "เฉพาะตัวในทีม", "ปิด = ทำให้ทีมก่อนแล้วไล่ตัวอื่นที่มีทั้งหมด", true, function(v) cfg.crestTeamOnly = v end)
+    input(sC, "APLCrestKeep", "เก็บ Crest token ไว้อย่างน้อย", nil, "0", true, function(v) cfg.crestKeep = tonumber(v) or 0 end)
+
+    local sR = Tabs.extra:AddSection("ราเมง (อาหารบัฟ)")
+    local meals, mealIds = {}, {}
+    for _, m in ipairs(Ramen and Ramen.Meals or {}) do
+        local label = ("%s (%s)"):format(m.name, m.text or "")
+        table.insert(meals, label); mealIds[label] = m.id
+    end
+    if #meals == 0 then meals = { "-" } end
+    toggle(sR, "APLRamenLoop", "▶ ทำ/กินอาหารอัตโนมัติ", "ใช้วัตถุดิบที่มีในกระเป๋า", false, function(v) cfg.ramenLoop = v end)
+    dropdown(sR, "APLRamenMeal", "เมนู", nil, meals, meals[1], function(v) cfg.ramenMeal = mealIds[v] end)
+    toggle(sR, "APLRamenCook", "ทำอาหารเท่าที่วัตถุดิบพอ", nil, true, function(v) cfg.ramenCook = v end)
+    toggle(sR, "APLRamenEat", "กินเมื่ออาหารเดิมหมดเวลา", "ไม่กินทับของที่ยังไม่หมด", true, function(v) cfg.ramenEat = v end)
+
+    local sP = Tabs.extra:AddSection("ไข่สัตว์เลี้ยง")
+    toggle(sP, "APLPetLoop", "▶ ฟักไข่อัตโนมัติ", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
+    toggle(sP, "APLPetBeast", "ฟักไข่บีสต์ด้วย", "ไข่จาก Boss Rush", false, function(v) cfg.petBeast = v end)
+
+    local sG = Tabs.extra:AddSection("กิลด์")
+    toggle(sG, "APLGuildLoop", "▶ รับของกิลด์อัตโนมัติ", "เช็คอิน • หีบกิลด์ • เควส/เป้าหมายที่ครบ • เปิดถุงกิลด์", false, function(v) cfg.guildLoop = v end)
+    button(sG, "รับตอนนี้", nil, function() doGuild() end)
+
+    local sS = Tabs.extra:AddSection("ร้านเหรียญ (กิลด์ / อารีน่า)")
+    toggle(sS, "APLShopLoop", "▶ ซื้อของที่ติ๊กไว้อัตโนมัติ", "ใช้เหรียญกิลด์/อารีน่า ซื้อจนครบโควต้าหรือเหรียญหมด", false, function(v) cfg.shopLoop = v end)
+    for _, shopId in ipairs({ "guild", "arena" }) do
+        local shop = TokenShop and TokenShop.Shops and TokenShop.Shops[shopId]
+        for _, it in ipairs(shop and shop.items or {}) do
+            local key = shopId .. "." .. it.id
+            toggle(sS, "APLShop_" .. shopId .. "_" .. it.id,
+                ("%s: %s"):format(SHOP_NAME[shopId], ITEM_NAME[it.id] or it.name),
+                ("%d เหรียญ • %d ครั้ง/%s"):format(it.price or 0, it.max or 1, it.daily and "วัน" or "สัปดาห์"),
+                false, function(v) cfg.shopBuy[key] = v end)
+        end
+    end
+    button(sS, "ซื้อตอนนี้", nil, function() doShop() end)
+end)
 ------------------------------------------------ อื่นๆ
 buildTab("อื่นๆ", function()
     local sM = Tabs.misc:AddSection("ตัวช่วย")
     toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+    button(sM, "ย้ายไปเซิร์ฟอื่น (Server Hop)", "สุ่มเซิร์ฟที่ยังไม่เต็ม", function() serverHop() end)
+    local jobText = ""
+    safe("ช่อง Job ID", function()
+        sM:AddInput("APLJobId", { Title = "Job ID", Description = "วาง Job ID ของเซิร์ฟที่อยากเข้า", Default = "", Finished = false })
+            :OnChanged(function(v) jobText = v end)
+    end)
+    button(sM, "เข้าเซิร์ฟตาม Job ID", nil, function()
+        local id = jobText:match("[%w%-]+")
+        if id then TeleportService:TeleportToPlaceInstance(game.PlaceId, id, LocalPlayer) end
+    end)
+    button(sM, "คัดลอก Job ID เซิร์ฟนี้", nil, function()
+        if typeof(setclipboard) == "function" then setclipboard(game.JobId) end
+        log("Job ID: " .. game.JobId)
+    end)
     button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -1632,6 +1941,8 @@ task.spawn(function()
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
             gems, stat.rolls, stat.secretFought))
+        setP(extraPara, ("Crest token: %d\nCrest: %s\nราเมง: %s\nไข่: %s\nกิลด์: %s\nร้าน: %s"):format(
+            d and tonumber(d.crestTokens) or 0, stat.crest, stat.ramen, stat.pet, stat.guild, stat.shop))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
