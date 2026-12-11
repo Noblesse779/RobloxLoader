@@ -6,7 +6,7 @@
 --   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม รายชื่อไอเทม โมเดล ค่า Value และ attribute)
 --   02_gui.txt        = หน้าเมนูทั้งหมด: ชื่อปุ่ม ข้อความบนจอ ช่องพิมพ์ รูป (ของเราตอนนี้ + StarterGui)
 --   03_map.txt        = แมพแบบละเอียด (ลึกกว่าในไฟล์สรุป + ค่าในโมเดล)
---   04_data.txt       = ค่าข้างในโมดูลข้อมูล (รายชื่อตัว เรทกาชา ราคา ด่าน รางวัล) อ่านง่ายเป็นตาราง
+--   04_data.txt       = ค่าข้างในโมดูลข้อมูล (รายชื่อตัว เรทกาชา ราคา ด่าน รางวัล) อ่านง่ายเป็นตาราง (ใหญ่เกิน 2MB แบ่งเป็น 04_data_2.txt, _3 ...)
 --   05_handlers.txt   = รีโมทไหน สคริปต์ไหนรับ (เซิร์ฟส่งมาแล้วโค้ดตัวไหนทำงาน)
 --   06_tags.txt       = แท็ก CollectionService + ของที่ติดแท็ก
 --   07_players.txt    = ผู้เล่นทุกคนในเซิร์ฟ (leaderstats / attribute ที่เกมเปิดให้เห็น)
@@ -29,6 +29,8 @@ local CONFIG = {
     streamMaxPoints = 60,  -- ขอโหลดสูงสุดกี่จุด (จุดละ ~0.5-2 วิ)
     dataDepth = 7,         -- ความลึกของตารางใน 04_data.txt
     dataOnlyLoaded = true, -- อ่านเฉพาะโมดูลที่เกมโหลดไว้แล้ว (ไม่รันโมดูลใหม่ ปลอดภัยกว่า)
+    dataChunk = 2000000,   -- 04_data ใหญ่เกินนี้ (ไบต์) แบ่งเป็น 04_data_2.txt, _3 ... (เปิดใน Notepad ไม่ค้าง)
+    skipHubGui = true,     -- ข้ามหน้าต่างของสคริปต์/ฮับอื่นที่เปิดค้างอยู่ใน PlayerGui (ไม่ใช่ของเกม)
 }
 
 local Players = game:GetService("Players")
@@ -81,6 +83,15 @@ end
 
 local index = {}
 local function out(line) index[#index + 1] = line end
+-- นับบรรทัดจริง (บางช่องมีหลายบรรทัดในตัว เช่น ตารางใน 04_data)
+local function countLines(lines)
+    local n = 0
+    for _, l in ipairs(lines) do
+        local _, nl = string.gsub(l, "\n", "")
+        n += nl + 1
+    end
+    return n
+end
 
 ---------------------------------------------------------------- ข้อมูลเกม
 stage = "ข้อมูลเกม"
@@ -92,6 +103,10 @@ out("==== เกม")
 out("ชื่อ: " .. placeName)
 out("PlaceId: " .. game.PlaceId .. "  GameId: " .. game.GameId .. "  JobId: " .. game.JobId)
 out("ผู้เล่นในเซิฟ: " .. #Players:GetPlayers())
+pcall(function()
+    local ex = typeof(identifyexecutor) == "function" and table.concat({ identifyexecutor() }, " ") or "?"
+    out("ดัมป์เมื่อ: " .. os.date("%Y-%m-%d %H:%M:%S") .. "  ตัวรัน: " .. ex .. "  decompile: " .. (typeof(decompile) == "function" and "ได้" or "ไม่ได้"))
+end)
 out("")
 
 
@@ -263,6 +278,27 @@ local function guiText(inst)
     return #bits > 0 and ("  [" .. table.concat(bits, " | ") .. "]") or ""
 end
 
+-- หน้าต่างของสคริปต์/ฮับอื่น (Fluent / Rayfield / NC HUB ฯลฯ) ที่ไปเปิดค้างใน PlayerGui
+local HUB_NAMES = { "fluent", "rayfield", "orion", "kavo", "linoria", "obsidian", "wind", "hub", "remotespy", "apl_kaitun", "dex" }
+local function isHubGui(gui)
+    if not (CONFIG.skipHubGui and gui:IsA("ScreenGui")) then return false end
+    local name = gui.Name:lower()
+    for _, w in ipairs(HUB_NAMES) do if name:find(w, 1, true) then return true end end
+    local okD, desc = pcall(function() return gui:GetDescendants() end)
+    if not okD then return false end
+    for i, d in ipairs(desc) do
+        if i > 400 then break end
+        local okA, a = pcall(function() return d:GetAttributes() end)
+        if okA then
+            for k in pairs(a) do
+                if k:find("^NCLang") or k:find("^Lowyx") then return true end
+            end
+        end
+    end
+    return false
+end
+local hubSkipped = {}
+
 -- เขียนต้นไม้ทั้งหมดลงตาราง lines; ของชื่อซ้ำเยอะๆ ย่อเป็น xN (เปิดดูตัวแรกให้)
 local function deepTree(lines, root, depth, prefix, opts)
     if #lines >= CONFIG.maxLines then return end
@@ -285,6 +321,11 @@ local function deepTree(lines, root, depth, prefix, opts)
             local show = (n > CONFIG.sameLimit) and 1 or n
             for i = 1, show do
                 local c = list[i]
+                if opts.gui and isHubGui(c) then
+                    lines[#lines + 1] = prefix .. c.Name .. " (ScreenGui)  [หน้าต่างของสคริปต์อื่น ข้ามไว้]"
+                    hubSkipped[#hubSkipped + 1] = c.Name
+                    continue
+                end
                 local extra = (n > CONFIG.sameLimit) and ("  x" .. n) or ""
                 local line = prefix .. c.Name .. " (" .. c.ClassName .. ")" .. extra .. valueOf(c) .. attrs(c)
                 if opts.gui then line = line .. guiText(c) end
@@ -308,8 +349,12 @@ local function writeTree(file, title, roots, depth, opts)
         end
         task.wait()
     end
+    if opts.note then
+        local note = opts.note()
+        if note then table.insert(lines, 2, note) end
+    end
     writefile(ROOT .. "/" .. file, table.concat(lines, "\n"))
-    out(("%s = %d บรรทัด"):format(file, #lines))
+    out(("%s = %d บรรทัด"):format(file, countLines(lines)))
 end
 
 local function svc(name) local ok, s = pcall(function() return game:GetService(name) end); return ok and s or nil end
@@ -320,8 +365,20 @@ writeTree("01_storage.txt", "ของในเกมที่เครื่อ
 local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 writeTree("02_gui.txt", "หน้าเมนู: ชื่อปุ่ม ข้อความ รูป (ซ่อนอยู่ = ยังไม่เปิด)",
     { pg, svc("StarterGui") }, CONFIG.guiDepth, { gui = true })
+if #hubSkipped > 0 then out("  (ข้ามหน้าต่างสคริปต์อื่นใน 02_gui: " .. table.concat(hubSkipped, ", ") .. ")") end
 writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้นส่วนเปล่ารวมเป็นจำนวน)",
-    { workspace }, CONFIG.mapDepth, { collapseParts = true })
+    { workspace }, CONFIG.mapDepth, { collapseParts = true, note = function()
+        local parts = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") then parts += 1 end
+        end
+        local guiCount = 0
+        pcall(function() guiCount = #pg:GetDescendants() end)
+        if parts <= 20 and guiCount > 500 then
+            return ("* แมพมีแค่ %d ชิ้น แต่หน้าจอมี %d ชิ้น = เกมนี้ทำเป็นภาพ 2D บนหน้าจอ ไม่มีแมพ 3D (ไม่ใช่ดัมป์พัง) -> ดู 02_gui.txt แทน"):format(parts, guiCount)
+        end
+        return ("* ชิ้นส่วนในแมพทั้งหมด %d ชิ้น"):format(parts) .. (workspace.StreamingEnabled and " (เกมโหลดแมพทีละส่วน: ส่วนที่ไกลอาจยังไม่มา)" or "")
+    end })
 out("")
 
 ---------------------------------------------------------------- สคริปต์
@@ -371,8 +428,22 @@ table.sort(scripts, function(a, b) return a.path < b.path end)
 local function lineWriter(file, title)
     local lines = { "==== " .. title, "" }
     return lines, function()
-        writefile(ROOT .. "/" .. file, table.concat(lines, "\n"))
-        out(("%s = %d บรรทัด"):format(file, #lines))
+        local base, ext = file:match("^(.-)(%.txt)$")
+        local parts, cur, size = {}, {}, 0
+        for _, l in ipairs(lines) do
+            if size + #l > CONFIG.dataChunk and #cur > 0 then
+                parts[#parts + 1] = cur; cur, size = {}, 0
+            end
+            cur[#cur + 1] = l
+            size += #l + 1
+        end
+        parts[#parts + 1] = cur
+        for i, chunk in ipairs(parts) do
+            local name = i == 1 and file or (base .. "_" .. i .. ext)
+            if #parts > 1 then table.insert(chunk, 1, ("-- ส่วนที่ %d/%d"):format(i, #parts)) end
+            writefile(ROOT .. "/" .. name, table.concat(chunk, "\n"))
+        end
+        out(("%s = %d บรรทัด%s"):format(file, countLines(lines), #parts > 1 and (" (แบ่งเป็น %d ไฟล์)"):format(#parts) or ""))
     end
 end
 
