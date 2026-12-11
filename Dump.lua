@@ -6,6 +6,11 @@
 --   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม รายชื่อไอเทม โมเดล ค่า Value และ attribute)
 --   02_gui.txt        = หน้าเมนูทั้งหมด: ชื่อปุ่ม ข้อความบนจอ ช่องพิมพ์ รูป (ของเราตอนนี้ + StarterGui)
 --   03_map.txt        = แมพแบบละเอียด (ลึกกว่าในไฟล์สรุป + ค่าในโมเดล)
+--   04_data.txt       = ค่าข้างในโมดูลข้อมูล (รายชื่อตัว เรทกาชา ราคา ด่าน รางวัล) อ่านง่ายเป็นตาราง
+--   05_handlers.txt   = รีโมทไหน สคริปต์ไหนรับ (เซิร์ฟส่งมาแล้วโค้ดตัวไหนทำงาน)
+--   06_tags.txt       = แท็ก CollectionService + ของที่ติดแท็ก
+--   07_players.txt    = ผู้เล่นทุกคนในเซิร์ฟ (leaderstats / attribute ที่เกมเปิดให้เห็น)
+--   08_assets.txt     = ไอดีเสียง / ท่าทาง (Animation) / รูป ที่ใช้ในเกม
 --   scripts_N.txt     = โค้ด แบ่งไฟล์ละ ~1MB
 -- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด (เดินไปใกล้ๆ ก่อนกด)
 
@@ -18,6 +23,12 @@ local CONFIG = {
     guiDepth = 14,         -- ความลึกของ 02_gui.txt
     sameLimit = 25,        -- ของชื่อซ้ำกันเกินนี้ในโฟลเดอร์เดียว ย่อเป็น "xN"
     maxLines = 150000,     -- บรรทัดสูงสุดต่อไฟล์ (กันไฟล์ใหญ่เกิน)
+    streamMap = true,      -- ขอให้เกมโหลดแมพรอบๆ ก่อนดัมป์ (เฉพาะเกมที่โหลดแมพทีละส่วน)
+    streamRadius = 2048,   -- โหลดรอบตัวไกลกี่ studs
+    streamStep = 512,      -- ระยะห่างแต่ละจุดที่ขอโหลด
+    streamMaxPoints = 60,  -- ขอโหลดสูงสุดกี่จุด (จุดละ ~0.5-2 วิ)
+    dataDepth = 7,         -- ความลึกของตารางใน 04_data.txt
+    dataOnlyLoaded = true, -- อ่านเฉพาะโมดูลที่เกมโหลดไว้แล้ว (ไม่รันโมดูลใหม่ ปลอดภัยกว่า)
 }
 
 local Players = game:GetService("Players")
@@ -82,6 +93,35 @@ out("ชื่อ: " .. placeName)
 out("PlaceId: " .. game.PlaceId .. "  GameId: " .. game.GameId .. "  JobId: " .. game.JobId)
 out("ผู้เล่นในเซิฟ: " .. #Players:GetPlayers())
 out("")
+
+
+---------------------------------------------------------------- โหลดแมพรอบๆ ก่อน (เกมที่ StreamingEnabled)
+stage = "โหลดแมพ"
+pcall(function()
+    if not (CONFIG.streamMap and workspace.StreamingEnabled) then return end
+    local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local center = root and root.Position or Vector3.zero
+    local pts = { center }
+    -- จุดสำคัญที่รู้อยู่แล้ว (จุดเกิด) + ตารางรอบตัว ไล่จากใกล้ไปไกล
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("SpawnLocation") then pts[#pts + 1] = d.Position end
+    end
+    local R, st = CONFIG.streamRadius, CONFIG.streamStep
+    local grid = {}
+    for x = -R, R, st do
+        for z = -R, R, st do
+            if x ~= 0 or z ~= 0 then grid[#grid + 1] = center + Vector3.new(x, 0, z) end
+        end
+    end
+    table.sort(grid, function(a, b) return (a - center).Magnitude < (b - center).Magnitude end)
+    for _, g in ipairs(grid) do pts[#pts + 1] = g end
+    local n = math.min(#pts, CONFIG.streamMaxPoints)
+    notify("เกมนี้โหลดแมพทีละส่วน กำลังขอโหลดรอบๆ " .. n .. " จุด...")
+    for i = 1, n do
+        pcall(function() LocalPlayer:RequestStreamAroundAsync(pts[i], 5) end)
+        if i % 10 == 0 then notify("โหลดแมพ " .. i .. "/" .. n) end
+    end
+end)
 
 ---------------------------------------------------------------- รีโมท
 stage = "รีโมท"
@@ -326,6 +366,211 @@ if typeof(getnilinstances) == "function" then
     pcall(function() for _, s in ipairs(getnilinstances()) do add(s) end end)
 end
 table.sort(scripts, function(a, b) return a.path < b.path end)
+
+---------------------------------------------------------------- ไฟล์ข้อมูลเพิ่มเติม (04-08)
+local function lineWriter(file, title)
+    local lines = { "==== " .. title, "" }
+    return lines, function()
+        writefile(ROOT .. "/" .. file, table.concat(lines, "\n"))
+        out(("%s = %d บรรทัด"):format(file, #lines))
+    end
+end
+
+-- 04: ค่าข้างในโมดูล
+stage = "ข้อมูลโมดูล"
+do
+    local lines, save = lineWriter("04_data.txt", "ค่าข้างในโมดูล (ตาราง / ตัวเลข / ข้อความ) อ่านจากโมดูลที่เกมโหลดไว้")
+    local function ser(v, depth, seen, pad)
+        local t = typeof(v)
+        if t == "string" then return ("%q"):format(#v > 300 and (v:sub(1, 300) .. "…") or v) end
+        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+        if t == "Instance" then return path(v) end
+        if t == "function" then return "<function>" end
+        if t ~= "table" then return tostring(v) end
+        if seen[v] then return "<ตารางเดิมซ้ำ>" end
+        if depth <= 0 then return "{…}" end
+        seen[v] = true
+        local keys = {}
+        for k in pairs(v) do keys[#keys + 1] = k end
+        if #keys == 0 then seen[v] = nil; return "{}" end
+        table.sort(keys, function(a, b)
+            local ta, tb = type(a), type(b)
+            if ta ~= tb then return ta < tb end
+            if ta == "number" or ta == "string" then return a < b end
+            return tostring(a) < tostring(b)
+        end)
+        local parts = {}
+        local onlyFuncs = true
+        for i, k in ipairs(keys) do
+            if i > 400 then parts[#parts + 1] = pad .. "  … (อีก " .. (#keys - 400) .. " ค่า)"; break end
+            local val = v[k]
+            if type(val) ~= "function" then onlyFuncs = false end
+            local key = type(k) == "string" and (k:match("^[%a_][%w_]*$") and k or ("[" .. ("%q"):format(k) .. "]")) or ("[" .. tostring(k) .. "]")
+            parts[#parts + 1] = pad .. "  " .. key .. " = " .. ser(val, depth - 1, seen, pad .. "  ")
+        end
+        seen[v] = nil
+        if onlyFuncs then return "{ " .. #keys .. " ฟังก์ชัน }" end
+        return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
+    end
+    local mods = {}
+    if typeof(getloadedmodules) == "function" then
+        pcall(function() for _, m in ipairs(getloadedmodules()) do mods[#mods + 1] = m end end)
+    end
+    if not CONFIG.dataOnlyLoaded or #mods == 0 then
+        for _, r in ipairs({ game:GetService("ReplicatedStorage"), game:GetService("ReplicatedFirst") }) do
+            for _, d in ipairs(r:GetDescendants()) do if d:IsA("ModuleScript") then mods[#mods + 1] = d end end
+        end
+    end
+    local seenMod, list = {}, {}
+    for _, m in ipairs(mods) do
+        if typeof(m) == "Instance" and not seenMod[m] then
+            seenMod[m] = true
+            local full = path(m)
+            if not skip(full) then list[#list + 1] = { inst = m, path = full } end
+        end
+    end
+    table.sort(list, function(a, b) return a.path < b.path end)
+    local done = 0
+    for i, m in ipairs(list) do
+        local ok, val, finished = false, nil, false
+        task.spawn(function() ok, val = pcall(require, m.inst); finished = true end)
+        local t0 = os.clock()
+        while not finished and os.clock() - t0 < 3 do task.wait() end
+        if finished and ok and val ~= nil then
+            local text = ser(val, CONFIG.dataDepth, {}, "")
+            if not text:match("^{ %d+ ฟังก์ชัน }$") and text ~= "{}" then
+                lines[#lines + 1] = "-- ==== " .. m.path
+                lines[#lines + 1] = text
+                lines[#lines + 1] = ""
+                done += 1
+            end
+        end
+        if i % 25 == 0 then task.wait() end
+        if #lines > CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; break end
+    end
+    table.insert(lines, 2, ("โมดูลที่มีข้อมูล: %d จาก %d (ข้ามโมดูลที่มีแต่ฟังก์ชัน)"):format(done, #list))
+    save()
+end
+
+-- 05: รีโมทไหน สคริปต์ไหนรับ
+stage = "ตัวรับรีโมท"
+do
+    local lines, save = lineWriter("05_handlers.txt", "รีโมท -> สคริปต์ที่รับ (OnClientEvent / OnClientInvoke)")
+    local function srcOf(fn)
+        local ok, s = pcall(function()
+            if debug and debug.info then return debug.info(fn, "s") end
+        end)
+        local where = ok and s or nil
+        local ok2, scr = pcall(function() return getfenv(fn).script end)
+        if ok2 and typeof(scr) == "Instance" then where = path(scr) end
+        local ok3, line = pcall(function() return debug.info(fn, "l") end)
+        return (where or "?") .. ((ok3 and line) and (" บรรทัด " .. tostring(line)) or "")
+    end
+    local hasConn = typeof(getconnections) == "function"
+    if not hasConn then lines[#lines + 1] = "* ตัวรันนี้ไม่มี getconnections ดูได้แค่ OnClientInvoke" end
+    for _, inst in ipairs(everything) do
+        local cls = inst.ClassName
+        if cls == "RemoteEvent" or cls == "UnreliableRemoteEvent" then
+            if hasConn then
+                local ok, cons = pcall(getconnections, inst.OnClientEvent)
+                if ok and cons and #cons > 0 then
+                    lines[#lines + 1] = "[RE] " .. path(inst)
+                    for _, c in ipairs(cons) do
+                        local f = nil
+                        pcall(function() f = c.Function end)
+                        lines[#lines + 1] = "    <- " .. (f and srcOf(f) or "(ฟังก์ชันของ Roblox/อ่านไม่ได้)")
+                    end
+                end
+            end
+        elseif cls == "RemoteFunction" and typeof(getcallbackvalue) == "function" then
+            local ok, cb = pcall(getcallbackvalue, inst, "OnClientInvoke")
+            if ok and cb then
+                lines[#lines + 1] = "[RF] " .. path(inst)
+                lines[#lines + 1] = "    <- " .. srcOf(cb)
+            end
+        end
+    end
+    save()
+end
+
+-- 06: แท็ก
+stage = "แท็ก"
+do
+    local lines, save = lineWriter("06_tags.txt", "แท็ก CollectionService (ชื่อแท็ก -> ของที่ติด)")
+    local CS = game:GetService("CollectionService")
+    local ok, tags = pcall(function() return CS:GetAllTags() end)
+    if ok and tags then
+        table.sort(tags)
+        for _, tag in ipairs(tags) do
+            local okT, items = pcall(function() return CS:GetTagged(tag) end)
+            items = okT and items or {}
+            lines[#lines + 1] = ("[%s]  %d ชิ้น"):format(tag, #items)
+            for i, it in ipairs(items) do
+                if i > 15 then lines[#lines + 1] = "    … อีก " .. (#items - 15); break end
+                lines[#lines + 1] = "    " .. path(it) .. " (" .. it.ClassName .. ")" .. attrs(it)
+            end
+        end
+    else
+        lines[#lines + 1] = "อ่านแท็กไม่ได้"
+    end
+    save()
+end
+
+-- 07: ผู้เล่นทุกคน
+stage = "ผู้เล่น"
+do
+    local lines, save = lineWriter("07_players.txt", "ผู้เล่นในเซิร์ฟ (เฉพาะที่เกมเปิดให้ทุกคนเห็น)")
+    for _, pl in ipairs(Players:GetPlayers()) do
+        lines[#lines + 1] = ("%s (@%s) id=%d%s%s"):format(pl.DisplayName, pl.Name, pl.UserId, pl == LocalPlayer and "  <- เรา" or "", attrs(pl))
+        local ls = pl:FindFirstChild("leaderstats")
+        if ls then
+            for _, v in ipairs(ls:GetChildren()) do
+                lines[#lines + 1] = "    " .. v.Name .. valueOf(v)
+            end
+        end
+        if pl.Character then lines[#lines + 1] = "    ตัวละคร" .. attrs(pl.Character) end
+    end
+    save()
+end
+
+-- 08: ไอดีเสียง / ท่าทาง / รูป
+stage = "ไอดีไฟล์"
+do
+    local lines, save = lineWriter("08_assets.txt", "ไอดีไฟล์ที่ใช้ในเกม (ไอดี  xจำนวนที่ใช้  ตัวอย่างที่อยู่)")
+    local groups = { Sound = {}, Animation = {}, Image = {} }
+    local function addId(kind, id, inst)
+        if not id or id == "" then return end
+        local g = groups[kind]
+        local e = g[id]
+        if not e then g[id] = { n = 1, at = path(inst) } else e.n += 1 end
+    end
+    local pool = everything
+    pcall(function()
+        local pg2 = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if pg2 then pool = table.clone(everything); for _, d in ipairs(pg2:GetDescendants()) do pool[#pool + 1] = d end end
+    end)
+    for _, inst in ipairs(pool) do
+        pcall(function()
+            if inst:IsA("Sound") then addId("Sound", inst.SoundId, inst)
+            elseif inst:IsA("Animation") then addId("Animation", inst.AnimationId, inst)
+            elseif inst:IsA("ImageLabel") or inst:IsA("ImageButton") then addId("Image", inst.Image, inst)
+            elseif inst:IsA("Decal") then addId("Image", inst.Texture, inst) end
+        end)
+    end
+    for _, kind in ipairs({ "Sound", "Animation", "Image" }) do
+        local arr = {}
+        for id, e in pairs(groups[kind]) do arr[#arr + 1] = { id = id, n = e.n, at = e.at } end
+        table.sort(arr, function(a, b) return a.n > b.n end)
+        lines[#lines + 1] = ("## %s (%d)"):format(kind, #arr)
+        for i, e in ipairs(arr) do
+            if i > 2000 then lines[#lines + 1] = "… ตัดไว้แค่นี้"; break end
+            lines[#lines + 1] = ("%s  x%d  %s"):format(e.id, e.n, e.at)
+        end
+        lines[#lines + 1] = ""
+    end
+    save()
+end
+out("")
 
 out("==== สคริปต์ (" .. #scripts .. ")" .. (canDecompile and "" or "  * ตัวรันนี้ decompile ไม่ได้ มีแค่รายชื่อ"))
 for _, s in ipairs(scripts) do out(s.inst.ClassName .. "  " .. s.path) end
