@@ -11,6 +11,7 @@
 --   06_tags.txt       = แท็ก CollectionService + ของที่ติดแท็ก
 --   07_players.txt    = ผู้เล่นทุกคนในเซิร์ฟ (leaderstats / attribute ที่เกมเปิดให้เห็น)
 --   08_assets.txt     = ไอดีเสียง / ท่าทาง (Animation) / รูป ที่ใช้ในเกม
+--   09_script_gui.txt = หน้าต่างของสคริปต์ที่เรารันอยู่ (ปุ่ม แท็บ ข้อความ) จาก PlayerGui / gethui / CoreGui
 --   scripts_N.txt     = โค้ด แบ่งไฟล์ละ ~1MB
 -- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด (เดินไปใกล้ๆ ก่อนกด)
 
@@ -30,7 +31,8 @@ local CONFIG = {
     dataDepth = 7,         -- ความลึกของตารางใน 04_data.txt
     dataOnlyLoaded = true, -- อ่านเฉพาะโมดูลที่เกมโหลดไว้แล้ว (ไม่รันโมดูลใหม่ ปลอดภัยกว่า)
     dataChunk = 2000000,   -- 04_data ใหญ่เกินนี้ (ไบต์) แบ่งเป็น 04_data_2.txt, _3 ... (เปิดใน Notepad ไม่ค้าง)
-    skipHubGui = true,     -- ข้ามหน้าต่างของสคริปต์/ฮับอื่นที่เปิดค้างอยู่ใน PlayerGui (ไม่ใช่ของเกม)
+    skipHubGui = true,     -- ข้ามหน้าต่างของสคริปต์/ฮับอื่นที่เปิดค้างอยู่ใน PlayerGui (ไม่ใช่ของเกม) -> ไปอยู่ 09 แทน
+    scriptGui = true,      -- 09_script_gui.txt = หน้าต่างของสคริปต์ที่เรารันอยู่ (PlayerGui + gethui / CoreGui)
 }
 
 local Players = game:GetService("Players")
@@ -318,15 +320,16 @@ local function deepTree(lines, root, depth, prefix, opts)
             parts += #list
         else
             local n = #list
-            local show = (n > CONFIG.sameLimit) and 1 or n
+            local limit = opts.scriptGui and 400 or CONFIG.sameLimit -- หน้าต่างสคริปต์: ปุ่มชื่อซ้ำกันเยอะ โชว์ทุกอัน
+            local show = (n > limit) and 1 or n
             for i = 1, show do
                 local c = list[i]
-                if opts.gui and isHubGui(c) then
+                if opts.gui and not opts.scriptGui and isHubGui(c) then
                     lines[#lines + 1] = prefix .. c.Name .. " (ScreenGui)  [หน้าต่างของสคริปต์อื่น ข้ามไว้]"
-                    hubSkipped[#hubSkipped + 1] = c.Name
+                    hubSkipped[#hubSkipped + 1] = c
                     continue
                 end
-                local extra = (n > CONFIG.sameLimit) and ("  x" .. n) or ""
+                local extra = (n > limit) and ("  x" .. n) or ""
                 local line = prefix .. c.Name .. " (" .. c.ClassName .. ")" .. extra .. valueOf(c) .. attrs(c)
                 if opts.gui then line = line .. guiText(c) end
                 if SCRIPT_CLASS[c.ClassName] then line = line .. "  -> โค้ดอยู่ใน scripts_N.txt" end
@@ -365,7 +368,11 @@ writeTree("01_storage.txt", "ของในเกมที่เครื่อ
 local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 writeTree("02_gui.txt", "หน้าเมนู: ชื่อปุ่ม ข้อความ รูป (ซ่อนอยู่ = ยังไม่เปิด)",
     { pg, svc("StarterGui") }, CONFIG.guiDepth, { gui = true })
-if #hubSkipped > 0 then out("  (ข้ามหน้าต่างสคริปต์อื่นใน 02_gui: " .. table.concat(hubSkipped, ", ") .. ")") end
+if #hubSkipped > 0 then
+    local names = {}
+    for _, g in ipairs(hubSkipped) do names[#names + 1] = g.Name end
+    out("  (หน้าต่างสคริปต์ที่รันอยู่ ย้ายไป 09_script_gui.txt: " .. table.concat(names, ", ") .. ")")
+end
 writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้นส่วนเปล่ารวมเป็นจำนวน)",
     { workspace }, CONFIG.mapDepth, { collapseParts = true, note = function()
         local parts = 0
@@ -379,6 +386,35 @@ writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้น�
         end
         return ("* ชิ้นส่วนในแมพทั้งหมด %d ชิ้น"):format(parts) .. (workspace.StreamingEnabled and " (เกมโหลดแมพทีละส่วน: ส่วนที่ไกลอาจยังไม่มา)" or "")
     end })
+
+-- 09: หน้าต่างของสคริปต์ที่รันอยู่ (ฮับ / สคริปต์ของเราเอง)
+-- อยู่ได้ 3 ที่: PlayerGui (ที่ข้ามไว้ใน 02), gethui() และ CoreGui
+if CONFIG.scriptGui then
+    stage = "หน้าต่างสคริปต์"
+    local ROBLOX_CORE = { RobloxGui = 1, TopBarApp = 1, TopBar = 1, PlayerList = 1, RobloxPromptGui = 1, RobloxLoadingGUI = 1,
+        ThemeProvider = 1, PurchasePromptApp = 1, HeadsetDisconnectedDialog = 1, DevConsoleMaster = 1, InGameMenu = 1,
+        ExperienceChat = 1, TeleportGui = 1, BubbleChat = 1, CoreScriptLocalization = 1, FoundationOverlay = 1 }
+    local roots, seenG = {}, {}
+    local function addGui(g)
+        if typeof(g) == "Instance" and g:IsA("LayerCollector") and not seenG[g] and not ROBLOX_CORE[g.Name] then
+            seenG[g] = true; roots[#roots + 1] = g
+        end
+    end
+    for _, g in ipairs(hubSkipped) do addGui(g) end
+    local hui
+    pcall(function() if typeof(gethui) == "function" then hui = gethui() end end)
+    if hui then pcall(function() for _, g in ipairs(hui:GetChildren()) do addGui(g) end end) end
+    pcall(function()
+        local cg = game:GetService("CoreGui")
+        if cg ~= hui then for _, g in ipairs(cg:GetChildren()) do addGui(g) end end
+    end)
+    if #roots > 0 then
+        writeTree("09_script_gui.txt", "หน้าต่างของสคริปต์ที่รันอยู่ (ฮับ / สคริปต์ของเรา): ปุ่ม แท็บ ข้อความ ช่องตั้งค่า",
+            roots, CONFIG.guiDepth + 4, { gui = true, scriptGui = true })
+    else
+        out("09_script_gui.txt = ไม่มี (ไม่มีหน้าต่างสคริปต์เปิดอยู่)")
+    end
+end
 out("")
 
 ---------------------------------------------------------------- สคริปต์
