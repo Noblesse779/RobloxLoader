@@ -422,6 +422,15 @@ end
 if typeof(getnilinstances) == "function" then
     pcall(function() for _, s in ipairs(getnilinstances()) do add(s) end end)
 end
+-- สคริปต์ที่กำลังทำงานอยู่ตอนนี้ (รวมตัวที่ถูกย้ายไปซ่อน/ไม่มีพ่อ)
+local running = {}
+if typeof(getrunningscripts) == "function" then
+    pcall(function()
+        for _, s in ipairs(getrunningscripts()) do
+            if typeof(s) == "Instance" then running[s] = true; add(s) end
+        end
+    end)
+end
 table.sort(scripts, function(a, b) return a.path < b.path end)
 
 ---------------------------------------------------------------- ไฟล์ข้อมูลเพิ่มเติม (04-08)
@@ -644,7 +653,17 @@ end
 out("")
 
 out("==== สคริปต์ (" .. #scripts .. ")" .. (canDecompile and "" or "  * ตัวรันนี้ decompile ไม่ได้ มีแค่รายชื่อ"))
-for _, s in ipairs(scripts) do out(s.inst.ClassName .. "  " .. s.path) end
+local nRun = 0
+for _, s in ipairs(scripts) do
+    local on = running[s.inst]
+    if on then nRun += 1 end
+    out(s.inst.ClassName .. "  " .. s.path .. (on and "  [กำลังทำงาน]" or ""))
+end
+if typeof(getrunningscripts) == "function" then
+    out(("(กำลังทำงานอยู่ %d ตัว)"):format(nRun))
+else
+    out("(ตัวรันนี้ไม่มี getrunningscripts ดูไม่ได้ว่าตัวไหนกำลังทำงาน)")
+end
 
 local indexText = table.concat(index, "\n")
 writefile(ROOT .. "/00_index.txt", indexText)
@@ -690,7 +709,7 @@ for i, s in ipairs(scripts) do
         end
         if hash then hashes[hash] = s.path end
     end
-    local block = "\n-- ==== " .. s.path .. " (" .. s.inst.ClassName .. ")\n" .. body .. "\n"
+    local block = "\n-- ==== " .. s.path .. " (" .. s.inst.ClassName .. ")" .. (running[s.inst] and " [กำลังทำงาน]" or "") .. "\n" .. body .. "\n"
     if size + #block > CONFIG.chunkSize then flush() end
     buf[#buf + 1] = block
     size += #block
