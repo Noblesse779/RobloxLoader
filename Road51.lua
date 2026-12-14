@@ -22,7 +22,7 @@ local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6 • 14/12"
+local VERSION = "v7 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.R51Run = (env.R51Run or 0) + 1
 local RUN = env.R51Run
@@ -120,7 +120,7 @@ local cfg = {
     lobbyEvery = 120,
     partyAuto = false, partySize = 4, partyFriends = false,
     -- ในด่าน
-    lootAuto = false, ammoAuto = false,
+    lootAuto = false, ammoAuto = false, scrapAuto = false, searchAuto = false, supplyAuto = false, sellAuto = false,
     healAuto = false, healAt = 40,
     repairAuto = false, repairAt = 50,
     upgradeAuto = false, upgradeKeep = 0, upgradeOrder = "ถูกสุดก่อน",
@@ -131,7 +131,7 @@ local cfg = {
     antiAfk = false,
 }
 local stat = {
-    esp = "-", lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", ammo = "-",
+    esp = "-", extra = "-", sell = "-", extraGot = 0, sold = 0, lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", ammo = "-",
     looted = 0, healed = 0, repaired = 0, built = 0, ammoGot = 0,
 }
 
@@ -421,6 +421,40 @@ local function ammoStep()
     end
 end
 
+---------------------------------------------------------------- ในด่าน: ปุ่ม E อื่นๆ (เศษเหล็ก / ค้นของ / ยา / ถังน้ำมัน)
+local PROMPT_NAME = { scrap = "เศษเหล็ก", search = "ค้นของ", heal = "ยา", gas = "ถังน้ำมัน" }
+local function promptStep(kinds)
+    local root = hrp()
+    if not root then return end
+    for _, kind in ipairs(kinds) do
+        for _, p in ipairs(nearPrompts(kind, root)) do
+            pressedAt[p] = os.clock()
+            pressPrompt(p)
+            stat.extraGot += 1
+            stat.extra = ("กดแล้ว %d ครั้ง • ล่าสุด %s %s"):format(stat.extraGot, PROMPT_NAME[kind] or kind, tostring(p.ObjectText))
+            return
+        end
+    end
+end
+
+---------------------------------------------------------------- ในด่าน: ขายของอัตโนมัติ
+-- เดินไปคุยกับร้านรับซื้อ -> เซิร์ฟส่ง event("SellOpen")(ร้าน) -> func("SellPack")(ร้าน, "all") ขายทั้งกระเป๋า
+pcall(function()
+    Net.event("SellOpen").OnClientEvent:Connect(function(counterId)
+        if not (alive() and cfg.sellAuto) then return end
+        task.wait(0.6)
+        local before = #packItems()
+        local ok, r, why = pcall(function() return Net.func("SellPack"):InvokeServer(counterId, "all") end)
+        if ok and r then
+            stat.sold += before
+            stat.sell = ("ขายแล้ว %d ชิ้น (รวม %d)"):format(before, stat.sold)
+            log(stat.sell)
+        else
+            stat.sell = "ขายไม่ได้: " .. tostring(ok and why or r)
+        end
+    end)
+end)
+
 ---------------------------------------------------------------- ในด่าน: ใช้ยาเมื่อเลือดต่ำ
 local HEAL_KINDS = { FirstAid = true, Bandage = true }
 local function findHealTool()
@@ -527,6 +561,11 @@ task.spawn(function()
             else
                 if cfg.healAuto then healStep() end
                 if cfg.ammoAuto then ammoStep() end
+                local kinds = {}
+                if cfg.scrapAuto then table.insert(kinds, "scrap") end
+                if cfg.searchAuto then table.insert(kinds, "search") end
+                if cfg.supplyAuto then table.insert(kinds, "heal"); table.insert(kinds, "gas") end
+                if #kinds > 0 then promptStep(kinds) end
                 if cfg.lootAuto then lootStep() end
                 if cfg.repairAuto then repairStep() end
                 if cfg.upgradeAuto then upgradeStep() end
@@ -850,6 +889,12 @@ if not LOBBY then buildTab("ในด่าน", function()
     local sl = Tabs.run:AddSection("เก็บของ")
     toggle(sl, "R51Loot", "เก็บของอัตโนมัติ", "เก็บชิ้นที่แพงที่สุดก่อน • กระเป๋าเต็มแล้วเจอชิ้นแพงกว่า จะทิ้งชิ้นถูกสุดแล้วเก็บแทน • เงินสดเก็บทันที", function(v) cfg.lootAuto = v end)
     toggle(sl, "R51Ammo", "เก็บกระสุนอัตโนมัติ", "เก็บกระสุนทุกชนิดที่อยู่ใกล้ จนกว่าชนิดนั้นจะเต็ม", function(v) cfg.ammoAuto = v end)
+    toggle(sl, "R51Scrap", "เก็บเศษเหล็กอัตโนมัติ", "กดเก็บกองเศษเหล็ก (Salvage) ที่อยู่ในระยะกด", function(v) cfg.scrapAuto = v end)
+    toggle(sl, "R51Search", "ค้นของอัตโนมัติ", "กดค้นซากรถ / จุดค้นของที่อยู่ในระยะกด", function(v) cfg.searchAuto = v end)
+    toggle(sl, "R51Supply", "เก็บยาและถังน้ำมันอัตโนมัติ", "First Aid / Gas Can ที่วางอยู่ในระยะกด", function(v) cfg.supplyAuto = v end)
+
+    local sv = Tabs.run:AddSection("ขายของ")
+    toggle(sv, "R51Sell", "ขายของทั้งกระเป๋าอัตโนมัติ", "พอเปิดร้านรับซื้อ (Trading Post) จะกดขายทั้งหมดให้ทันที", function(v) cfg.sellAuto = v end)
 
     local sh = Tabs.run:AddSection("เลือด")
     toggle(sh, "R51Heal", "ใช้ยาอัตโนมัติเมื่อเลือดต่ำ", "ใช้ First Aid / Bandage ที่มีในกระเป๋า", function(v) cfg.healAuto = v end)
@@ -910,8 +955,8 @@ task.spawn(function()
             where, tostring(LocalPlayer:GetAttribute("Commissary") or "-"), tostring(LocalPlayer:GetAttribute("R51StreakCount") or "-"),
             tostring(LocalPlayer:GetAttribute("R51SalvageBank") or 0), stat.lobby, stat.party))
         setP(codePara, stat.codes)
-        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nเก็บของ: %s\nกระสุน: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
-            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.loot, stat.ammo, stat.heal, stat.rv, stat.upgrade))
+        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nเก็บของ: %s\nกระสุน: %s\nปุ่ม E อื่นๆ: %s\nขายของ: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
+            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.loot, stat.ammo, stat.extra, stat.sell, stat.heal, stat.rv, stat.upgrade))
         setP(allPara, ("ตอนนี้: %s\nเก็บของ %d • กระสุน %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nESP: %s\nปุ่มที่สร้างไม่ได้: %d"):format(
             where, stat.looted, stat.ammoGot, stat.healed, stat.repaired, stat.built, stat.esp, uiErrors))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
