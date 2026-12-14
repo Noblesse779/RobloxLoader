@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.5 • 14/12"
+local VERSION = "v3.6 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1193,8 +1193,10 @@ pcall(function()
         end
     end
 end)
+-- จอที่ Roblox Manager เปิด (ตัวโหลดตั้ง getgenv().RM_LOADER_RUNNING) อ่านการตั้งค่าได้ แต่ไม่เซฟทับ
+-- เซฟเฉพาะตอนรันสคริปต์เองบน Roblox ตัวหลัก
 local function ktSave()
-    if not canFile then return end
+    if not canFile or env.RM_LOADER_RUNNING then return end
     pcall(function()
         if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
         writefile(KT_FILE, HttpService:JSONEncode(kt))
@@ -2858,7 +2860,7 @@ if kt.autoStart then task.delay(3, function() if alive() and not kt.on then setT
 pcall(function()
     Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์ " .. VERSION, Content = uiErrors > 0
         and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
-        or "โหลดแล้ว • กด H ซ่อน/โชว์", Duration = 6 })
+        or ("โหลดแล้ว • กด H ซ่อน/โชว์" .. (env.RM_LOADER_RUNNING and " • เปิดผ่าน Roblox Manager: ไม่เซฟการตั้งค่า" or "")), Duration = 6 })
 end)
 
 local function setP(p, s) if p then pcall(function() p:SetDesc(s) end) end end
