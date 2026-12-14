@@ -89,6 +89,7 @@ local cfg = {
     storyGap = 3, storyMax = 0, storyStopLose = false,
     -- Raid
     raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 5, raidMax = 0,
+    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0,
     -- Rush
     rushLoop = false, rushId = nil,
     -- Elem
@@ -254,10 +255,47 @@ local function startStory()
 end
 
 ---------------------------------------------------------------- Raid
+-- พลังทีม = รวม Meta.Power(Meta.FighterStats(data, ตัว)) ของ 4 ตัวในทีม (สูตรเดียวกับเกม)
+-- ระดับตามพลัง: ระดับสูงสุดที่ พลังทีม >= Raid.Diffs[i].rec x เปอร์เซ็นต์ที่ตั้ง
+local function raidTeamPower(d)
+    local sum = 0
+    for _, k in ipairs(d and d.team or {}) do
+        local ok, p = pcall(function() return Meta.Power(Meta.FighterStats(d, k)) end)
+        sum += ok and tonumber(p) or 0
+    end
+    return math.floor(sum)
+end
+local function raidPickDiff()
+    local d = data()
+    if not (cfg.raidAutoDiff and d and Raid and Raid.Diffs) then return cfg.raidDiff end
+    local power, best = raidTeamPower(d), 1
+    for i, df in ipairs(Raid.Diffs) do
+        if power >= (tonumber(df.rec) or 0) * cfg.raidPowerPct / 100 then best = i end
+    end
+    return best
+end
+local raidCycleIdx = 0
+local raidRestUntil, raidRunUntil = 0, 0
+local function raidResting()
+    if (cfg.raidRotate or 0) <= 0 then return false end
+    local now = os.clock()
+    if raidRunUntil == 0 then raidRunUntil = now + cfg.raidRotate * 60 end
+    if now >= raidRunUntil and now >= raidRestUntil then
+        raidRestUntil = now + cfg.raidRotate * 60
+        raidRunUntil = raidRestUntil + cfg.raidRotate * 60
+        log(("Raid พัก %d นาที ไปฟาร์มอย่างอื่นก่อน"):format(cfg.raidRotate))
+    end
+    return now < raidRestUntil
+end
 local function startRaid()
     local boss = cfg.raidBoss or (Raid and Raid.List and Raid.List[1])
+    if cfg.raidCycle and Raid and Raid.List and #Raid.List > 0 then
+        raidCycleIdx = raidCycleIdx % #Raid.List + 1
+        boss = Raid.List[raidCycleIdx]
+    end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
-    local r, err = invoke("Raid", "create", cfg.raidDiff, boss)
+    local diff = raidPickDiff()
+    local r, err = invoke("Raid", "create", diff, boss)
     if not okOf(r) then
         -- มีห้องอยู่แล้ว ลองเริ่มเลย
         local r2, err2 = invoke("Raid", "start")
@@ -267,7 +305,8 @@ local function startRaid()
     end
     task.wait(0.8)
     local r2, err2 = invoke("Raid", "start")
-    stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), tostring(cfg.raidDiff), msgOf(r2, err2))
+    local dname = Raid and Raid.Diffs and Raid.Diffs[diff] and Raid.Diffs[diff].name or tostring(diff)
+    stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), dname, msgOf(r2, err2))
     if okOf(r2) then lock("Raid", 8) end
     return okOf(r2)
 end
@@ -369,7 +408,7 @@ task.spawn(function()
                 end
             end
             if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
-            if cfg.raidLoop and tryEvery("raid", 10) then if startRaid() then return end end
+            if cfg.raidLoop and not raidResting() and tryEvery("raid", 10) then if startRaid() then return end end
             if cfg.storyLoop and tryEvery("story", math.max(3, cfg.storyGap)) then startStory() end
         end)
         task.wait(1)
@@ -1907,6 +1946,10 @@ buildTab("Raid / บอส", function()
     toggle(sR, "APLRaidLoop", "▶ วนเล่น Raid (เล่นคนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
         cfg.raidLoop = v; if v then stat.raidRuns = 0 end
     end)
+    toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
+    slider(sR, "APLRaidPowerPct", "พลังที่ต้องมี (% ของค่าแนะนำ)", "100 = ต้องถึงค่าแนะนำพอดี • ต่ำกว่า = ลงระดับยากเร็วขึ้น", 100, 50, 200, 0, function(v) cfg.raidPowerPct = v end)
+    toggle(sR, "APLRaidCycle", "วนบอสทุกตัว", "เปลี่ยนบอสทุกรอบ (ได้เหรียญ/ของจากทุกบอส)", false, function(v) cfg.raidCycle = v end)
+    slider(sR, "APLRaidRotate", "สลับ Raid / ฟาร์มอย่างอื่น (นาที)", "เล่น Raid กี่นาที แล้วพักให้ Story ฯลฯ เล่นเท่ากัน • 0 = ไม่สลับ", 0, 0, 120, 0, function(v) cfg.raidRotate = v; raidRunUntil = 0; raidRestUntil = 0 end)
     slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
     button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
@@ -2256,8 +2299,14 @@ task.spawn(function()
         setP(storyPara, ("ตอนนี้: %s • เพชร %d%s\nเลือกไว้: %s\nรอบนี้: %d (ชนะ %d แพ้ %d) • ได้เพชร %d\n%s"):format(
             where, gems, nd, sel, stat.storyRuns, stat.storyWin, stat.storyLose, stat.storyGems, stat.story))
         local left = rushLeft()
-        setP(raidPara, ("ตอนนี้: %s\nRaid: %s (รอบ %d ชนะ %d)\nBoss Rush: %s%s\nElem: %s\nWorld Boss: %s"):format(
-            where, stat.raid, stat.raidRuns, stat.raidWin, stat.rush,
+        local rinfo = ""
+        pcall(function()
+            local pd = Raid.Diffs[raidPickDiff()]
+            rinfo = ("\nพลังทีม %d • ระดับที่จะลง %s (แนะนำ %d)"):format(raidTeamPower(d), pd and pd.name or "-", pd and tonumber(pd.rec) or 0)
+            if raidResting() then rinfo = rinfo .. ("\nRaid พักอยู่ อีก %d นาที"):format(math.ceil((raidRestUntil - os.clock()) / 60)) end
+        end)
+        setP(raidPara, ("ตอนนี้: %s\nRaid: %s (รอบ %d ชนะ %d)%s\nBoss Rush: %s%s\nElem: %s\nWorld Boss: %s"):format(
+            where, stat.raid, stat.raidRuns, stat.raidWin, rinfo, stat.rush,
             left and (left > 0 and ("\nคูลดาวน์ Rush อีก %d นาที"):format(math.ceil(left / 60)) or "\nRush พร้อมลง") or "",
             stat.elem, stat.wb))
         setP(sumPara, ("เพชร: %d\n%s"):format(gems, stat.summon))
