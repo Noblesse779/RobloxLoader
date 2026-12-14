@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.3 • 14/12"
+local VERSION = "v4.4 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -97,7 +97,7 @@ local cfg = {
     -- โหมดตัวหลัก: ใช้ได้เฉพาะชื่อผู้ใช้ในรายการนี้ (ตัวเล็ก)
     mainNames = { asura_x78 = true }, mainRaid = false, mainAuto = true,
     -- Rush
-    rushLoop = false, rushId = nil,
+    rushLoop = false, rushId = nil, rushFast = true,
     -- Elem
     elemLoop = false, elemKey = nil, elemGap = 5,
     -- World Boss
@@ -336,6 +336,27 @@ local function startRush()
     if okOf(r) then lock("Boss Rush", 8) end
     return okOf(r)
 end
+-- ชนะบอส Rush แล้วเกมขึ้นหน้า "อสูรถูกเอาชนะแล้ว" (RushChoice) รอ 15 วิ -> กด "ดำเนินการต่อ" ให้ทันที
+--   = Func("Rush"):InvokeServer("continue") แบบเดียวกับปุ่มของเกม (หน้าจะปิดเองตอนบอสตัวต่อไปเริ่ม)
+task.spawn(function()
+    local win, last = nil, 0
+    while alive() do
+        if cfg.rushFast then
+            pcall(function()
+                if not (win and win.Parent) then
+                    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                    win = pg and pg:FindFirstChild("RushChoice", true)
+                end
+                if win and win.Visible and os.clock() - last > 2 then
+                    last = os.clock()
+                    local r, err = invoke("Rush", "continue")
+                    stat.rush = "ชนะบอส -> ไปตัวต่อไป: " .. msgOf(r, err)
+                end
+            end)
+        end
+        task.wait(0.3)
+    end
+end)
 
 ---------------------------------------------------------------- Elem Rush
 local function startElem()
@@ -2736,6 +2757,7 @@ buildTab("บอส / Raid", function()
     end
     toggle(sB, "APLRushLoop", "▶ เล่น Boss Rush เมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
     button(sB, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
+    toggle(sB, "APLRushFast", "▶ ชนะแล้วไปบอสต่อไปทันที", "กด \"ดำเนินการต่อ\" ให้เลยไม่ต้องรอ 15 วิ (ไม่กดออกและฝากเงิน)", true, function(v) cfg.rushFast = v end)
     toggle(sB, "APLGameRushAuto", "เกม: ไปบอสต่อเอง (Rush Auto)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
         if not isReady then return end
         local d = data()
