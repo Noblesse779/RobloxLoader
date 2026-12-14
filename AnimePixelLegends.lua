@@ -28,6 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
+local VERSION = "v2.0 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1732,7 +1733,7 @@ if env.APLFluent then pcall(function() env.APLFluent:Destroy() end) end
 env.APLFluent = Fluent
 
 local Window = Fluent:CreateWindow({
-    Title = "Anime Pixel Legends",
+    Title = "Anime Pixel Legends  " .. VERSION,
     SubTitle = "ไก่ตัน • ตั้งค่าได้ทุกอย่าง",
     TabWidth = 160,
     Size = UDim2.fromOffset(680, 520),
@@ -2319,7 +2320,7 @@ ready = true
 pcall(function() Window:SelectTab(1) end)
 if kt.autoStart then task.delay(3, function() if alive() and not kt.on then setToggle("APLKaitun", true) end end) end
 pcall(function()
-    Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์", Content = uiErrors > 0
+    Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์ " .. VERSION, Content = uiErrors > 0
         and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
         or "โหลดแล้ว • กด H ซ่อน/โชว์", Duration = 6 })
 end)
