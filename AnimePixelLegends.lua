@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.3 • 14/12"
+local VERSION = "v3.4 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1180,7 +1180,7 @@ local kt = {
     on = false, autoStart = false,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
-    crest = true, raidPlan = true,
+    crest = true, raidPlan = true, codes = "", codeAuto = false,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
 }
@@ -2628,20 +2628,37 @@ buildTab("รางวัล", function()
         local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
     end)
 
+    -- โค้ด: เกมไม่ส่งรายการโค้ดให้ฝั่งเรา (มีแค่หน้าแอดมิน) -> ใส่เองครั้งเดียว สคริปต์จำไว้ในไฟล์ (kt.codes) แล้วแลกให้เรื่อยๆ
     local sCode = Tabs.reward:AddSection("3. แลกโค้ด")
-    local codeText = ""
-    safe("ช่องโค้ด", function()
-        sCode:AddInput("APLCodes", { Title = "โค้ด", Description = "ใส่หลายโค้ดได้ คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false })
-            :OnChanged(function(v) codeText = v end)
-    end)
-    button(sCode, "แลกโค้ด", nil, function()
-        local res = {}
-        for code in codeText:gmatch("[^,%s]+") do
-            local r, err = invoke("Code", code)
-            table.insert(res, code .. ": " .. msgOf(r, err))
-            task.wait(0.6)
+    stat.codeDone = stat.codeDone or {}
+    local function redeemAll(force)
+        local res, tried = {}, 0
+        for code in tostring(kt.codes):gmatch("[^,%s]+") do
+            local key = code:upper()
+            if force or not stat.codeDone[key] then
+                local r, err = invoke("Code", code)
+                tried += 1
+                local msg = msgOf(r, err)
+                table.insert(res, code .. ": " .. msg)
+                -- แลกแล้ว / ใช้ไม่ได้ / หมดอายุ -> ไม่ลองซ้ำ (เน็ตหลุด / ไม่มีคำตอบ -> ลองใหม่รอบหน้า)
+                if okOf(r) or (type(r) == "table" and r.msg) then stat.codeDone[key] = true end
+                task.wait(0.8)
+            end
         end
-        stat.code = #res > 0 and table.concat(res, "\n") or "ยังไม่ได้ใส่โค้ด"
+        stat.code = tried > 0 and (os.date("%H:%M ") .. table.concat(res, "\n")) or (os.date("%H:%M ") .. "ไม่มีโค้ดใหม่ให้แลก")
+    end
+    safe("ช่องโค้ด", function()
+        sCode:AddInput("APLCodes", { Title = "โค้ดทั้งหมด", Description = "ใส่ครั้งเดียวสคริปต์จำไว้ • หลายโค้ดคั่นด้วย , หรือเว้นวรรค • เติมโค้ดใหม่ต่อท้ายได้เรื่อยๆ", Default = kt.codes, Finished = true })
+            :OnChanged(function(v) if v ~= kt.codes then kt.codes = v; ktSave() end end)
+    end)
+    toggle(sCode, "APLCodeAuto", "▶ แลกโค้ดอัตโนมัติ", "ลองแลกโค้ดในช่องทุก 10 นาที (แลกแล้ว / ใช้ไม่ได้ จะไม่ลองซ้ำ)", kt.codeAuto, function(v) kt.codeAuto = v; ktSave() end)
+    button(sCode, "แลกโค้ดทั้งหมดตอนนี้", "ลองทุกโค้ดในช่องอีกรอบ", function() redeemAll(true) end)
+    task.spawn(function()
+        task.wait(10)
+        while alive() do
+            if kt.codeAuto then pcall(redeemAll, false) end
+            task.wait(600)
+        end
     end)
 
 end)
