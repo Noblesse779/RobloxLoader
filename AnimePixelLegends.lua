@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.9 • 14/12"
+local VERSION = "v3.0 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1920,31 +1920,167 @@ local function serverHop()
 end
 
 ---------------------------------------------------------------- หน้าต่าง (Fluent)
-local FLUENT_URL = "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"
-local FLUENT_CACHE = "AutoFish/fluent.lua"
-local function loadFluent(useCache)
-    local canCache = typeof(readfile) == "function" and typeof(writefile) == "function"
-        and typeof(isfile) == "function"
-    local source
-    if useCache and canCache and isfile(FLUENT_CACHE) then
-        source = readfile(FLUENT_CACHE)
-    else
-        source = game:HttpGet(FLUENT_URL)
-        if canCache then
-            pcall(function()
-                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("AutoFish")) then
-                    makefolder("AutoFish")
-                end
-                writefile(FLUENT_CACHE, source)
-            end)
+-- หน้าต่างหลัก = WindUI (github.com/Footagesus/WindUI, MIT) ผ่านตัวแปลงให้ใช้คำสั่งแบบ Fluent ได้เหมือนเดิม
+-- โหลด WindUI ไม่ได้ -> กลับไปใช้ Fluent (dawid-scripts) แบบเดิม
+local Fluent
+do
+    local function cached(url, file)
+        local canCache = typeof(readfile) == "function" and typeof(writefile) == "function" and typeof(isfile) == "function"
+        local function fetch()
+            local src = game:HttpGet(url)
+            if canCache then
+                pcall(function()
+                    if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("AutoFish")) then makefolder("AutoFish") end
+                    writefile(file, src)
+                end)
+            end
+            return src
         end
+        local ok, lib = pcall(function()
+            local src = (canCache and isfile(file)) and readfile(file) or fetch()
+            return loadstring(src)()
+        end)
+        if not ok or typeof(lib) ~= "table" then ok, lib = pcall(function() return loadstring(fetch())() end) end
+        return ok and typeof(lib) == "table" and lib or nil
     end
-    return loadstring(source)()
+
+    -- ตัวแปลง: Window:AddTab / Section:AddToggle(id, opts):OnChanged(fn) / Options[id]:SetValue ... -> WindUI
+    local function windShim(W)
+        local F = { Options = {}, Unloaded = false, Themes = {} }
+        pcall(function() for name in pairs(W:GetThemes()) do table.insert(F.Themes, name) end table.sort(F.Themes) end)
+        local win
+        function F:Notify(o) pcall(function() W:Notify({ Title = o.Title, Content = o.Content, Duration = o.Duration or 5, Icon = "bell" }) end) end
+        function F:SetTheme(n) pcall(function() W:SetTheme(n) end) end
+        function F:ToggleTransparency() end
+        function F:Destroy() F.Unloaded = true; pcall(function() win:Destroy() end) end
+        local function newOpt(id, kind, value)
+            local o = { Type = kind, Value = value, fns = {} }
+            function o:OnChanged(fn) table.insert(self.fns, fn); pcall(fn, self.Value); return self end
+            function o:Fire(v) self.Value = v; for _, fn in ipairs(self.fns) do pcall(fn, v) end end
+            if id then F.Options[id] = o end
+            return o
+        end
+        local function desc(d) return (d and d ~= "") and d or nil end
+        local function container(c)
+            local S = {}
+            function S:AddToggle(id, o)
+                local op = newOpt(id, "Toggle", o.Default == true)
+                local el = c:Toggle({ Title = o.Title, Desc = desc(o.Description), Value = op.Value, Callback = function(v)
+                    v = v == true
+                    if v ~= op.Value then op:Fire(v) end
+                end })
+                function op:SetValue(v)
+                    v = v == true
+                    pcall(function() el:Set(v) end)
+                    if v ~= self.Value then self:Fire(v) end
+                end
+                return op
+            end
+            function S:AddDropdown(id, o)
+                local values = o.Values or {}
+                local cur, list = o.Default, nil
+                if o.Multi then
+                    cur, list = {}, {}
+                    for k, on in pairs(type(o.Default) == "table" and o.Default or {}) do if on then cur[k] = true; table.insert(list, k) end end
+                elseif type(cur) == "number" then
+                    cur = values[cur]
+                end
+                local op = newOpt(id, "Dropdown", cur)
+                local el = c:Dropdown({ Title = o.Title, Desc = desc(o.Description), Values = values, Value = o.Multi and list or cur,
+                    Multi = o.Multi == true, AllowNone = o.Multi == true, Callback = function(v)
+                        if o.Multi then
+                            local set = {}
+                            for _, x in ipairs(type(v) == "table" and v or {}) do set[x] = true end
+                            op:Fire(set)
+                        elseif v ~= op.Value then
+                            op:Fire(v)
+                        end
+                    end })
+                function op:SetValues(vs) values = vs; pcall(function() el:Refresh(vs) end) end
+                function op:SetValue(v)
+                    if type(v) == "number" then v = values[v] end
+                    pcall(function() el:Select(v) end)
+                    if v ~= self.Value then self:Fire(v) end
+                end
+                return op
+            end
+            function S:AddSlider(id, o)
+                local op = newOpt(id, "Slider", o.Default)
+                local step = (o.Rounding and o.Rounding > 0) and (10 ^ -o.Rounding) or 1
+                local el = c:Slider({ Title = o.Title, Desc = desc(o.Description), Step = step,
+                    Value = { Min = o.Min, Max = o.Max, Default = o.Default }, Callback = function(v)
+                        v = tonumber(v) or v
+                        if v ~= op.Value then op:Fire(v) end
+                    end })
+                function op:SetValue(v)
+                    pcall(function() el:Set(v) end)
+                    if v ~= self.Value then self:Fire(v) end
+                end
+                return op
+            end
+            function S:AddInput(id, o)
+                local op = newOpt(id, "Input", tostring(o.Default or ""))
+                local el = c:Input({ Title = o.Title, Desc = desc(o.Description), Value = tostring(o.Default or ""),
+                    Placeholder = o.Placeholder or "", Callback = function(v)
+                        v = tostring(v or "")
+                        if o.Numeric then v = v:gsub("[^%d%.%-]", "") end
+                        if v ~= op.Value then op:Fire(v) end
+                    end })
+                function op:SetValue(v)
+                    v = tostring(v)
+                    pcall(function() el:Set(v) end)
+                    if v ~= self.Value then self:Fire(v) end
+                end
+                return op
+            end
+            function S:AddButton(o)
+                return c:Button({ Title = o.Title, Desc = desc(o.Description), Callback = o.Callback })
+            end
+            function S:AddParagraph(o)
+                local el = c:Paragraph({ Title = o.Title, Desc = o.Content or "-", Image = o.Image, ImageSize = o.ImageSize })
+                local P = {}
+                function P:SetDesc(t) pcall(function() el:SetDesc(t) end) end
+                function P:SetTitle(t) pcall(function() el:SetTitle(t) end) end
+                return P
+            end
+            return S
+        end
+        function F:CreateWindow(o)
+            local theme = W.Themes and W.Themes[o.Theme] and o.Theme or "Dark"
+            win = W:CreateWindow({ Title = o.Title, Author = o.SubTitle, Folder = "APLHub", Icon = "zap",
+                Size = UDim2.fromOffset(760, 560), Theme = theme, Transparent = false, HideSearchBar = false,
+                SideBarWidth = 190, OpenButton = { Title = "APL", Enabled = true, Draggable = true } })
+            pcall(function() win:SetToggleKey(o.MinimizeKey or Enum.KeyCode.H) end)
+            pcall(function() win:SetUIScale(1.1) end) -- ตัวหนังสือ/ปุ่มใหญ่ขึ้น
+            local Wn, tabs = {}, {}
+            function Wn:AddTab(t)
+                local wt = win:Tab({ Title = t.Title, Icon = t.Icon })
+                table.insert(tabs, wt)
+                local T = container(wt)
+                function T:AddSection(title)
+                    local ok, sec = pcall(function() return wt:Section({ Title = title, TextSize = 20 }) end)
+                    if ok and type(sec) == "table" and sec.Toggle then return container(sec) end
+                    return T
+                end
+                return T
+            end
+            function Wn:SelectTab(i) pcall(function() win:SelectTab(i) end) end
+            return Wn
+        end
+        return F
+    end
+
+    local W = cached("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua", "AutoFish/windui.lua")
+    if W and W.CreateWindow and W.GetThemes and W.Notify then
+        local ok, shim = pcall(windShim, W)
+        if ok then Fluent = shim end
+    end
+    if not Fluent then
+        Fluent = cached("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua", "AutoFish/fluent.lua")
+    end
 end
-local okF, Fluent = pcall(loadFluent, true)
-if not okF or typeof(Fluent) ~= "table" then okF, Fluent = pcall(loadFluent, false) end
-if not okF or typeof(Fluent) ~= "table" then
-    warn("[APL] โหลดหน้าต่างไม่ได้: " .. tostring(Fluent))
+if not Fluent then
+    warn("[APL] โหลดหน้าต่างไม่ได้")
     return
 end
 if env.APLFluent then pcall(function() env.APLFluent:Destroy() end) end
