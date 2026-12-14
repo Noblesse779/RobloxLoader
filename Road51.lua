@@ -130,7 +130,7 @@ local cfg = {
     antiAfk = false,
 }
 local stat = {
-    lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", ammo = "-",
+    esp = "-", lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", ammo = "-",
     looted = 0, healed = 0, repaired = 0, built = 0, ammoGot = 0,
 }
 
@@ -219,7 +219,7 @@ local function freeTruck()
     for _, t in ipairs(trucks:GetChildren()) do
         local door = t:FindFirstChild("BackOfTruck", true)
         if door and door:IsA("BasePart") and t:GetAttribute("Boardable") ~= false and t:GetAttribute("Crew") == nil then
-            local dist = (door.Position - root.Position).Magnitude
+            local dist = math.floor((door.Position - root.Position).Magnitude)
             if not bestD or dist < bestD then best, bestD = door, dist end
         end
     end
@@ -317,7 +317,7 @@ local ValueMod = req(Road51 and Road51:FindFirstChild("Value"))
 local function priceOf(m)
     if not ValueMod then return 0 end
     local ok, p = pcall(ValueMod.price, m)
-    return ok and tonumber(p) or 0
+    return ok and math.floor(tonumber(p) or 0) or 0
 end
 local function packItems()
     local folder = LocalPlayer:FindFirstChild((Grab and Grab.PACK_FOLDER) or "R51Pack")
@@ -437,7 +437,7 @@ local lastHeal = 0
 local function healStep()
     local hum = humanoid()
     if not (hum and hum.Health > 0) then return end
-    local pct = hum.Health / math.max(hum.MaxHealth, 1) * 100
+    local pct = math.floor(hum.Health / math.max(hum.MaxHealth, 1) * 100)
     if pct > cfg.healAt or os.clock() - lastHeal < 4 then return end
     local tool = findHealTool()
     if not tool then stat.heal = ("เลือด %d%% แต่ไม่มียาในกระเป๋า"):format(pct); return end
@@ -457,13 +457,13 @@ local function findRV()
     local v = workspace:FindFirstChild("R51Vehicles")
     return v and v:FindFirstChild("RV")
 end
-local function scrap() return tonumber(Road51 and Road51:GetAttribute("Scrap")) or 0 end
+local function scrap() return math.floor(tonumber(Road51 and Road51:GetAttribute("Scrap")) or 0) end
 local lastRepair = 0
 local function repairStep()
     local rv = findRV()
     if not rv then stat.rv = "ยังไม่เจอรถ"; return end
     local hp, max = rv:GetAttribute("Health") or 0, rv:GetAttribute("HealthMax") or 1000
-    local pct = hp / math.max(max, 1) * 100
+    local pct = math.floor(hp / math.max(max, 1) * 100)
     local cost = Upgrades and Upgrades.REPAIR_SCRAP or 0
     stat.rv = ("รถ %d%% • เศษเหล็ก %d (ซ่อมใช้ %d)"):format(pct, scrap(), cost)
     if pct >= cfg.repairAt or scrap() < cost or os.clock() - lastRepair < 3 then return end
@@ -539,7 +539,8 @@ end)
 ---------------------------------------------------------------- มองเห็น (ESP)
 local espFolder = Instance.new("Folder")
 espFolder.Name = "R51_ESP"
-pcall(function() espFolder.Parent = (typeof(gethui) == "function" and gethui()) or game:GetService("CoreGui") end)
+-- ป้ายลอย (BillboardGui) ต้องอยู่ใต้ CoreGui / PlayerGui ตรงๆ ถ้าไปอยู่ในหน้าต่างอีกชั้น (เช่น gethui บางตัวรัน) จะไม่ถูกวาด
+pcall(function() espFolder.Parent = game:GetService("CoreGui") end)
 if not espFolder.Parent then espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 local espTags = {}
 local function espTag(target, text, color)
@@ -575,7 +576,7 @@ task.spawn(function()
                     for _, item in ipairs(CollectionService:GetTagged((Grab and Grab.TAG) or "R51Grab")) do
                         local p = item:IsA("Model") and item.PrimaryPart
                         if p and not item:GetAttribute("CarriedBy") then
-                            local dist = (p.Position - root.Position).Magnitude
+                            local dist = math.floor((p.Position - root.Position).Magnitude)
                             if dist <= cfg.espDist then
                                 local kind = item:GetAttribute("Kind") or item.Name
                                 local def = Grab and Grab.KINDS and Grab.KINDS[kind]
@@ -591,7 +592,7 @@ task.spawn(function()
                         local part = p.Parent
                         if part and part:IsA("Attachment") then part = part.Parent end
                         if pos and part and part:IsA("BasePart") then
-                            local dist = (pos - root.Position).Magnitude
+                            local dist = math.floor((pos - root.Position).Magnitude)
                             if dist <= cfg.espDist then
                                 espTag(part, ("%s %s  %dm"):format(p.ActionText, p.ObjectText, dist), Color3.fromRGB(120, 230, 140))
                             end
@@ -605,7 +606,7 @@ task.spawn(function()
                             for _, m in ipairs(folder:GetChildren()) do
                                 local p = m:IsA("Model") and (m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart"))
                                 if p then
-                                    local dist = (p.Position - root.Position).Magnitude
+                                    local dist = math.floor((p.Position - root.Position).Magnitude)
                                     if dist <= cfg.espDist then
                                         local hum = m:FindFirstChildOfClass("Humanoid")
                                         local hp = (hum and hum.Health) or m:GetAttribute("Health")
@@ -622,6 +623,10 @@ task.spawn(function()
             for t, e in pairs(espTags) do
                 if not e.seen or not t.Parent then e.bb:Destroy(); espTags[t] = nil end
             end
+            local nTags = 0
+            for _ in pairs(espTags) do nTags += 1 end
+            stat.esp = ("%d ป้าย • ของที่หยิบได้ทั้งแมพ %d ชิ้น • ปุ่ม E %d จุด"):format(nTags,
+                #CollectionService:GetTagged((Grab and Grab.TAG) or "R51Grab"), (function() local n = 0 for _ in pairs(prompts) do n += 1 end return n end)())
         end)
         task.wait(0.4)
     end
@@ -885,8 +890,8 @@ task.spawn(function()
         setP(codePara, stat.codes)
         setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nเก็บของ: %s\nกระสุน: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
             where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.loot, stat.ammo, stat.heal, stat.rv, stat.upgrade))
-        setP(allPara, ("ตอนนี้: %s\nเก็บของ %d • กระสุน %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nปุ่มที่สร้างไม่ได้: %d"):format(
-            where, stat.looted, stat.ammoGot, stat.healed, stat.repaired, stat.built, uiErrors))
+        setP(allPara, ("ตอนนี้: %s\nเก็บของ %d • กระสุน %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nESP: %s\nปุ่มที่สร้างไม่ได้: %d"):format(
+            where, stat.looted, stat.ammoGot, stat.healed, stat.repaired, stat.built, stat.esp, uiErrors))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
