@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.8 • 14/12"
+local VERSION = "v2.9 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -102,6 +102,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1,
+    sumTarget = false, sumTargets = { flamemask = true, tempest = true, goddess = true, braid = true },
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -669,11 +670,62 @@ local function sumOff(msg)
     setToggle("APLSumLoop", false)
 end
 
+-- สุ่มตัวเป้าหมาย (ดั้ม 14/12): Defs.Banners[i] = {id, name, featured = {ตัว...}}  เปิดอยู่ = Defs.BannerLive(ตู้, เวลา)
+--   ตัวที่ไม่อยู่หน้าตู้พิเศษตัวไหนเลย = มาจากตู้ปกติ (sumBanner = nil)   ครบ = ดาว (+ตัวซ้ำที่ยังไม่ได้กด) >= Defs.MaxStars
+local SUMT = {}
+function SUMT.done(d, key)
+    local have = (tonumber(d.owned and d.owned[key]) or 0) + (tonumber(d.dupes and d.dupes[key]) or 0)
+    return have >= ((Defs and Defs.MaxStars) or 5)
+end
+-- คืนค่า: ตู้ที่ควรสุ่ม (id / false = ตู้ปกติ) หรือ nil ถ้าไม่มีอะไรให้สุ่ม, ข้อความสถานะ
+function SUMT.pick(d)
+    local now = serverNow()
+    local liveFor, onlyBanner = {}, {}
+    for _, b in ipairs(Defs and Defs.Banners or {}) do
+        local live = false
+        pcall(function() live = Defs.BannerLive(b, now) == true end)
+        for _, k in ipairs(b.featured or {}) do
+            onlyBanner[k] = true
+            if live and b.id then liveFor[k] = liveFor[k] or b end
+        end
+    end
+    local left, wait, std = {}, {}, false
+    for key, on in pairs(cfg.sumTargets) do
+        if on and Defs.Chars and Defs.Chars[key] and not SUMT.done(d, key) then
+            local nm = tostring(Defs.Chars[key].name or key)
+            if liveFor[key] then
+                return liveFor[key].id, ("สุ่มตู้ %s เพื่อ %s"):format(tostring(liveFor[key].name or liveFor[key].id), nm)
+            elseif onlyBanner[key] then
+                table.insert(wait, nm)
+            else
+                std = true; table.insert(left, nm)
+            end
+        end
+    end
+    if std then return false, "สุ่มตู้ปกติเพื่อ " .. table.concat(left, ", ") end
+    if #wait > 0 then return nil, "รอตู้ของ " .. table.concat(wait, ", ") .. " เปิด" end
+    return nil, "ได้ตัวเป้าหมายครบ 5 ดาวแล้ว"
+end
+
 task.spawn(function()
     while alive() do
         if cfg.sumLoop then
             pcall(function()
                 local d = data()
+                if cfg.sumTarget and d then
+                    local want, why = SUMT.pick(d)
+                    if want == nil then
+                        stat.summon = why
+                        stopGameAuto(why)
+                        return
+                    end
+                    if (cfg.sumBanner or false) ~= want then
+                        cfg.sumBanner = want or nil
+                        stopGameAuto("เปลี่ยนตู้")
+                        log(why)
+                        return
+                    end
+                end
                 local st = gameAuto()
                 local gems = d and tonumber(d.gems) or 0
                 local cost = d and costOf(d, cfg.sumCount) or 0
@@ -2270,6 +2322,26 @@ buildTab("สุ่ม", function()
             pcall(function() bannerDD:SetValue(names[1]) end)
         end
         log(("แบนเนอร์ที่เปิดอยู่: %d"):format(#names - 1))
+    end)
+
+    local sT = Tabs.summon:AddSection("3. สุ่มตัวเป้าหมาย")
+    toggle(sT, "APLSumTarget", "สุ่มเฉพาะตัวที่อยากได้", "ใช้กับ ▶ สุ่มตัว: เลือกตู้ให้เอง (ตัวที่ขึ้นหน้าตู้พิเศษ -> ตู้นั้น / ไม่มี -> ตู้ปกติ) ได้ครบ 5 ดาวทุกตัวแล้วหยุด", false, function(v) cfg.sumTarget = v end)
+    safe("ตัวที่อยากได้", function()
+        local names, keyOf, default = {}, {}, {}
+        for key, c in pairs(Defs and Defs.Chars or {}) do
+            if type(c) == "table" and c.name and not tostring(key):find("_evo$") then
+                local label = ("%s (%s)"):format(tostring(c.name), key)
+                table.insert(names, label); keyOf[label] = key
+                if cfg.sumTargets[key] then default[label] = true end
+            end
+        end
+        table.sort(names)
+        local dd = sT:AddDropdown("APLSumTargets", { Title = "ตัวที่อยากได้", Description = "เลือกได้หลายตัว", Values = names, Multi = true, Default = default })
+        dd:OnChanged(function(v)
+            local t = {}
+            for label, on in pairs(v or {}) do if on and keyOf[label] then t[keyOf[label]] = true end end
+            cfg.sumTargets = t
+        end)
     end)
 end)
 ------------------------------------------------ รางวัล
