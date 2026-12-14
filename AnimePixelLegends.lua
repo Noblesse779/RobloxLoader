@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.0 • 14/12"
+local VERSION = "v2.1 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -352,6 +352,22 @@ local function fightWB()
     return okOf(r)
 end
 
+-- ปุ่ม BACK ในหน้าสรุป Raid ของเกม (RaidUI: ซ่อนหน้าสรุป + Func("Raid"):InvokeServer("back"))
+local function pressRaidBack()
+    if not alive() then return end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local btn = pg and pg:FindFirstChild("RaidBack", true)
+    if btn and btn:IsA("GuiButton") and btn.Visible then
+        local fired = false
+        if typeof(firesignal) == "function" then fired = pcall(firesignal, btn.Activated) end
+        if not fired and typeof(getconnections) == "function" then
+            fired = pcall(function() for _, c in ipairs(getconnections(btn.Activated)) do c:Fire() end end)
+        end
+        if fired then log("กด BACK หน้าสรุป Raid ให้แล้ว"); return end
+    end
+    invoke("Raid", "back")
+    log("ส่ง Raid back แล้ว")
+end
 ---------------------------------------------------------------- ผลการสู้
 pcall(function()
     RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
@@ -381,6 +397,8 @@ pcall(function()
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
             end
             lock("Raid", cfg.raidGap)
+            -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
+            if cfg.raidLoop then task.delay(3, pressRaidBack) end
         elseif kind == "rushend" or kind == "erushend" then
             log(kind == "rushend" and "Boss Rush จบ" or "Elem Rush จบ")
             lock("พัก", cfg.elemGap)
