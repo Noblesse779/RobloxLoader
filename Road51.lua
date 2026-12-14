@@ -22,7 +22,7 @@ local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8 • 14/12"
+local VERSION = "v9 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.R51Run = (env.R51Run or 0) + 1
 local RUN = env.R51Run
@@ -52,7 +52,6 @@ end
 
 local Remotes = RS:WaitForChild("Remotes", 20)
 local Road51 = RS:WaitForChild("Road51", 20)
-local Net = req(child(Road51, "Net"))
 local SavedData = req(child(RS, "ClientModules", "ClientSavedData"))
 local CodesConfig = req(child(RS, "Shared", "CodesConfig"))
 local BadgesConfig = req(child(RS, "Shared", "BadgesConfig"))
@@ -85,15 +84,23 @@ local function fireR(name, ...)
         pcall(function() r:FireServer(table.unpack(args, 1, args.n)) end)
     end
 end
+-- รีโมทในด่านอยู่ที่ ReplicatedStorage.Road51.Remotes
+-- (ไม่ใช้ Road51.Net ของเกม เพราะมันรอรีโมทแบบไม่มีกำหนด ถ้ายังไม่มีสคริปต์จะค้างทั้งตัว)
+local function netRemote(name)
+    local folder = Road51 and Road51:FindFirstChild("Remotes")
+    return folder and folder:FindFirstChild(name)
+end
 local function netEvent(name, ...)
-    if not Net then return end
+    local r = netRemote(name)
+    if not r then return end
     local args = table.pack(...)
-    pcall(function() Net.event(name):FireServer(table.unpack(args, 1, args.n)) end)
+    pcall(function() r:FireServer(table.unpack(args, 1, args.n)) end)
 end
 local function netFunc(name, ...)
-    if not Net then return nil end
+    local r = netRemote(name)
+    if not (r and r:IsA("RemoteFunction")) then return nil, "ไม่มีรีโมท " .. name end
     local args = table.pack(...)
-    local ok, a, b = pcall(function() return Net.func(name):InvokeServer(table.unpack(args, 1, args.n)) end)
+    local ok, a, b = pcall(function() return r:InvokeServer(table.unpack(args, 1, args.n)) end)
     if ok then return a, b end
     return nil, tostring(a)
 end
@@ -439,18 +446,24 @@ end
 
 ---------------------------------------------------------------- ในด่าน: ขายของอัตโนมัติ
 -- เดินไปคุยกับร้านรับซื้อ -> เซิร์ฟส่ง event("SellOpen")(ร้าน) -> func("SellPack")(ร้าน, "all") ขายทั้งกระเป๋า
-pcall(function()
-    Net.event("SellOpen").OnClientEvent:Connect(function(counterId)
+task.spawn(function()
+    local ev
+    while alive() and not ev do
+        ev = netRemote("SellOpen")
+        if not ev then task.wait(2) end
+    end
+    if not ev then return end
+    ev.OnClientEvent:Connect(function(counterId)
         if not (alive() and cfg.sellAuto) then return end
         task.wait(0.6)
         local before = #packItems()
-        local ok, r, why = pcall(function() return Net.func("SellPack"):InvokeServer(counterId, "all") end)
-        if ok and r then
+        local r, why = netFunc("SellPack", counterId, "all")
+        if r then
             stat.sold += before
             stat.sell = ("ขายแล้ว %d ชิ้น (รวม %d)"):format(before, stat.sold)
             log(stat.sell)
         else
-            stat.sell = "ขายไม่ได้: " .. tostring(ok and why or r)
+            stat.sell = "ขายไม่ได้: " .. tostring(why)
         end
     end)
 end)
