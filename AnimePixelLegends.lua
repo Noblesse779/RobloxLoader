@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.5 • 14/12"
+local VERSION = "v4.6 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1234,6 +1234,13 @@ local kt = {
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
 }
 local ktSave
+-- จอนี้บันทึกการตั้งค่าได้ไหม (คืนค่า true/false, เหตุผล)
+local function canSaveHere()
+    if not (typeof(writefile) == "function" and typeof(readfile) == "function" and typeof(isfile) == "function") then
+        return false, "ตัวรันนี้บันทึกไฟล์ไม่ได้ (ไม่มี writefile)"
+    end
+    return true, "บันทึกอัตโนมัติ (แยกไฟล์ตามไอดี)"
+end
 do
 local KT_DIR = "APL"
 local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
@@ -1246,10 +1253,9 @@ pcall(function()
         end
     end
 end)
--- จอที่ Roblox Manager เปิด (ตัวโหลดตั้ง getgenv().RM_LOADER_RUNNING) อ่านการตั้งค่าได้ แต่ไม่เซฟทับ
--- เซฟเฉพาะตอนรันสคริปต์เองบน Roblox ตัวหลัก
+-- ทุกจอบันทึก (รวมจอจาก Roblox Manager) แยกไฟล์ตาม UserId จึงไม่ทับกัน
 function ktSave()
-    if not canFile or env.RM_LOADER_RUNNING then return end
+    if not canSaveHere() then return end
     pcall(function()
         if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
         writefile(KT_FILE, HttpService:JSONEncode(kt))
@@ -2524,7 +2530,7 @@ local function tab(title, icon)
     if not ok or not t then t = Window:AddTab({ Title = title }) end
     return t
 end
--- จำปุ่มทุกแท็บ: APL/ui_<UserId>.json  (เซฟเฉพาะตอนรันเองบนตัวหลัก • จอจาก Roblox Manager อ่านได้แต่ไม่เซฟ)
+-- จำปุ่มทุกแท็บ: APL/ui_<UserId>.json  (ทุกจอบันทึก แยกไฟล์ตามไอดี)
 local UIS = { vals = {} }
 do
     local file = "APL/ui_" .. tostring(LocalPlayer.UserId) .. ".json"
@@ -2545,13 +2551,14 @@ do
         if not ready then return end -- ค่าตอนสร้างหน้าต่างไม่ต้องเซฟ
         if UIS.vals[id] == v then return end
         UIS.vals[id] = v
-        if not canFile or env.RM_LOADER_RUNNING or pending then return end
+        if not canSaveHere() or pending then return end
         pending = true
         task.delay(1, function()
             pending = false
             pcall(function()
                 if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("APL")) then makefolder("APL") end
                 writefile(file, HttpService:JSONEncode(UIS.vals))
+                stat.savedAt = os.date("%H:%M:%S")
             end)
         end)
     end
@@ -3205,7 +3212,7 @@ buildTab("ตั้งค่า", function()
                 if v ~= kt.webhook then
                     kt.webhook = v; ktSave()
                     -- เก็บลิงก์ไว้ให้ทุกจอใช้ร่วมกัน (เฉพาะตอนรันเองบนตัวหลัก)
-                    if not env.RM_LOADER_RUNNING and tostring(v):find("/api/webhooks/") then
+                    if canSaveHere() and tostring(v):find("/api/webhooks/") then
                         pcall(function()
                             if makefolder and not (isfolder and isfolder("APL")) then makefolder("APL") end
                             writefile("APL/webhook.txt", tostring(v))
@@ -3251,7 +3258,7 @@ if kt.autoStart then task.delay(3, function() if alive() and not kt.on then setT
 pcall(function()
     Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์ " .. VERSION, Content = uiErrors > 0
         and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
-        or ("โหลดแล้ว • กด H ซ่อน/โชว์" .. (env.RM_LOADER_RUNNING and " • เปิดผ่าน Roblox Manager: ไม่เซฟการตั้งค่า" or "")), Duration = 6 })
+        or ("โหลดแล้ว • กด H ซ่อน/โชว์ • " .. (canSaveHere() and "✅ บันทึกการตั้งค่าได้" or ("❌ " .. select(2, canSaveHere())))), Duration = 8 })
 end)
 
 local function setP(p, s) if p then pcall(function() p:SetDesc(s) end) end end
@@ -3281,8 +3288,9 @@ task.spawn(function()
             stat.elem, stat.wb))
         setP(sumPara, ("เพชร: %d\n%s"):format(gems, stat.summon))
         setP(rewPara, ("รางวัล: %s\nTavern: %s\nส่งภารกิจ: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.tavernSend, stat.code))
-        setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
-            where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
+        setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d\nบันทึกค่า: %s%s"):format(
+            where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors,
+            canSaveHere() and "✅ " or "❌ ", select(2, canSaveHere()) .. (stat.savedAt and (" • ล่าสุด " .. stat.savedAt) or "")))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
