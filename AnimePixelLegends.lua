@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.6 • 14/12"
+local VERSION = "v3.7 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,6 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
+    salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -224,7 +225,6 @@ end
 
 local storyOverride -- โหมดไก่ตันเลือกด่านเอง
 local storyTarget -- ด่านที่จะลงรอบถัดไป (โหมดไล่ต่อ)
-local lastStoryStart = 0
 local function pickStory()
     local d = data()
     if not (d and Story) then return nil, nil, "ยังไม่ได้ข้อมูลผู้เล่น" end
@@ -464,11 +464,14 @@ task.spawn(function()
 end)
 
 -- ลำดับ: World Boss > Boss Rush > Elem Rush > Raid > Story
+local tryEvery
+do
 local lastTry = {}
-local function tryEvery(k, secs)
+function tryEvery(k, secs)
     if os.clock() - (lastTry[k] or 0) < secs then return false end
     lastTry[k] = os.clock()
     return true
+end
 end
 task.spawn(function()
     while alive() do
@@ -492,10 +495,9 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------- รางวัล / Tavern
-local CLAIM_KEYS = { "daily", "bonus", "offline", "all", "group" }
 local function claimNow()
     local got, list = 0, {}
-    for _, k in ipairs(CLAIM_KEYS) do
+    for _, k in ipairs({ "daily", "bonus", "offline", "all", "group" }) do
         if cfg.claim[k] then
             local r = invoke("Claim", k)
             if okOf(r) then got += 1; table.insert(list, k) end
@@ -845,7 +847,6 @@ local function powerOf(d, key)
     local ok, p = pcall(function() return Meta.Power(Meta.FighterStats(d, key)) end)
     return ok and tonumber(p) or 0
 end
-local function teamSize() return (Defs and Defs.TeamSize) or 4 end
 local function gearSlots() return (Meta and Meta.GearSlots) or 2 end
 local function nameOf(key)
     local ok, n = pcall(function() return Defs.Form(key, false).name end)
@@ -860,17 +861,17 @@ local function bestTeam(d)
     end
     table.sort(list, function(a, b) return a.p > b.p end)
     local team = {}
-    for i = 1, math.min(teamSize(), #list) do team[i] = list[i].key end
+    for i = 1, math.min((Defs and Defs.TeamSize) or 4, #list) do team[i] = list[i].key end
     return team
 end
-local function sameSet(a, b)
-    if #a ~= #b then return false end
-    local s = {}
-    for _, k in ipairs(a) do s[k] = true end
-    for _, k in ipairs(b) do if not s[k] then return false end end
-    return true
-end
 local function doBestTeam(force)
+    local function sameSet(a, b)
+        if #a ~= #b then return false end
+        local s = {}
+        for _, k in ipairs(a) do s[k] = true end
+        for _, k in ipairs(b) do if not s[k] then return false end end
+        return true
+    end
     local d = data()
     if not d then stat.hero = "ยังไม่ได้ข้อมูลผู้เล่น"; return false end
     local team = bestTeam(d)
@@ -1174,16 +1175,18 @@ end)
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local KT_DIR = "APL"
-local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
 local kt = {
     on = false, autoStart = false,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
-    crest = true, raidPlan = true, codes = "", codeAuto = false,
+    crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
 }
+local ktSave
+do
+local KT_DIR = "APL"
+local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
 local canFile = typeof(readfile) == "function" and typeof(writefile) == "function" and typeof(isfile) == "function"
 pcall(function()
     if canFile and isfile(KT_FILE) then
@@ -1195,12 +1198,13 @@ pcall(function()
 end)
 -- จอที่ Roblox Manager เปิด (ตัวโหลดตั้ง getgenv().RM_LOADER_RUNNING) อ่านการตั้งค่าได้ แต่ไม่เซฟทับ
 -- เซฟเฉพาะตอนรันสคริปต์เองบน Roblox ตัวหลัก
-local function ktSave()
+function ktSave()
     if not canFile or env.RM_LOADER_RUNNING then return end
     pcall(function()
         if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
         writefile(KT_FILE, HttpService:JSONEncode(kt))
     end)
+end
 end
 
 local ktState = { start = 0, doing = "ปิดอยู่", loseStreak = 0, farmUntil = 0, wins = 0, loses = 0, pushed = 0 }
@@ -1556,6 +1560,7 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------- กันหลุด AFK
+do
 local function poke()
     pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
 end
@@ -1566,6 +1571,7 @@ task.spawn(function()
         task.wait(60)
     end
 end)
+end
 
 ---------------------------------------------------------------- ฟาร์มเสริม: Crest / ราเมง / ไข่สัตว์เลี้ยง / กิลด์ / ร้านเหรียญ
 -- Crest  : Func("Crest"):InvokeServer("auto", {ตัวละคร, ระดับเป้าหมาย}) สุ่มทีละครั้ง -> res {hit, out, crest, old, pending}
@@ -1775,11 +1781,11 @@ local ITEM_NAME = {
     ekey = "กุญแจธาตุ", scroll = "ม้วน XP ใหญ่ x5", ore = "แร่ 500", crest = "Crest token",
     egg = "ไข่สัตว์เลี้ยง", bag = "ถุงกิลด์", mtoken = "Mythic token", gems = "เพชร 1,000",
 }
-local function shopWeek(d)
-    local ok, w = pcall(function() return Guild.Week(Meta.Day(Tavern.Now())) end)
-    return ok and w or nil
-end
 local function doShop()
+    local function shopWeek()
+        local ok, w = pcall(function() return Guild.Week(Meta.Day(Tavern.Now())) end)
+        return ok and w or nil
+    end
     local d = data()
     if not (d and TokenShop and TokenShop.Shops) then stat.shop = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
     local bought = {}
@@ -1808,11 +1814,153 @@ local function doShop()
     stat.shop = os.date("%H:%M ") .. (#bought > 0 and ("ซื้อ: " .. table.concat(bought, ", ")) or "ไม่มีอะไรซื้อได้")
 end
 
+-- ฟังก์ชันเสริม (ดั้ม 14/12) รวมไว้ในตาราง X ไม่ให้ตัวแปรระดับบนเกิน 200
+--   ย่อยเกียร์ : Func("Gear"):InvokeServer("salvagemany", {ชิ้น...})
+--   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
+--   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
+local X = {}
+function X.salvage()
+    local d = data()
+    if not (d and type(d.gear) == "table") then stat.salvage = "ยังไม่ได้ข้อมูลเกียร์"; return end
+    local keepType = {}
+    for _, key in ipairs(d.team or {}) do
+        for _, gid in ipairs(d.equip and d.equip[key] or {}) do
+            local g = gid ~= "" and d.gear[gid]
+            if g then keepType[g.t] = true end
+        end
+    end
+    local ids = {}
+    for gid, g in pairs(d.gear) do
+        local worn = false
+        pcall(function() worn = Meta.Wearer(d, gid) and true or false end)
+        local q = 0
+        pcall(function() q = Equip.Quality(g) end)
+        if not worn and not g.lk and not keepType[g.t] and not (d.smithPending and d.smithPending.id == gid)
+            and (tonumber(g.r) or 0) < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7) then
+            table.insert(ids, gid)
+            if #ids >= 50 then break end
+        end
+    end
+    if #ids == 0 then stat.salvage = os.date("%H:%M ") .. "ไม่มีเกียร์ให้ย่อย"; return end
+    local r, err = invoke("Gear", "salvagemany", ids)
+    if okOf(r) then
+        local ex = type(r) == "table" and r.extra or {}
+        stat.salvage = ("%s ย่อย %d ชิ้น +%s แร่ +%s เพชร"):format(os.date("%H:%M"), tonumber(ex.n) or #ids, tostring(ex.ore or 0), tostring(ex.gems or 0))
+        log(stat.salvage)
+    else
+        stat.salvage = "ย่อยไม่ได้: " .. msgOf(r, err)
+    end
+end
+function X.petScore(v)
+    local def = Pets.Defs and Pets.Defs[v.k]
+    local q = 0
+    pcall(function() q = Pets.Quality(v.k, v.s) end)
+    return (def and def.rarity or 0) * 1000 + (v.sh ~= nil and 500 or 0) + (v.st or 0) * 100 + q * 10
+end
+function X.pets()
+    local d = data()
+    if not (d and type(d.petBag) == "table" and Pets) then stat.petBest = "ยังไม่ได้ข้อมูลสัตว์เลี้ยง"; return end
+    local fused = 0
+    -- รวมตัวซ้ำ: ชนิดเดียวกัน เก็บตัวที่ดีสุด (ตัวที่ใช้อยู่ก่อน) รวมเฉพาะตัวที่ไม่ใช่ Shiny / ไม่มีดาว / ไม่ใช่เกรด S / ไม่ล็อก
+    local best = {}
+    for id, v in pairs(d.petBag) do
+        local b = best[v.k]
+        if not b or id == d.petId or (b ~= d.petId and X.petScore(v) > X.petScore(d.petBag[b])) then best[v.k] = id end
+    end
+    for _, keep in pairs(best) do
+        local skip = {}
+        for _ = 1, 10 do
+            d = data()
+            local kv = d.petBag[keep]
+            if not kv or (kv.st or 0) >= (Pets.MaxStars or 5) then break end
+            local ok, f = pcall(Pets.Fodder, d, keep, skip)
+            if not ok or not f then break end
+            local fv = d.petBag[f]
+            local grade = "?"
+            pcall(function() grade = Pets.Grade(fv.k, fv.s).id end)
+            if fv.sh ~= nil or (fv.st or 0) > 0 or grade == "S" or fv.lk then
+                skip[f] = true
+            else
+                local r = invoke("Pet", "fuse", keep, f)
+                if not okOf(r) then break end
+                fused += 1
+                task.wait(0.5)
+            end
+        end
+    end
+    -- ใส่ตัวที่ดีที่สุด
+    d = data()
+    local top, topS
+    for id, v in pairs(d.petBag or {}) do
+        local sc = X.petScore(v)
+        if not topS or sc > topS then top, topS = id, sc end
+    end
+    local changed = false
+    if top and top ~= d.petId then changed = okOf(invoke("Pet", "equip", top)) end
+    stat.petBest = ("%s รวมตัวซ้ำ %d ครั้ง%s"):format(os.date("%H:%M"), fused, changed and " • เปลี่ยนสัตว์เลี้ยงเป็นตัวที่ดีสุด" or "")
+    if fused > 0 or changed then log(stat.petBest) end
+end
+function X.guildBoss()
+    local v, err = invoke("Guild", "view")
+    local b = okOf(v) and type(v.boss) == "table" and v.boss
+    if not b then stat.guildBoss = "ดูบอสกิลด์ไม่ได้: " .. msgOf(v, err); return end
+    if b.dead then
+        if b.claim then
+            local r = invoke("Guild", "bossclaim")
+            stat.guildBoss = "บอสกิลด์ตายแล้ว รับของ: " .. msgOf(r)
+        else
+            stat.guildBoss = "บอสกิลด์ตายแล้ว ไม่มีของค้าง"
+        end
+        return
+    end
+    if (tonumber(b.tries) or 0) <= 0 then stat.guildBoss = "สิทธิ์ตีบอสกิลด์หมดแล้ววันนี้"; return end
+    if busyWhere() then return end
+    invoke("Guild", "bossquit")
+    task.wait(0.5)
+    local r, e = invoke("Guild", "bossstart")
+    stat.guildBoss = ("ตีบอสกิลด์ (เหลือ %d ครั้ง): %s"):format(math.max(0, (tonumber(b.tries) or 1) - 1), msgOf(r, e))
+    if okOf(r) then lock("บอสกิลด์", 90) end
+end
+-- แจ้งเตือน Discord: ส่งสถานะจอนี้ไปที่ Webhook (ใช้ request ของตัวรัน)
+function X.webhook(test)
+    local url = tostring(kt.webhook or "")
+    if not url:match("^https://discord%.com/api/webhooks/") and not url:match("^https://discordapp%.com/api/webhooks/") then
+        stat.webhook = "ยังไม่ได้ใส่ลิงก์ Webhook ของ Discord"; return
+    end
+    local req = (typeof(request) == "function" and request) or (typeof(http_request) == "function" and http_request)
+        or (typeof(syn) == "table" and syn.request) or nil
+    if not req then stat.webhook = "ตัวรันนี้ส่งข้อมูลออกไม่ได้ (ไม่มี request)"; return end
+    local d = data() or {}
+    local tp = 0
+    pcall(function() tp = raidTeamPower(d) end)
+    local lines = {
+        ("**%s** (@%s)%s"):format(LocalPlayer.DisplayName, LocalPlayer.Name, test and "  • ทดสอบ" or ""),
+        ("เลเวล %s • พลังทีม %s • เพชร %s"):format(tostring(d.level or d.lv or "-"), fmt and fmt(tp) or tostring(tp), fmt and fmt(tonumber(d.gems) or 0) or tostring(d.gems)),
+        "ไก่ตัน: " .. (kt.on and ("ทำงาน • " .. tostring(ktState.doing)) or "ปิด"),
+        "Raid: " .. tostring(stat.raid) .. (" (รอบ %d ชนะ %d)"):format(stat.raidRuns or 0, stat.raidWin or 0),
+    }
+    if ktState.gear then table.insert(lines, ktState.gear) end
+    if ktState.raid then table.insert(lines, ktState.raid) end
+    if cfg.sumTarget then pcall(function() local _, why = SUMT.pick(d); table.insert(lines, "สุ่มตัว: " .. tostring(why)) end) end
+    local ok, res = pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
+        Body = HttpService:JSONEncode({ username = "APL", content = table.concat(lines, "\n") }) })
+    local code = ok and type(res) == "table" and (res.StatusCode or res.Status) or nil
+    stat.webhook = ok and ("%s ส่งแล้ว (%s)"):format(os.date("%H:%M"), tostring(code or "?")) or ("ส่งไม่ได้: " .. tostring(res))
+end
+task.spawn(function()
+    task.wait(30)
+    while alive() do
+        if kt.webhookOn then pcall(X.webhook, false) end
+        task.wait(math.max(5, tonumber(kt.webhookEvery) or 30) * 60)
+    end
+end)
+
 task.spawn(function()
     local nextRun = {}
     local jobs = {
         { "crestLoop", doCrest }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
+        { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
     }
     while alive() do
         for _, j in ipairs(jobs) do
@@ -2740,10 +2888,20 @@ buildTab("ฟาร์มเสริม", function()
     local sP = Tabs.extra:AddSection("4. ไข่สัตว์เลี้ยง")
     toggle(sP, "APLPetLoop", "▶ ฟักไข่", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
     toggle(sP, "APLPetBeast", "ฟักไข่บีสต์ด้วย", "ไข่จาก Boss Rush", false, function(v) cfg.petBeast = v end)
+    toggle(sP, "APLPetBest", "▶ ใส่สัตว์เลี้ยงดีสุด + รวมตัวซ้ำ", "รวมตัวซ้ำเพิ่มดาวให้ตัวที่ดีสุดของแต่ละชนิด (ไม่ใช้ตัว Shiny / มีดาว / เกรด S / ล็อก) แล้วใส่ตัวที่ดีที่สุด", false, function(v) cfg.petBest = v end)
 
     local sG = Tabs.extra:AddSection("5. กิลด์")
     toggle(sG, "APLGuildLoop", "▶ รับของกิลด์", "เช็คอิน • หีบกิลด์ • เควส/เป้าหมายที่ครบ • เปิดถุงกิลด์", false, function(v) cfg.guildLoop = v end)
     button(sG, "รับของกิลด์ตอนนี้", nil, function() doGuild() end)
+    toggle(sG, "APLGuildBoss", "▶ ตีบอสกิลด์", "ตีจนสิทธิ์รายวันหมด • บอสตายแล้วรับของให้", false, function(v) cfg.guildBoss = v end)
+
+    local sV = Tabs.extra:AddSection("7. ย่อยเกียร์ขยะ")
+    toggle(sV, "APLSalvage", "▶ ย่อยเกียร์ขยะ", "ไม่ย่อยชิ้นที่ล็อก / มีคนใส่ / ชนิดเดียวกับที่ทีมใส่ (เก็บไว้ตีบวก +10)", false, function(v) cfg.salvageLoop = v end)
+    dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
+        cfg.salvageBelow = ({ Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 })[v] or 4
+    end)
+    toggle(sV, "APLSalvageKeepA", "เก็บชิ้นเกรด A / S ไว้", "ถึงจะต่ำกว่าระดับที่ตั้งก็ไม่ย่อย", true, function(v) cfg.salvageKeepA = v end)
+    button(sV, "ย่อยเกียร์ขยะตอนนี้", nil, function() X.salvage() end)
 
     local sS = Tabs.extra:AddSection("6. ร้านเหรียญ (กิลด์ / อารีน่า)")
     toggle(sS, "APLShopLoop", "▶ ซื้อของที่ติ๊กไว้", "ใช้เหรียญกิลด์/อารีน่า ซื้อจนครบโควต้าหรือเหรียญหมด", false, function(v) cfg.shopLoop = v end)
@@ -2827,9 +2985,18 @@ buildTab("ตั้งค่า", function()
         if typeof(setclipboard) == "function" then setclipboard(game.JobId) end
         log("Job ID: " .. game.JobId)
     end)
-    local sX = Tabs.misc:AddSection("2. สคริปต์")
+    local sD = Tabs.misc:AddSection("2. แจ้งเตือน Discord")
+    safe("Webhook", function()
+        sD:AddInput("APLWebhook", { Title = "ลิงก์ Webhook", Description = "ช่องใน Discord > ตั้งค่า > Integrations > Webhooks > Copy URL", Default = kt.webhook, Finished = true })
+            :OnChanged(function(v) if v ~= kt.webhook then kt.webhook = v; ktSave() end end)
+    end)
+    toggle(sD, "APLWebhookOn", "▶ ส่งสถานะเข้า Discord", "เลเวล • พลังทีม • เพชร • ไก่ตัน • Raid • เกียร์ทอง • ตัวเป้าหมาย", kt.webhookOn, function(v) kt.webhookOn = v; ktSave() end)
+    slider(sD, "APLWebhookEvery", "ส่งทุกกี่นาที", "", kt.webhookEvery, 5, 180, 0, function(v) kt.webhookEvery = v; ktSave() end)
+    button(sD, "ส่งทดสอบตอนนี้", nil, function() X.webhook(true) end)
+
+    local sX = Tabs.misc:AddSection("3. สคริปต์")
     button(sX, "หยุดทุกอย่าง", "ปิดทุกสวิตช์ ▶ ที่เปิดอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLGearBreak", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLGearBreak", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept", "APLSalvage", "APLPetBest", "APLGuildBoss" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -2899,8 +3066,9 @@ task.spawn(function()
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
             gems, stat.rolls, stat.secretFought))
-        setP(extraPara, ("Crest token: %d\nCrest: %s\nราเมง: %s\nไข่: %s\nกิลด์: %s\nร้าน: %s"):format(
-            d and tonumber(d.crestTokens) or 0, stat.crest, stat.ramen, stat.pet, stat.guild, stat.shop))
+        setP(extraPara, ("Crest token: %d\nCrest: %s\nราเมง: %s\nไข่: %s\nสัตว์เลี้ยง: %s\nกิลด์: %s\nบอสกิลด์: %s\nร้าน: %s\nย่อยเกียร์: %s\nDiscord: %s"):format(
+            d and tonumber(d.crestTokens) or 0, stat.crest, stat.ramen, stat.pet, tostring(stat.petBest or "-"), stat.guild,
+            tostring(stat.guildBoss or "-"), stat.shop, tostring(stat.salvage or "-"), tostring(stat.webhook or "-")))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
