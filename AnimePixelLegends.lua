@@ -292,6 +292,9 @@ local function startRaid()
     if cfg.raidCycle and Raid and Raid.List and #Raid.List > 0 then
         raidCycleIdx = raidCycleIdx % #Raid.List + 1
         boss = Raid.List[raidCycleIdx]
+        -- ห้องเดิมยังค้างหลังจบรอบ: ถ้าไม่ออกก่อน สร้างห้องใหม่จะไม่ได้แล้วไปเริ่มห้องบอสเดิมซ้ำ
+        invoke("Raid", "leave")
+        task.wait(0.6)
     end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
     local diff = raidPickDiff()
@@ -1986,7 +1989,15 @@ buildTab("บอส / Raid", function()
     end)
     toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
     slider(sR, "APLRaidPowerPct", "พลังที่ต้องมี (% ของค่าแนะนำ)", "100 = ต้องถึงค่าแนะนำพอดี • ต่ำกว่า = ลงระดับยากเร็วขึ้น", 100, 50, 200, 0, function(v) cfg.raidPowerPct = v end)
-    toggle(sR, "APLRaidCycle", "วนบอสทุกตัว", "เปลี่ยนบอสทุกรอบ (ได้เหรียญ/ของจากทุกบอส)", false, function(v) cfg.raidCycle = v end)
+    toggle(sR, "APLRaidCycle", "วนบอสทุกตัว", "เปลี่ยนบอสทุกรอบ • เปิดแล้วจะเปิด ▶ เล่น Raid วน ให้ และปิด AUTO RAID ของเกม (ไม่งั้นเกมลงบอสเดิมซ้ำ)", false, function(v, isReady)
+        cfg.raidCycle = v
+        if v and isReady then
+            setToggle("APLGameRaidAuto", false)
+            local d = data(); if d then d.raidAuto = false end
+            fire("Setting", "raidAuto", false)
+            setToggle("APLRaidLoop", true)
+        end
+    end)
     slider(sR, "APLRaidRotate", "สลับ Raid / ฟาร์มอย่างอื่น (นาที)", "เล่น Raid กี่นาที แล้วพักให้ Story ฯลฯ เล่นเท่ากัน • 0 = ไม่สลับ", 0, 0, 120, 0, function(v) cfg.raidRotate = v; raidRunUntil = 0; raidRestUntil = 0 end)
     slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
