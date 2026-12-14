@@ -22,7 +22,7 @@ local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7 • 14/12"
+local VERSION = "v8 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.R51Run = (env.R51Run or 0) + 1
 local RUN = env.R51Run
@@ -579,9 +579,9 @@ end)
 ---------------------------------------------------------------- มองเห็น (ESP)
 local espFolder = Instance.new("Folder")
 espFolder.Name = "R51_ESP"
--- ป้ายลอย (BillboardGui) ต้องอยู่ใต้ CoreGui / PlayerGui ตรงๆ ถ้าไปอยู่ในหน้าต่างอีกชั้น (เช่น gethui บางตัวรัน) จะไม่ถูกวาด
-pcall(function() espFolder.Parent = game:GetService("CoreGui") end)
-if not espFolder.Parent then espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+-- ป้ายลอย (BillboardGui) ต้องอยู่ใต้ PlayerGui ตรงๆ ถ้าไปอยู่ในหน้าต่างอีกชั้น (เช่น gethui) จะไม่ถูกวาด
+-- CoreGui: Potassium ไม่ให้สร้างของข้างใน (lacking capability Plugin) -> ใช้ PlayerGui ที่ทุกตัวรันเข้าถึงได้
+espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui")
 local espTags = {}
 local function espTag(target, text, color)
     local e = espTags[target]
