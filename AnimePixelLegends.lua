@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.2 • 14/12"
+local VERSION = "v4.3 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1324,8 +1324,8 @@ local function ktRaidPlan()
     if not d then return end
     local targetsDone = true
     if cfg.sumTarget then
-        local want, why = SUMT.pick(d)
-        targetsDone = want == nil and tostring(why):find("ครบ") ~= nil
+        -- nil = ครบแล้ว หรือ ตู้ของตัวที่เหลือยังไม่เปิด (สุ่มต่อไม่ได้อยู่ดี) -> ไม่ต้องรอ ลง Raid ได้เลย
+        targetsDone = SUMT.pick(d) == nil
     end
     local gearDone = not kt.gearPlan or (ktState.gear or ""):find("ตีบวก") ~= nil
     local now = os.clock()
@@ -1362,6 +1362,10 @@ local function ktApply(first)
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
     local raidWant = kt.raidFarm and farming()
     if not cfg.mainRaid and optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
+    -- ไก่ตันพาไป Raid เมื่อไหร่ = เลือกระดับตามพลังทีมเสมอ (ตัวหลักใช้ระดับโหดสุดของโหมดตัวหลักแทน)
+    if not cfg.mainRaid and optVal("APLRaidLoop") and not optVal("APLRaidAutoDiff") then
+        cfg.raidAutoDiff = true; setToggle("APLRaidAutoDiff", true)
+    end
     if kt.raidPlan then pcall(ktRaidPlan) end
 end
 local function ktStart()
@@ -2640,6 +2644,7 @@ buildTab("บอส / Raid", function()
         cfg.raidCycle = true; cfg.raidAutoDiff = false; cfg.raidLoseLimit = 0
         cfg.raidDiff = (Raid and Raid.Diffs and #Raid.Diffs) or cfg.raidDiff
         setToggle("APLRaidAutoDiff", false)
+        pcall(function() setToggle("APLRaidDiff", Raid.Diffs[cfg.raidDiff].name) end) -- ให้ช่องระดับโชว์ระดับโหดสุดด้วย
         setToggle("APLRaidCycle", true)
         setToggle("APLRaidLoseLimit", 0)
         setToggle("APLGameRaidAuto", false)
