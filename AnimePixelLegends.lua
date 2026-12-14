@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.1 • 14/12"
+local VERSION = "v2.2 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -814,8 +814,9 @@ local function doBestGear()
                 if gid ~= cur then
                     local okW, wk = pcall(Meta.Wearer, d, gid)
                     local wearer = okW and wk or nil
-                    -- ไม่แย่งของจากตัวอื่นในทีม
-                    if not (wearer and inTeam[wearer] and wearer ~= key) then
+                    -- ไม่แย่งของจากตัวอื่นในทีม และไม่สลับของระหว่าง 2 ช่องของตัวเดียวกัน
+                    -- (เดิมจำลองโดยไม่ถอดจากช่องเก่า -> พลังนับซ้ำ -> เกมย้ายของแล้วช่องเก่าว่าง)
+                    if not (wearer and inTeam[wearer]) then
                         local okS, same = pcall(Meta.SameNameSlot, d, key, gid)
                         if not (okS and same and same ~= slot) then
                             local p = powerWithGear(d, key, slot, gid)
@@ -831,7 +832,13 @@ local function doBestGear()
                 if okOf(r) then
                     changed += 1
                     log(("ใส่เกียร์ใหม่ให้ %s ช่อง %d"):format(nameOf(key), slot))
-                    task.wait(0.6) -- รอข้อมูลใหม่จากเซิร์ฟ
+                    -- รอจนข้อมูลจากเซิร์ฟเห็นว่าใส่แล้วจริง ก่อนคิดช่องถัดไป (ไม่งั้นคิดจากข้อมูลเก่า)
+                    local t = os.clock() + 3
+                    repeat
+                        task.wait(0.2)
+                        local nd = data()
+                        local now = nd and nd.equip and nd.equip[key] and nd.equip[key][slot]
+                    until now == bestId or os.clock() > t
                 else
                     stat.gear = "ใส่เกียร์ไม่ได้: " .. msgOf(r, err)
                 end
