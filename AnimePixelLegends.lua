@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.7 • 14/12"
+local VERSION = "v3.8 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1878,7 +1878,11 @@ function X.pets()
             local fv = d.petBag[f]
             local grade = "?"
             pcall(function() grade = Pets.Grade(fv.k, fv.s).id end)
-            if fv.sh ~= nil or (fv.st or 0) > 0 or grade == "S" or fv.lk then
+            -- Pets.Rarities: 1 Rare, 2 Epic, 3 Legendary, 4 Mythic, 5 Secret, 6 Divine
+            -- Mythic ขึ้นไป ห้ามใช้ • Legendary ใช้เกรด A ลงไปได้ • ที่เหลือใช้ได้แค่ต่ำกว่า A (B / C / D)
+            local rar = Pets.Defs and Pets.Defs[fv.k] and Pets.Defs[fv.k].rarity or 99
+            local gradeOk = grade == "B" or grade == "C" or grade == "D" or (rar == 3 and grade == "A")
+            if fv.sh ~= nil or (fv.st or 0) > 0 or fv.lk or rar >= 4 or not gradeOk then
                 skip[f] = true
             else
                 local r = invoke("Pet", "fuse", keep, f)
@@ -2888,7 +2892,7 @@ buildTab("ฟาร์มเสริม", function()
     local sP = Tabs.extra:AddSection("4. ไข่สัตว์เลี้ยง")
     toggle(sP, "APLPetLoop", "▶ ฟักไข่", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
     toggle(sP, "APLPetBeast", "ฟักไข่บีสต์ด้วย", "ไข่จาก Boss Rush", false, function(v) cfg.petBeast = v end)
-    toggle(sP, "APLPetBest", "▶ ใส่สัตว์เลี้ยงดีสุด + รวมตัวซ้ำ", "รวมตัวซ้ำเพิ่มดาวให้ตัวที่ดีสุดของแต่ละชนิด (ไม่ใช้ตัว Shiny / มีดาว / เกรด S / ล็อก) แล้วใส่ตัวที่ดีที่สุด", false, function(v) cfg.petBest = v end)
+    toggle(sP, "APLPetBest", "▶ ใส่สัตว์เลี้ยงดีสุด + รวมตัวซ้ำ", "รวมตัวซ้ำเพิ่มดาวให้ตัวที่ดีสุด • ตัวตีบวก: ต่ำกว่า A (Legendary ใช้ A ได้) • ไม่ใช้ Mythic ขึ้นไป / Shiny / มีดาว / ล็อก • แล้วใส่ตัวที่ดีที่สุด", false, function(v) cfg.petBest = v end)
 
     local sG = Tabs.extra:AddSection("5. กิลด์")
     toggle(sG, "APLGuildLoop", "▶ รับของกิลด์", "เช็คอิน • หีบกิลด์ • เควส/เป้าหมายที่ครบ • เปิดถุงกิลด์", false, function(v) cfg.guildLoop = v end)
