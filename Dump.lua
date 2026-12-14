@@ -459,6 +459,9 @@ end
 local function notify(text)
     print("[Dump] " .. text)
     V3.show(text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Dump", Text = text, Duration = 5 })
+    end)
 end
 local stage = "เริ่ม"
 local function main()
