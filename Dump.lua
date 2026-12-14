@@ -181,7 +181,7 @@ local function readJSON(name)
     local ok, result = pcall(function() return Http:JSONDecode(readfile(name)) end)
     return ok and type(result) == "table" and result or nil
 end
-local function writeJSON(name, value) writefile(name, Http:JSONEncode(value)) end
+local function writeJSON(name, value) pcall(function() writefile(name, Http:JSONEncode(value)) end) end
 local function full(inst)
     local ok, result = pcall(function() return inst:GetFullName() end)
     return ok and result or tostring(inst)
