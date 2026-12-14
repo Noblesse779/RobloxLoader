@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.7 • 14/12"
+local VERSION = "v4.8 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1226,7 +1226,7 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local kt = {
-    on = false, autoStart = false,
+    on = false, autoStart = false, altKaitun = true,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
     crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
@@ -1245,7 +1245,10 @@ end
 --   ยกเว้นปุ่มที่ต้องต่างกันในแต่ละไอดี (เทรด / โหมดตัวหลัก)
 local SHARE = { kt = "APL/kaitun_shared.json", ui = "APL/ui_shared.json" }
 function SHARE.isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true end
-function SHARE.skip(id) return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainNames" end
+function SHARE.skip(id)
+    return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainNames"
+        or id == "APLKaitun" or id == "APLKtAutoStart" -- เปิด/ปิดไก่ตันของตัวหลักไม่ลามไปไอดีรอง (ไอดีรองดู kt.altKaitun แทน)
+end
 function SHARE.read(file)
     local t
     pcall(function()
@@ -1275,7 +1278,7 @@ if SHARE.isMain() then
     if canFile and isfile(KT_FILE) then SHARE.write(SHARE.kt, kt) end -- เปิดตัวหลักทีไร ส่งค่าล่าสุดให้ไอดีอื่น
 else
     for k, v in pairs(SHARE.read(SHARE.kt) or {}) do
-        if k ~= "on" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v; SHARE.usedKt = true end
+        if k ~= "on" and k ~= "autoStart" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v; SHARE.usedKt = true end
     end
 end
 -- ทุกจอบันทึก (รวมจอจาก Roblox Manager) แยกไฟล์ตาม UserId จึงไม่ทับกัน
@@ -2693,6 +2696,7 @@ buildTab("ไก่ตัน", function()
     toggle(sK, "APLKaitun", "⚡ เปิดโหมดไก่ตัน", "เปิดทีเดียว เล่นเองทั้งหมดตามที่ติ๊กไว้ด้านล่าง: ดันด่าน • สุ่ม • จัดทีม • ใส่/อัปเกียร์ • อัปตัว • รับรางวัล • บอสลับ", false, function(v, isReady)
         if v then ktStart(); applyPerf() elseif isReady then ktStop(); applyPerf() end
     end)
+    toggle(sK, "APLKtAltOn", "ไอดีรองเปิดไก่ตันเองเสมอ", "ตั้งที่ตัวหลัก: ไอดีอื่นรันสคริปต์ปุ๊บเริ่มไก่ตันทันที (ตัวหลักไม่ต้องเปิดไก่ตันก็ได้)", kt.altKaitun, function(v) kt.altKaitun = v; ktSave() end)
     toggle(sK, "APLKtAutoStart", "เปิดไก่ตันเองทุกครั้งที่รันสคริปต์", "ใช้คู่กับ autoexec ของตัวรัน: หลุด/เข้าเกมใหม่แล้วไก่ตันทำต่อเอง (บันทึกค่าไว้ในเครื่อง)", kt.autoStart, function(v) kt.autoStart = v; ktSave() end)
 
     local sW = Tabs.kaitun:AddSection("2. สิ่งที่ไก่ตันทำ")
@@ -3293,7 +3297,9 @@ do
 end
 ready = true
 pcall(function() Window:SelectTab(1) end)
-if kt.autoStart then task.delay(3, function() if alive() and not kt.on then setToggle("APLKaitun", true) end end) end
+if kt.autoStart or (kt.altKaitun and not SHARE.isMain()) then
+    task.delay(3, function() if alive() and not kt.on then setToggle("APLKaitun", true) end end)
+end
 pcall(function()
     Fluent:Notify({ Title = "อนิเมะพิกเซลเลเจนด์ " .. VERSION, Content = uiErrors > 0
         and ("โหลดแล้ว แต่มี %d ปุ่มสร้างไม่ได้ ดูแท็บสถานะ"):format(uiErrors)
