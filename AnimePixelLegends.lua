@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.1 • 14/12"
+local VERSION = "v3.2 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -109,7 +109,7 @@ local cfg = {
     claim = { daily = true, bonus = true, offline = true, all = true, group = true },
     tavernLoop = false, tavernSend = false,
     -- ฟาร์มเสริม
-    crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0,
+    crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0, crestPlan = false,
     ramenLoop = false, ramenMeal = nil, ramenCook = true, ramenEat = true,
     petLoop = false, petBeast = false,
     guildLoop = false,
@@ -420,6 +420,7 @@ pcall(function()
                 cfg.raidLoop = false
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
                 stat.raid = ("แพ้ติดกัน %d รอบ -> เลิกลง Raid กลับไปเล่นปกติ"):format(stat.raidLoseStreak)
+                stat.raidGaveUpAt = os.clock()
                 log(stat.raid)
                 stat.raidLoseStreak = 0
                 task.delay(5, function() invoke("Raid", "leave") end)
@@ -1177,6 +1178,7 @@ local kt = {
     on = false, autoStart = false,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
+    crest = true, raidPlan = true,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
 }
@@ -1240,7 +1242,8 @@ local KT_MAP = {
     secret = { "APLSecretAuto" }, rush = { "APLRushLoop" }, elem = { "APLElemLoop" }, wb = { "APLWbLoop" },
     afk = { "APLAfk" },
 }
-local KT_ORDER = { "afk", "claim", "tavern", "secret", "hero", "awaken", "summon", "rush", "elem", "wb", "story" }
+KT_MAP.crest = { "APLCrestLoop" }
+local KT_ORDER = { "afk", "claim", "tavern", "secret", "hero", "awaken", "crest", "summon", "rush", "elem", "wb", "story" }
 local function optVal(id)
     local ok, v = pcall(function() return env.APLFluent.Options[id].Value end)
     return ok and v
@@ -1277,12 +1280,43 @@ local function ktGearPlan()
         if not kt.story and not optVal("APLStoryLoop") then setToggle("APLStoryLoop", true) end
     end
 end
+-- แผน Raid: เตรียมตัวครบ (ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ) -> ลง Raid ระดับตามพลังทีม
+--   แพ้ติดกันจนเลิก (raidLoseLimit) -> อยู่ Infinite (ปิด Story) 30 นาที แล้วลองใหม่
+local function ktRaidPlan()
+    local d = data()
+    if not d then return end
+    local targetsDone = true
+    if cfg.sumTarget then
+        local want, why = SUMT.pick(d)
+        targetsDone = want == nil and tostring(why):find("ครบ") ~= nil
+    end
+    local gearDone = not kt.gearPlan or (ktState.gear or ""):find("ตีบวก") ~= nil
+    local now = os.clock()
+    if (stat.raidGaveUpAt or 0) > 0 and now - stat.raidGaveUpAt < 1800 then
+        ktState.raid = ("แพ้ Raid ติดกัน -> อยู่ Infinite อีก %d นาที"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
+        ktState.infinite = true
+        if optVal("APLRaidLoop") then setToggle("APLRaidLoop", false) end
+        if optVal("APLStoryLoop") then setToggle("APLStoryLoop", false) end
+        return
+    end
+    ktState.infinite = false
+    if targetsDone and gearDone then
+        ktState.raid = "เตรียมตัวครบ -> ลง Raid ระดับตามพลังทีม"
+        cfg.raidAutoDiff = true; cfg.raidLoseLimit = 5
+        if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
+        if not optVal("APLRaidLoop") then setToggle("APLRaidLoop", true) end
+    else
+        ktState.raid = "ยังเตรียมตัวไม่ครบ (" .. (targetsDone and "" or "ตัวเป้าหมาย ") .. (gearDone and "" or "เกียร์ทอง") .. ")"
+    end
+end
 local function ktApply(first)
     if kt.gearPlan then pcall(ktGearPlan) end
+    cfg.crestPlan = kt.crest == true
     for _, k in ipairs(KT_ORDER) do
         for _, id in ipairs(KT_MAP[k]) do
             local want = kt[k] == true
             if id == "APLGearUp" and kt.gearPlan then want = optVal(id) end
+            if id == "APLStoryLoop" and ktState.infinite then want = false end
             if id == "APLSumLoop" then want = want and ktCanSummon() end
             if optVal(id) ~= want and (first or want) then setToggle(id, want) end
         end
@@ -1290,6 +1324,7 @@ local function ktApply(first)
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
     local raidWant = kt.raidFarm and farming()
     if optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
+    if kt.raidPlan then pcall(ktRaidPlan) end
 end
 local function ktStart()
     kt.on = true
@@ -1310,6 +1345,8 @@ local function ktStop()
     setToggle("APLRaidLoop", false)
     setToggle("APLGearBreak", false)
     cfg.gearMinRarity = 1
+    cfg.crestPlan = false
+    ktState.infinite = false
     stopGameAuto("ปิดไก่ตัน")
     ktState.doing = "ปิดอยู่"
     log("ปิดโหมดไก่ตัน")
@@ -1560,9 +1597,21 @@ local function doCrest()
     if not (d and Crests) then stat.crest = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
     local cost = Crests.RollCost or 1
     local rolls, got = 0, 0
-    for _, key in ipairs(crestTargets(d)) do
+    -- แผนไก่ตัน: ทีมเรียงพลังสูงก่อน • รอบ 1 ทุกตัวให้ได้ Epic (2) • รอบ 2 token เหลือ -> ตัวแรงสุดก่อน หา Mythic (4)
+    --   (Crests.Rarities: 1 Common, 2 Epic, 3 Legendary, 4 Mythic, 5 Secret = ได้จาก pity เท่านั้น)
+    local plan = {}
+    if cfg.crestPlan then
+        local team = table.clone(d.team or {})
+        table.sort(team, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+        for _, k in ipairs(team) do table.insert(plan, { k, 2 }) end
+        for _, k in ipairs(team) do table.insert(plan, { k, 4 }) end
+    else
+        for _, k in ipairs(crestTargets(d)) do table.insert(plan, { k, cfg.crestRarity }) end
+    end
+    for _, step in ipairs(plan) do
+        local key, want = step[1], step[2]
         if not (alive() and cfg.crestLoop) then break end
-        if crestRarityOf(Crests.Of(d, key)) < cfg.crestRarity then
+        if crestRarityOf(Crests.Of(data() or d, key)) < want then
             while alive() and cfg.crestLoop do
                 d = data()
                 local tok = d and tonumber(d.crestTokens) or 0
@@ -1570,7 +1619,7 @@ local function doCrest()
                     stat.crest = ("Crest token เหลือ %d (เก็บไว้ %d) • สุ่ม %d ครั้ง ได้ %d ตัว"):format(tok, cfg.crestKeep, rolls, got)
                     return
                 end
-                local r, err = invoke("Crest", "auto", { key, cfg.crestRarity })
+                local r, err = invoke("Crest", "auto", { key, want })
                 local res = okOf(r) and r.res
                 if not res then stat.crest = "หยุด: " .. msgOf(r, err); return end
                 rolls += 1
@@ -2258,6 +2307,8 @@ buildTab("ไก่ตัน", function()
     sub("APLKtElem", "elem", "Elem Rush", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน")
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
+    sub("APLKtCrest", "crest", "สุ่ม Crest ให้ทีม", "ทุกตัวในทีมได้ Epic ก่อน (ตัวแรงสุดก่อน) token เหลือ -> ตัวแรงสุดหา Mythic • ทำเบื้องหลัง ไม่ต้องเปิดหน้า Crest")
+    sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ -> Raid ระดับตามพลังทีม • แพ้ติด 5 รอบ -> อยู่ Infinite 30 นาที")
     sub("APLKtGear", "gearPlan", "แผนเกียร์ทอง", "เกียร์ทีมยังไม่ใช่ Legendary ครบ -> ฟาร์ม Story ไม่ตีบวก • ครบแล้ว -> ตีบวกเฉพาะเกียร์ทองถึง +10 (กินชิ้นซ้ำเกรดต่ำกว่า A)")
 
     local sC = Tabs.kaitun:AddSection("3. ตั้งค่าไก่ตัน")
@@ -2771,7 +2822,7 @@ task.spawn(function()
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
-        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "")):format(
+        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
             kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
