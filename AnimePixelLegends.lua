@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.9 • 14/12"
+local VERSION = "v5.0 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1091,7 +1091,7 @@ local function doGearBreak()
                     -- เกรด A = Quality >= 0.7 (Equip.Grades)  ->  "ต่ำกว่า A" คือ B / C / D
                     local okA = not cfg.gearBreakBelowA or cq < 0.7
                     local okWorse = not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))
-                    if c and okA and okWorse then pick = cid; break end
+                    if c and okA and okWorse and cq < 0.999 then pick = cid; break end -- เกรด X ไม่เอาไปกินเด็ดขาด
                 end
                 if not pick then break end
                 local r, err = invoke("Gear", "limit", gid, { pick })
@@ -1926,7 +1926,8 @@ function X.salvage()
         local q = 0
         pcall(function() q = Equip.Quality(g) end)
         if not worn and not g.lk and not keepType[g.t] and not (d.smithPending and d.smithPending.id == gid)
-            and (tonumber(g.r) or 0) < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7) then
+            and (tonumber(g.r) or 0) < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7)
+            and q < 0.999 then -- เกรด X (100%) ไม่ย่อยเด็ดขาด ไม่ว่าจะตั้งอะไร
             table.insert(ids, gid)
             if #ids >= 50 then break end
         end
@@ -3117,7 +3118,7 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearUp", "▶ ตีบวก +1 ถึง +5 (ใช้แร่)", "เฉพาะเกียร์ที่ทีมใส่ • ไม่ใช้เกียร์ชิ้นอื่นเลย", false, function(v) cfg.gearUp = v end)
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
-    toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S เก็บไว้)", true, function(v) cfg.gearBreakBelowA = v end)
+    toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
@@ -3183,7 +3184,7 @@ buildTab("ฟาร์มเสริม", function()
     dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
         cfg.salvageBelow = ({ Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 })[v] or 4
     end)
-    toggle(sV, "APLSalvageKeepA", "เก็บชิ้นเกรด A / S ไว้", "ถึงจะต่ำกว่าระดับที่ตั้งก็ไม่ย่อย", true, function(v) cfg.salvageKeepA = v end)
+    toggle(sV, "APLSalvageKeepA", "เก็บชิ้นเกรด A / S / X ไว้", "ถึงจะต่ำกว่าระดับที่ตั้งก็ไม่ย่อย • เกรด X ไม่ย่อยเด็ดขาดแม้ปิดอันนี้", true, function(v) cfg.salvageKeepA = v end)
     button(sV, "ย่อยเกียร์ขยะตอนนี้", nil, function() X.salvage() end)
 
     local sS = Tabs.extra:AddSection("6. ร้านเหรียญ (กิลด์ / อารีน่า)")
