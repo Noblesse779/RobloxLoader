@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.4 • 14/12"
+local VERSION = "v3.5 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -2631,6 +2631,12 @@ buildTab("รางวัล", function()
     -- โค้ด: เกมไม่ส่งรายการโค้ดให้ฝั่งเรา (มีแค่หน้าแอดมิน) -> ใส่เองครั้งเดียว สคริปต์จำไว้ในไฟล์ (kt.codes) แล้วแลกให้เรื่อยๆ
     local sCode = Tabs.reward:AddSection("3. แลกโค้ด")
     stat.codeDone = stat.codeDone or {}
+    -- โค้ดจากดิสคอร์ดเกม (8/12/2569) เติมให้เองถ้ายังไม่มีในรายการ (ต้องมีเลเวลตามที่บอก)
+    for _, c in ipairs({ "50KCCU", "100KCCU", "150KCCU", "200KCCU", "310KCCU" }) do
+        if not (" " .. tostring(kt.codes):upper():gsub("[,%s]+", " ") .. " "):find(" " .. c .. " ", 1, true) then
+            kt.codes = (tostring(kt.codes) == "" and "" or (kt.codes .. " ")) .. c
+        end
+    end
     local function redeemAll(force)
         local res, tried = {}, 0
         for code in tostring(kt.codes):gmatch("[^,%s]+") do
@@ -2641,7 +2647,9 @@ buildTab("รางวัล", function()
                 local msg = msgOf(r, err)
                 table.insert(res, code .. ": " .. msg)
                 -- แลกแล้ว / ใช้ไม่ได้ / หมดอายุ -> ไม่ลองซ้ำ (เน็ตหลุด / ไม่มีคำตอบ -> ลองใหม่รอบหน้า)
-                if okOf(r) or (type(r) == "table" and r.msg) then stat.codeDone[key] = true end
+                -- เลเวลยังไม่ถึง -> ลองใหม่รอบหน้า (เก่งขึ้นแล้วจะได้)
+                local needLevel = type(r) == "table" and tostring(r.msg or ""):upper():find("LEVEL") ~= nil
+                if okOf(r) or (type(r) == "table" and r.msg and not needLevel) then stat.codeDone[key] = true end
                 task.wait(0.8)
             end
         end
