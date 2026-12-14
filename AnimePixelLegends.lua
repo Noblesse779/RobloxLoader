@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.4 • 14/12"
+local VERSION = "v4.5 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -350,6 +350,7 @@ task.spawn(function()
                 if win and win.Visible and os.clock() - last > 2 then
                     last = os.clock()
                     local r, err = invoke("Rush", "continue")
+                    if okOf(r) then stat.rushCont = (stat.rushCont or 0) + 1 end
                     stat.rush = "ชนะบอส -> ไปตัวต่อไป: " .. msgOf(r, err)
                 end
             end)
@@ -1979,39 +1980,147 @@ function X.guildBoss()
     stat.guildBoss = ("ตีบอสกิลด์ (เหลือ %d ครั้ง): %s"):format(math.max(0, (tonumber(b.tries) or 1) - 1), msgOf(r, e))
     if okOf(r) then lock("บอสกิลด์", 90) end
 end
--- แจ้งเตือน Discord: ส่งสถานะจอนี้ไปที่ Webhook (ใช้ request ของตัวรัน)
-function X.webhook(test)
+-- แจ้งเตือน Discord: ส่งรายงานจอนี้ไปที่ Webhook (ใช้ request ของตัวรัน)
+--   ลิงก์ Webhook เก็บแยกไว้ที่ APL/webhook.txt ด้วย -> ใส่ที่ตัวหลักครั้งเดียว ทุกจอ (รวมจอจาก Roblox Manager) ใช้ลิงก์เดียวกัน
+X.wh = { base = nil, last = nil, startAt = os.clock() }
+function X.whUrl()
     local url = tostring(kt.webhook or "")
-    if not url:match("^https://discord%.com/api/webhooks/") and not url:match("^https://discordapp%.com/api/webhooks/") then
-        stat.webhook = "ยังไม่ได้ใส่ลิงก์ Webhook ของ Discord"; return
+    if url == "" then
+        pcall(function() if isfile and isfile("APL/webhook.txt") then url = tostring(readfile("APL/webhook.txt")) end end)
     end
+    url = url:gsub("%s", "")
+    if url:match("^https://discord%.com/api/webhooks/") or url:match("^https://discordapp%.com/api/webhooks/") then return url end
+    return nil
+end
+function X.whSnap(d)
+    local sn = { gems = tonumber(d.gems) or 0, level = tonumber(d.level) or 0, xp = tonumber(d.xp) or 0, power = 0,
+        owned = {}, gear = 0, gearR = {}, pets = 0, scrolls = 0, at = os.clock() }
+    pcall(function() sn.power = Meta.TeamPower(d) end)
+    for k, v in pairs(d.owned or {}) do sn.owned[k] = tonumber(v) or 1 end
+    for _, g in pairs(d.gear or {}) do
+        sn.gear += 1
+        local r = tonumber(type(g) == "table" and g.r) or 0
+        sn.gearR[r] = (sn.gearR[r] or 0) + 1
+    end
+    for _ in pairs(d.petBag or {}) do sn.pets += 1 end
+    for _, c in pairs(d.scrolls or {}) do sn.scrolls += tonumber(c) or 0 end
+    return sn
+end
+task.spawn(function()
+    for _ = 1, 60 do
+        local d = data()
+        if d then X.wh.base = X.whSnap(d); X.wh.last = X.wh.base; return end
+        task.wait(2)
+    end
+end)
+function X.webhook(test, alert)
+    local url = X.whUrl()
+    if not url then stat.webhook = "ยังไม่ได้ใส่ลิงก์ Webhook ของ Discord"; return end
     local req = (typeof(request) == "function" and request) or (typeof(http_request) == "function" and http_request)
         or (typeof(syn) == "table" and syn.request) or nil
     if not req then stat.webhook = "ตัวรันนี้ส่งข้อมูลออกไม่ได้ (ไม่มี request)"; return end
-    local d = data() or {}
-    local tp = 0
-    pcall(function() tp = raidTeamPower(d) end)
-    local lines = {
-        ("**%s** (@%s)%s"):format(LocalPlayer.DisplayName, LocalPlayer.Name, test and "  • ทดสอบ" or ""),
-        ("เลเวล %s • พลังทีม %s • เพชร %s"):format(tostring(d.level or d.lv or "-"), fmt and fmt(tp) or tostring(tp), fmt and fmt(tonumber(d.gems) or 0) or tostring(d.gems)),
-        "ไก่ตัน: " .. (kt.on and ("ทำงาน • " .. tostring(ktState.doing)) or "ปิด"),
-        "Raid: " .. tostring(stat.raid) .. (" (รอบ %d ชนะ %d)"):format(stat.raidRuns or 0, stat.raidWin or 0),
-    }
-    if ktState.gear then table.insert(lines, ktState.gear) end
-    if ktState.raid then table.insert(lines, ktState.raid) end
-    if cfg.sumTarget then pcall(function() local _, why = SUMT.pick(d); table.insert(lines, "สุ่มตัว: " .. tostring(why)) end) end
+    local d = data()
+    local function sg(n) n = tonumber(n) or 0; return (n >= 0 and "+" or "") .. fmt(n) end
+    local desc, fields, color = {}, {}, 0x22C55E
+    local function field(name, value) table.insert(fields, { name = name, value = (value ~= "" and value) or "-", inline = false }) end
+
+    local up = os.clock() - X.wh.startAt
+    if alert then
+        color = 0xEF4444
+        table.insert(desc, "🔴 **" .. alert .. "**")
+    elseif kt.on then
+        table.insert(desc, "🟢 **ไก่ตันทำงานอยู่** • " .. tostring(ktState.doing))
+    else
+        color = 0xF59E0B
+        table.insert(desc, "🟡 สคริปต์ทำงานอยู่ (ไก่ตันปิด)")
+    end
+    table.insert(desc, ("⏱ รันมาแล้ว %s • อยู่ที่: %s"):format(fmtTime(up), tostring(busyWhere() or "หน้าหลัก / Infinite")))
+
+    if d then
+        local now, base, last = X.whSnap(d), X.wh.base, X.wh.last
+        base = base or now; last = last or now
+        local hrs = math.max(up / 3600, 1 / 60)
+        field("💎 เพชร", ("%s\nตั้งแต่เริ่ม %s (≈%s/ชม.) • รอบนี้ %s"):format(fmt(now.gems), sg(now.gems - base.gems),
+            fmt(math.floor((now.gems - base.gems) / hrs)), sg(now.gems - last.gems)))
+        field("⭐ เลเวล / พลังทีม", ("เลเวล %d (%s) • XP %s\nพลังทีม %s (%s)"):format(now.level, sg(now.level - base.level),
+            fmt(now.xp), fmt(now.power), sg(now.power - base.power)))
+        -- ของใหม่ตั้งแต่รายงานที่แล้ว
+        local newUnits = {}
+        for k, c in pairs(now.owned) do
+            local before = last.owned[k] or 0
+            if c > before then table.insert(newUnits, nameOf(k) .. (before == 0 and " (ใหม่)" or (" ★%d"):format(c))) end
+        end
+        local gearNew = {}
+        for r, c in pairs(now.gearR) do
+            local diff = c - (last.gearR[r] or 0)
+            if diff > 0 then table.insert(gearNew, ("R%d +%d"):format(r, diff)) end
+        end
+        table.sort(gearNew)
+        local got = {}
+        if #newUnits > 0 then table.insert(got, "ตัวละคร: " .. table.concat(newUnits, ", ")) end
+        table.insert(got, ("เกียร์: %d ชิ้น (%s)%s"):format(now.gear, sg(now.gear - last.gear), #gearNew > 0 and (" • ได้ " .. table.concat(gearNew, " ")) or ""))
+        table.insert(got, ("สัตว์เลี้ยง: %d (%s) • ม้วน XP: %s (%s)"):format(now.pets, sg(now.pets - last.pets), fmt(now.scrolls), sg(now.scrolls - last.scrolls)))
+        local units = 0
+        for _ in pairs(now.owned) do units += 1 end
+        table.insert(got, ("ตัวละครทั้งหมด %d ตัว (%s ตั้งแต่เริ่ม)"):format(units, sg(units - (function() local n = 0 for _ in pairs(base.owned) do n += 1 end return n end)())))
+        field("🎁 ได้อะไรบ้าง (ตั้งแต่รายงานที่แล้ว)", table.concat(got, "\n"))
+        -- ความคืบหน้า Story
+        pcall(function()
+            local dd, n = Story.Continue(d)
+            if n then field("📖 Story", ("ถึง %s %s (%d/%d)"):format(diffName(dd), stageCode(n), n, tonumber(Story.Count) or 0)) end
+        end)
+        -- ไม่มีอะไรขยับเลยตั้งแต่รอบที่แล้ว = อาจค้าง
+        if not test and not alert and last ~= base and now.gems == last.gems and now.xp == last.xp and now.level == last.level
+            and now.gear == last.gear and stat.rolls == (X.wh.lastRolls or stat.rolls) then
+            color = 0xF59E0B
+            table.insert(desc, "⚠ **ไม่มีอะไรเปลี่ยนเลยตั้งแต่รายงานที่แล้ว** อาจค้างอยู่ ลองเช็คจอนี้")
+        end
+        if not test then X.wh.last = now; X.wh.lastRolls = stat.rolls end
+    else
+        table.insert(desc, "⚠ ยังอ่านข้อมูลผู้เล่นไม่ได้")
+    end
+
+    local loseRaid = math.max(0, (stat.raidRuns or 0) - (stat.raidWin or 0))
+    field("⚔️ ชนะ / แพ้", table.concat({
+        ("Story: ชนะ %d • แพ้ %d (เล่น %d รอบ)"):format(stat.storyWin or 0, stat.storyLose or 0, stat.storyRuns or 0),
+        ("Raid: ชนะ %d • แพ้ %d (แพ้ติด %d)"):format(stat.raidWin or 0, loseRaid, stat.raidLoseStreak or 0),
+        ("Boss Rush: ผ่านบอส %d ตัว • บอสลับ: สู้ %d / เจอ %d"):format(stat.rushCont or 0, stat.secretFought or 0, stat.secretSeen or 0),
+    }, "\n"))
+    field("📋 สถานะล่าสุด", table.concat({
+        "Raid: " .. tostring(stat.raid), "Rush: " .. tostring(stat.rush), "สุ่ม: " .. tostring(stat.summon) .. (" (สุ่มไป %d ครั้ง)"):format(stat.rolls or 0),
+        "เกียร์: " .. tostring(ktState.gear or stat.gear), "รางวัล: รับไป " .. tostring(stat.claims or 0) .. " ครั้ง",
+    }, "\n"))
+    if ktState.raid then field("🗺 แผน Raid", tostring(ktState.raid)) end
+    if cfg.sumTarget and d then pcall(function() local _, why = SUMT.pick(d); field("🎯 ตัวเป้าหมาย", tostring(why)) end) end
+
+    for _, f in ipairs(fields) do if #f.value > 1000 then f.value = f.value:sub(1, 1000) .. "…" end end
+    local body = { username = "APL", embeds = { {
+        title = ("%s (@%s)%s"):format(tostring(LocalPlayer.DisplayName), tostring(LocalPlayer.Name), test and " • ทดสอบ" or ""),
+        description = table.concat(desc, "\n"), color = color, fields = fields,
+        footer = { text = "Anime Pixel Legends " .. VERSION .. " • " .. os.date("%d/%m %H:%M") },
+    } } }
     local ok, res = pcall(req, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" },
-        Body = HttpService:JSONEncode({ username = "APL", content = table.concat(lines, "\n") }) })
+        Body = HttpService:JSONEncode(body) })
     local code = ok and type(res) == "table" and (res.StatusCode or res.Status) or nil
     stat.webhook = ok and ("%s ส่งแล้ว (%s)"):format(os.date("%H:%M"), tostring(code or "?")) or ("ส่งไม่ได้: " .. tostring(res))
 end
 task.spawn(function()
     task.wait(30)
+    if X.whUrl() and (kt.webhookOn or env.RM_LOADER_RUNNING) then pcall(X.webhook, false) end -- รายงานแรกตอนเริ่ม = รู้ว่าจอนี้รันติด
     while alive() do
-        if kt.webhookOn then pcall(X.webhook, false) end
         task.wait(math.max(5, tonumber(kt.webhookEvery) or 30) * 60)
+        if kt.webhookOn or (env.RM_LOADER_RUNNING and X.whUrl()) then pcall(X.webhook, false) end
     end
 end)
+-- หลุดจากเกม / โดนเตะ -> แจ้งทันที
+pcall(function()
+    game:GetService("GuiService").ErrorMessageChanged:Connect(function(msg)
+        if not alive() or X.wh.kicked or tostring(msg) == "" then return end
+        X.wh.kicked = true
+        if kt.webhookOn or (env.RM_LOADER_RUNNING and X.whUrl()) then pcall(X.webhook, false, "หลุดจากเกม: " .. tostring(msg)) end
+    end)
+end)
+
 
 task.spawn(function()
     local nextRun = {}
@@ -3092,9 +3201,20 @@ buildTab("ตั้งค่า", function()
     local sD = Tabs.misc:AddSection("2. แจ้งเตือน Discord")
     safe("Webhook", function()
         sD:AddInput("APLWebhook", { Title = "ลิงก์ Webhook", Description = "ช่องใน Discord > ตั้งค่า > Integrations > Webhooks > Copy URL", Default = kt.webhook, Finished = true })
-            :OnChanged(function(v) if v ~= kt.webhook then kt.webhook = v; ktSave() end end)
+            :OnChanged(function(v)
+                if v ~= kt.webhook then
+                    kt.webhook = v; ktSave()
+                    -- เก็บลิงก์ไว้ให้ทุกจอใช้ร่วมกัน (เฉพาะตอนรันเองบนตัวหลัก)
+                    if not env.RM_LOADER_RUNNING and tostring(v):find("/api/webhooks/") then
+                        pcall(function()
+                            if makefolder and not (isfolder and isfolder("APL")) then makefolder("APL") end
+                            writefile("APL/webhook.txt", tostring(v))
+                        end)
+                    end
+                end
+            end)
     end)
-    toggle(sD, "APLWebhookOn", "▶ ส่งสถานะเข้า Discord", "เลเวล • พลังทีม • เพชร • ไก่ตัน • Raid • เกียร์ทอง • ตัวเป้าหมาย", kt.webhookOn, function(v) kt.webhookOn = v; ktSave() end)
+    toggle(sD, "APLWebhookOn", "▶ ส่งสถานะเข้า Discord", "ทำงานอยู่ไหม • เพชร/เลเวล/พลังที่ได้ • ของที่ได้ • ชนะ/แพ้ • แจ้งทันทีถ้าหลุด • จอจาก Roblox Manager ส่งเองถ้ามีลิงก์", kt.webhookOn, function(v) kt.webhookOn = v; ktSave() end)
     slider(sD, "APLWebhookEvery", "ส่งทุกกี่นาที", "", kt.webhookEvery, 5, 180, 0, function(v) kt.webhookEvery = v; ktSave() end)
     button(sD, "ส่งทดสอบตอนนี้", nil, function() X.webhook(true) end)
 
