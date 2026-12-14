@@ -471,7 +471,7 @@ if typeof(writefile) ~= "function" then
 end
 assert(LocalPlayer, "Run this on the client after the player has loaded")
 ensureFolder("GameDump")
-local ROOT = "GameDump/" .. tostring(game.PlaceId)
+local ROOT = "GameDump/" .. tostring(game.PlaceId) .. "_" .. os.date("%m%d_%H%M")
 ensureFolder(ROOT)
 V3.init()
 
