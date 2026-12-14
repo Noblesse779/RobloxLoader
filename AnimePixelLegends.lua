@@ -101,7 +101,7 @@ local cfg = {
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
-    claim = { daily = true, bonus = true, offline = true, all = true, group = false },
+    claim = { daily = true, bonus = true, offline = true, all = true, group = true },
     tavernLoop = false, tavernSend = false,
     -- ฟาร์มเสริม
     crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0,
@@ -1700,12 +1700,15 @@ env.APLFluent = Fluent
 local Window = Fluent:CreateWindow({
     Title = "Anime Pixel Legends",
     SubTitle = "ไก่ตัน • ตั้งค่าได้ทุกอย่าง",
-    TabWidth = 150,
-    Size = UDim2.fromOffset(620, 480),
+    TabWidth = 160,
+    Size = UDim2.fromOffset(680, 520),
     Acrylic = false,
     Theme = kt.theme,
     MinimizeKey = Enum.KeyCode.H,
 })
+
+-- ปิดความโปร่งใสของหน้าต่าง ตัวหนังสือจะชัดขึ้น (ฉากเกมไม่ทะลุมา)
+pcall(function() Fluent:ToggleTransparency(false) end)
 
 local ready = false -- กันไม่ให้ค่าเริ่มต้นของหน้าต่างไปเปลี่ยนค่าในเกมตอนเปิด
 local uiErrors = 0
@@ -1768,15 +1771,15 @@ end
 
 local Tabs = {
     kaitun = tab("ไก่ตัน", "zap"),
-    story = tab("Story", "map"),
-    raid = tab("Raid / บอส", "swords"),
-    summon = tab("สุ่ม", "star"),
+    story = tab("ด่าน Story", "map"),
+    raid = tab("บอส / Raid", "swords"),
+    hero = tab("ตัวละคร", "user"),
+    summon = tab("สุ่มตัว", "star"),
     reward = tab("รางวัล", "gift"),
-    hero = tab("ตัวละคร / เกียร์", "user"),
     extra = tab("ฟาร์มเสริม", "package"),
     trade = tab("เทรด", "repeat"),
-    misc = tab("อื่นๆ", "settings"),
-    status = tab("สถานะ", "list"),
+    misc = tab("ตั้งค่า", "settings"),
+    status = tab("สถานะ", "activity"),
 }
 
 -- ตัวช่วยกลาง (ใช้หลายแท็บ)
@@ -1803,14 +1806,18 @@ end
 
 ------------------------------------------------ ไก่ตัน
 buildTab("ไก่ตัน", function()
+    local howPara = para(Tabs.kaitun, "วิธีใช้")
+    if howPara then pcall(function()
+        howPara:SetDesc("▶ = เปิดแล้วสคริปต์ทำให้เองเรื่อยๆ\nเกม: = เปิด/ปิดระบบออโต้ที่มีในเกมเอง\nปุ่ม ...ตอนนี้ = ทำครั้งเดียวทันที\nแท็บสถานะ = ดูว่าแต่ละอย่างทำอะไรอยู่ • กด H ซ่อน/โชว์หน้าต่าง")
+    end) end
     ktPara = para(Tabs.kaitun, "สถานะไก่ตัน")
-    local sK = Tabs.kaitun:AddSection("▶ โหมดไก่ตัน")
+    local sK = Tabs.kaitun:AddSection("1. เปิดไก่ตัน")
     toggle(sK, "APLKaitun", "⚡ เปิดโหมดไก่ตัน", "เปิดทีเดียว เล่นเองทั้งหมดตามที่ติ๊กไว้ด้านล่าง: ดันด่าน • สุ่ม • จัดทีม • ใส่/อัปเกียร์ • อัปตัว • รับรางวัล • บอสลับ", false, function(v, isReady)
         if v then ktStart(); applyPerf() elseif isReady then ktStop(); applyPerf() end
     end)
     toggle(sK, "APLKtAutoStart", "เปิดไก่ตันเองทุกครั้งที่รันสคริปต์", "ใช้คู่กับ autoexec ของตัวรัน: หลุด/เข้าเกมใหม่แล้วไก่ตันทำต่อเอง (บันทึกค่าไว้ในเครื่อง)", kt.autoStart, function(v) kt.autoStart = v; ktSave() end)
 
-    local sW = Tabs.kaitun:AddSection("เลือกสิ่งที่ไก่ตันทำ")
+    local sW = Tabs.kaitun:AddSection("2. สิ่งที่ไก่ตันทำ")
     local function sub(id, key, title, desc)
         toggle(sW, id, title, desc, kt[key], function(v)
             kt[key] = v; ktSave()
@@ -1829,7 +1836,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
 
-    local sC = Tabs.kaitun:AddSection("ตั้งค่าไก่ตัน")
+    local sC = Tabs.kaitun:AddSection("3. ตั้งค่าไก่ตัน")
     input(sC, "APLKtSumKeep", "เก็บเพชรไว้อย่างน้อย", "สุ่มเฉพาะเพชรที่เกินจากนี้", tostring(kt.sumKeep), true, function(v)
         kt.sumKeep = tonumber(v) or 0; ktSave(); if kt.on then cfg.sumKeep = kt.sumKeep; setToggle("APLSumKeep", tostring(kt.sumKeep)) end
     end)
@@ -1837,7 +1844,7 @@ buildTab("ไก่ตัน", function()
     slider(sC, "APLKtFarm", "ฟาร์มด่านก่อนหน้ากี่นาที", "แล้วกลับไปดันด่านใหม่", kt.farmMin, 1, 60, 0, function(v) kt.farmMin = v; ktSave() end)
     toggle(sC, "APLKtRaid", "ช่วงฟาร์มให้ลง Raid ด้วย", "ใช้บอส/ระดับจากแท็บ Raid", kt.raidFarm, function(v) kt.raidFarm = v; ktSave() end)
 
-    local sH = Tabs.kaitun:AddSection("หน้าจอ / ประหยัดเครื่อง")
+    local sH = Tabs.kaitun:AddSection("4. หน้าจอ / ประหยัดเครื่อง")
     toggle(sH, "APLKtHud", "โชว์หน้าจอสถานะไก่ตัน (HUD)", "RightCtrl = ซ่อน/โชว์ • ลากหัวการ์ดเพื่อย้าย", kt.hud, function(v) kt.hud = v; hud.hidden = false; ktSave() end)
     toggle(sH, "APLKtBlack", "จอดำหลัง HUD", "บังฉากเกมตอนไก่ตันทำงาน", kt.blackScreen, function(v) kt.blackScreen = v; ktSave() end)
     toggle(sH, "APLKt3d", "ปิดการเรนเดอร์ 3D ตอนไก่ตัน", "ลดการใช้ CPU/GPU มาก (เหมาะเปิดหลายจอ)", kt.no3d, function(v) kt.no3d = v; ktSave(); applyPerf() end)
@@ -1853,9 +1860,9 @@ buildTab("ไก่ตัน", function()
     end)
 end)
 ------------------------------------------------ Story
-buildTab("Story", function()
-    storyPara = para(Tabs.story, "สถานะ Story")
-    local sS = Tabs.story:AddSection("เลือกด่าน")
+buildTab("ด่าน Story", function()
+    storyPara = para(Tabs.story, "สถานะด่าน")
+    local sS = Tabs.story:AddSection("1. เลือกด่าน")
     local diffNames, chapterNames = {}, {}
     if Story and Story.Diffs then for i, d in ipairs(Story.Diffs) do diffNames[i] = d.name or tostring(i) end end
     if Story and Story.Chapters then
@@ -1893,8 +1900,8 @@ buildTab("Story", function()
             cfg.storyMode = v; storyTarget = nil
         end)
 
-    local sS2 = Tabs.story:AddSection("การวนลูป")
-    toggle(sS2, "APLStoryLoop", "▶ วนเล่น Story", "ว่างเมื่อไหร่ลงด่านตามที่เลือกให้ (สคริปต์คุมเอง ปิดออโต้ของเกมด้านล่างไว้จะไม่ซ้อนกัน)", false, function(v)
+    local sS2 = Tabs.story:AddSection("2. เล่นวน")
+    toggle(sS2, "APLStoryLoop", "▶ เล่น Story วน", "ว่างเมื่อไหร่ลงด่านตามที่เลือกให้ (สคริปต์คุมเอง ปิดออโต้ของเกมด้านล่างไว้จะไม่ซ้อนกัน)", false, function(v)
         cfg.storyLoop = v
         if v then storyTarget = nil; stat.storyRuns = 0 end
     end)
@@ -1906,8 +1913,8 @@ buildTab("Story", function()
         local r, err = invoke("Story", "leave"); stat.story = "ออกจากด่าน: " .. msgOf(r, err)
     end)
 
-    local sS3 = Tabs.story:AddSection("ออโต้ของเกมเอง")
-    dropdown(sS3, "APLGameStoryAuto", "ออโต้ Story ของเกม", "ปุ่ม AUTO ในหน้าผลของเกม (เปลี่ยนค่าในเกมเมื่อเลือกเท่านั้น)",
+    local sS3 = Tabs.story:AddSection("3. ระบบออโต้ของเกม")
+    dropdown(sS3, "APLGameStoryAuto", "เกม: AUTO Story", "ปุ่ม AUTO ในหน้าผลของเกม (เปลี่ยนค่าในเกมเมื่อเลือกเท่านั้น)",
         { "ไม่เปลี่ยน", "ปิด", "NEXT (ไปด่านต่อ)", "REPEAT (ซ้ำด่านเดิม)" }, 1, function(v)
             if not ready or v == "ไม่เปลี่ยน" then return end
             local val = (v == "NEXT (ไปด่านต่อ)" and true) or (v == "REPEAT (ซ้ำด่านเดิม)" and "repeat") or false
@@ -1915,7 +1922,7 @@ buildTab("Story", function()
             fire("Setting", "storyAuto", val)
             log("ตั้งออโต้ Story ของเกม = " .. tostring(val))
         end)
-    toggle(sS3, "APLAutoBattle", "สู้อัตโนมัติ (ปุ่ม AUTO ตอนสู้)", "ใช้กับทุกโหมด", false, function(v, isReady)
+    toggle(sS3, "APLAutoBattle", "เกม: สู้อัตโนมัติ (ปุ่ม AUTO ตอนสู้)", "ใช้กับทุกโหมด", false, function(v, isReady)
         if not isReady then return end
         local d = data(); if d then d.auto = v end
         fire("Setting", "auto", v)
@@ -1923,9 +1930,9 @@ buildTab("Story", function()
 
 end)
 ------------------------------------------------ Raid / บอส
-buildTab("Raid / บอส", function()
-    raidPara = para(Tabs.raid, "สถานะ")
-    local sR = Tabs.raid:AddSection("Raid")
+buildTab("บอส / Raid", function()
+    raidPara = para(Tabs.raid, "สถานะบอส")
+    local sR = Tabs.raid:AddSection("1. Raid")
     local raidKeys, raidNames = {}, {}
     if Raid and Raid.List then
         for i, k in ipairs(Raid.List) do
@@ -1943,7 +1950,7 @@ buildTab("Raid / บอส", function()
     if #raidDiffNames > 0 then
         dropdown(sR, "APLRaidDiff", "ระดับ", nil, raidDiffNames, 1, function(v) cfg.raidDiff = indexIn(raidDiffNames, v) end)
     end
-    toggle(sR, "APLRaidLoop", "▶ วนเล่น Raid (เล่นคนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
+    toggle(sR, "APLRaidLoop", "▶ เล่น Raid วน (คนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
         cfg.raidLoop = v; if v then stat.raidRuns = 0 end
     end)
     toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
@@ -1954,13 +1961,13 @@ buildTab("Raid / บอส", function()
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
     button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
     button(sR, "ออกจากห้อง Raid", nil, function() local r, e = invoke("Raid", "leave"); stat.raid = "ออก: " .. msgOf(r, e) end)
-    toggle(sR, "APLGameRaidAuto", "AUTO RAID ของเกม", "ให้เกมลงซ้ำเองเมื่อเป็นหัวปาร์ตี้", false, function(v, isReady)
+    toggle(sR, "APLGameRaidAuto", "เกม: AUTO RAID", "ให้เกมลงซ้ำเองเมื่อเป็นหัวปาร์ตี้", false, function(v, isReady)
         if not isReady then return end
         local d = data(); if d then d.raidAuto = v end
         fire("Setting", "raidAuto", v)
     end)
 
-    local sB = Tabs.raid:AddSection("Boss Rush (คูลดาวน์ 1 ชม.)")
+    local sB = Tabs.raid:AddSection("2. Boss Rush (คูลดาวน์ 1 ชม.)")
     local rushNames, rushIds = {}, {}
     if BossRush and BossRush.Rushes then
         for i, r in ipairs(BossRush.Rushes) do rushNames[i] = tostring(r.name or r.id); rushIds[i] = r.id end
@@ -1969,16 +1976,16 @@ buildTab("Raid / บอส", function()
         cfg.rushId = rushIds[1]
         dropdown(sB, "APLRushId", "เลือก Rush", nil, rushNames, 1, function(v) cfg.rushId = rushIds[indexIn(rushNames, v)] end)
     end
-    toggle(sB, "APLRushLoop", "▶ เริ่มเองเมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
+    toggle(sB, "APLRushLoop", "▶ เล่น Boss Rush เมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
     button(sB, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
-    toggle(sB, "APLGameRushAuto", "ไปบอสต่อเอง (rushAuto ของเกม)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
+    toggle(sB, "APLGameRushAuto", "เกม: ไปบอสต่อเอง (Rush Auto)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
         if not isReady then return end
         local d = data()
         if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.rushAuto = v end
         fire("Setting", "opt", { "rushAuto", v })
     end)
 
-    local sE = Tabs.raid:AddSection("Elemental Rush")
+    local sE = Tabs.raid:AddSection("3. Elemental Rush")
     local elemKeys, elemNames = {}, {}
     if ElemRush and ElemRush.List then
         for i, k in ipairs(ElemRush.List) do
@@ -1991,12 +1998,12 @@ buildTab("Raid / บอส", function()
         cfg.elemKey = elemKeys[1]
         dropdown(sE, "APLElemKey", "บอสธาตุ", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน", elemNames, 1, function(v) cfg.elemKey = elemKeys[indexIn(elemNames, v)] end)
     end
-    toggle(sE, "APLElemLoop", "▶ วนเล่น Elem Rush", "ลงจนหมดสิทธิ์ของวัน", false, function(v) cfg.elemLoop = v end)
+    toggle(sE, "APLElemLoop", "▶ เล่น Elemental Rush วน", "ลงจนหมดสิทธิ์ของวัน", false, function(v) cfg.elemLoop = v end)
     slider(sE, "APLElemGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.elemGap = v end)
     button(sE, "เริ่ม Elem Rush ตอนนี้", nil, function() startElem() end)
 
-    local sW = Tabs.raid:AddSection("World Boss")
-    toggle(sW, "APLWbLoop", "▶ ลง World Boss ตามรอบ", nil, false, function(v) cfg.wbLoop = v; if v then lastWb = -1e9 end end)
+    local sW = Tabs.raid:AddSection("4. World Boss")
+    toggle(sW, "APLWbLoop", "▶ สู้ World Boss ตามรอบ", nil, false, function(v) cfg.wbLoop = v; if v then lastWb = -1e9 end end)
     slider(sW, "APLWbEvery", "ทุกกี่นาที", nil, 5, 1, 120, 0, function(v) cfg.wbEvery = v * 60 end)
     button(sW, "สู้ World Boss ตอนนี้", nil, function() fightWB() end)
     button(sW, "เปิดกระเป๋ารางวัลบอส", nil, function() local r, e = invoke("WorldBoss", "openbag"); stat.wb = "เปิดกระเป๋า: " .. msgOf(r, e) end)
@@ -2004,24 +2011,24 @@ buildTab("Raid / บอส", function()
 end)
 ------------------------------------------------ สุ่ม
 buildTab("สุ่ม", function()
-    sumPara = para(Tabs.summon, "สถานะการสุ่ม")
+    sumPara = para(Tabs.summon, "สถานะสุ่มตัว")
 
-    local sA = Tabs.summon:AddSection("โหมดสุ่มออโต้")
-    toggle(sA, "APLSumLoop", "▶ สุ่มออโต้", "ใช้อัญเชิญอัตโนมัติของเกม (ผลโชว์แค่ 1.5 วิ ไม่ค้าง) สคริปต์คุมให้หยุดเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v, isReady)
+    local sA = Tabs.summon:AddSection("1. สุ่มอัตโนมัติ")
+    toggle(sA, "APLSumLoop", "▶ สุ่มตัว", "ใช้อัญเชิญอัตโนมัติของเกม (ผลโชว์แค่ 1.5 วิ ไม่ค้าง) สคริปต์คุมให้หยุดเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v, isReady)
         cfg.sumLoop = v
         if v then stat.rolls = 0 elseif isReady then stopGameAuto("หยุดสุ่มออโต้") end
     end)
-    toggle(sA, "APLTapReveal", "แตะผ่านหน้าผลสุ่มให้อัตโนมัติ", "หน้าผลสุ่มค้างรอแตะ 30 วิ เปิดอันนี้สคริปต์แตะให้เหมือนเราแตะเอง", false, function(v) cfg.tapReveal = v end)
+    toggle(sA, "APLTapReveal", "▶ แตะผ่านหน้าผลสุ่ม", "หน้าผลสุ่มค้างรอแตะ 30 วิ เปิดอันนี้สคริปต์แตะให้เหมือนเราแตะเอง", false, function(v) cfg.tapReveal = v end)
     slider(sA, "APLTapGap", "แตะทุกกี่วินาที", "", 0.3, 0.1, 3, 1, function(v) cfg.tapGap = v end)
-    button(sA, "หยุดอัญเชิญอัตโนมัติของเกม", "ถ้าเกมยังสุ่มต่อเอง กดอันนี้", function() sumOff("หยุดแล้ว") end)
+    button(sA, "เกม: หยุดอัญเชิญอัตโนมัติ", "ถ้าเกมยังสุ่มต่อเอง กดอันนี้", function() sumOff("หยุดแล้ว") end)
     button(sA, "สุ่มครั้งเดียวตอนนี้", "ตามแบนเนอร์/จำนวนด้านล่าง", function() rollOnce() end)
 
-    local sSu = Tabs.summon:AddSection("ตั้งค่าการสุ่ม")
+    local sSu = Tabs.summon:AddSection("2. ตั้งค่าการสุ่ม")
     dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", "", { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
     input(sSu, "APLSumKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
     input(sSu, "APLSumMax", "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรจะถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
     slider(sSu, "APLSumGap", "เว้นระหว่างครั้ง (วินาที)", "", 1, 1, 10, 0, function(v) cfg.sumGap = v end)
-    toggle(sSu, "APLSkipAnim", "ข้ามแอนิเมชันตอนสุ่ม", "ของเกมเอง ต้องมีบัตรผ่าน AUTO SKIP (ไม่มีจะเปิดหน้าซื้อของเกม)", false, function(v, isReady)
+    toggle(sSu, "APLSkipAnim", "เกม: ข้ามแอนิเมชันสุ่ม", "ของเกมเอง ต้องมีบัตรผ่าน AUTO SKIP (ไม่มีจะเปิดหน้าซื้อของเกม)", false, function(v, isReady)
         if not isReady then return end
         pcall(function()
             if UI and UI.AutoSkipOn and UI.ToggleAutoSkip and (UI.AutoSkipOn() == true) ~= v then UI.ToggleAutoSkip() end
@@ -2057,26 +2064,21 @@ end)
 ------------------------------------------------ รางวัล
 buildTab("รางวัล", function()
     rewPara = para(Tabs.reward, "สถานะรางวัล")
-    local sC = Tabs.reward:AddSection("รับรางวัล (เลือกได้ทีละอย่าง)")
-    toggle(sC, "APLCDaily", "รางวัลรายวัน (daily)", nil, true, function(v) cfg.claim.daily = v end)
-    toggle(sC, "APLCBonus", "โบนัส (bonus)", nil, true, function(v) cfg.claim.bonus = v end)
-    toggle(sC, "APLCOffline", "รางวัลออฟไลน์ (offline)", nil, true, function(v) cfg.claim.offline = v end)
-    toggle(sC, "APLCAll", "ภารกิจ + ความสำเร็จ (CLAIM ALL)", nil, true, function(v) cfg.claim.all = v end)
-    toggle(sC, "APLCGroup", "รางวัลกลุ่ม (ต้องอยู่กลุ่มเกม)", nil, false, function(v) cfg.claim.group = v end)
-    toggle(sC, "APLClaimLoop", "▶ รับอัตโนมัติตามรอบ", "รับเฉพาะอันที่ติ๊กไว้ข้างบน", false, function(v) cfg.claimLoop = v end)
-    slider(sC, "APLClaimEvery", "ทุกกี่วินาที", nil, 90, 30, 600, 0, function(v) cfg.claimEvery = v end)
-    button(sC, "รับตอนนี้", nil, function() claimNow() end)
+    local sC = Tabs.reward:AddSection("1. รับรางวัล")
+    toggle(sC, "APLClaimLoop", "▶ รับรางวัลทั้งหมด", "รายวัน • โบนัส • ออฟไลน์ • ภารกิจ/ความสำเร็จ • รางวัลกลุ่ม ในปุ่มเดียว", false, function(v) cfg.claimLoop = v end)
+    slider(sC, "APLClaimEvery", "รับทุกกี่วินาที", nil, 90, 30, 600, 0, function(v) cfg.claimEvery = v end)
+    button(sC, "รับรางวัลทั้งหมดตอนนี้", nil, function() claimNow() end)
 
-    local sT = Tabs.reward:AddSection("Tavern")
-    toggle(sT, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที", false, function(v) cfg.tavernLoop = v end)
-    toggle(sT, "APLTavernSend", "▶ ส่งภารกิจใหม่อัตโนมัติ", "เลือกตัวละครที่ว่างให้ตรงเงื่อนไขภารกิจ (ไม่ใช้ตัวในทีม) เกรดสูงก่อน", false, function(v) cfg.tavernSend = v end)
-    button(sT, "ส่งภารกิจตอนนี้", nil, function() tavernSend() end)
-    button(sT, "เก็บตอนนี้", nil, function() tavernNow() end)
+    local sT = Tabs.reward:AddSection("2. ภารกิจ Tavern")
+    toggle(sT, "APLTavernLoop", "▶ เก็บและส่งภารกิจ Tavern", "เก็บภารกิจที่ครบเวลา แล้วส่งใหม่ด้วยตัวที่ว่างและตรงเงื่อนไข (ไม่ใช้ตัวในทีม) • เช็คทุก 1 นาที", false, function(v)
+        cfg.tavernLoop = v; cfg.tavernSend = v
+    end)
+    button(sT, "เก็บและส่งภารกิจตอนนี้", nil, function() tavernNow(); tavernSend() end)
     button(sT, "สุ่มภารกิจใหม่ (Reroll)", "อาจใช้ของในเกมตามที่เกมกำหนด", function()
         local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
     end)
 
-    local sCode = Tabs.reward:AddSection("โค้ด")
+    local sCode = Tabs.reward:AddSection("3. แลกโค้ด")
     local codeText = ""
     safe("ช่องโค้ด", function()
         sCode:AddInput("APLCodes", { Title = "โค้ด", Description = "ใส่หลายโค้ดได้ คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false })
@@ -2094,27 +2096,24 @@ buildTab("รางวัล", function()
 
 end)
 ------------------------------------------------ ตัวละคร / เกียร์
-buildTab("ตัวละคร / เกียร์", function()
-    heroPara = para(Tabs.hero, "สถานะตัวละคร / เกียร์")
-    local sT = Tabs.hero:AddSection("ทีม")
-    toggle(sT, "APLTeamAuto", "จัดทีมแรงสุดอัตโนมัติ", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนตอนว่างเท่านั้น ไม่ขัดด่าน)", false, function(v) cfg.teamAuto = v end)
+buildTab("ตัวละคร", function()
+    heroPara = para(Tabs.hero, "สถานะตัวละคร")
+    local sT = Tabs.hero:AddSection("1. ทีม")
+    toggle(sT, "APLTeamAuto", "▶ จัดทีมแรงสุด", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนตอนว่างเท่านั้น ไม่ขัดด่าน)", false, function(v) cfg.teamAuto = v end)
     button(sT, "จัดทีมแรงสุดตอนนี้", "", function() doBestTeam(true) end)
 
-    local sG = Tabs.hero:AddSection("เกียร์")
-    toggle(sG, "APLGearAuto", "ใส่เกียร์ดีที่สุดให้ทีมอัตโนมัติ", "ลองทุกชิ้นในกระเป๋า เลือกชิ้นที่ทำให้พลังตัวนั้นสูงสุด (ไม่แย่งของจากตัวอื่นในทีม)", false, function(v) cfg.gearAuto = v end)
+    local sG = Tabs.hero:AddSection("2. เกียร์")
+    toggle(sG, "APLGearAuto", "▶ ใส่เกียร์ดีที่สุดให้ทีม", "ลองทุกชิ้นในกระเป๋า เลือกชิ้นที่ทำให้พลังตัวนั้นสูงสุด (ไม่แย่งของจากตัวอื่นในทีม)", false, function(v) cfg.gearAuto = v end)
     button(sG, "ใส่เกียร์ดีที่สุดตอนนี้", "", function() cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false end)
-    toggle(sG, "APLGearUp", "อัปเกรดเกียร์ที่ทีมใส่อัตโนมัติ", "ใช้ทรัพยากรของเกม อัปจนเงินไม่พอหรือถึงเลเวลที่ตั้ง", false, function(v) cfg.gearUp = v end)
+    toggle(sG, "APLGearUp", "▶ อัปเกรดเกียร์ที่ทีมใส่", "ใช้ทรัพยากรของเกม อัปจนเงินไม่พอหรือถึงเลเวลที่ตั้ง", false, function(v) cfg.gearUp = v end)
     slider(sG, "APLGearUpMax", "อัปเกรดถึง +เท่าไหร่", "0 = จนกว่าจะอัปไม่ได้", 0, 0, 30, 0, function(v) cfg.gearUpMax = v end)
 
-    local sL = Tabs.hero:AddSection("อัปตัวละคร")
-    toggle(sL, "APLScrollAuto", "ใช้ม้วน XP กับทีมอัตโนมัติ", "", false, function(v) cfg.scrollAuto = v end)
-    toggle(sL, "APLScrollS", "ใช้ม้วนเล็ก (SMALL)", "", true, function(v) cfg.scroll.s = v end)
-    toggle(sL, "APLScrollM", "ใช้ม้วนกลาง (MEDIUM)", "", true, function(v) cfg.scroll.m = v end)
-    toggle(sL, "APLScrollL", "ใช้ม้วนใหญ่ (LARGE)", "", true, function(v) cfg.scroll.l = v end)
+    local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
+    toggle(sL, "APLScrollAuto", "▶ ใช้ม้วน XP กับทีม", "ใช้ทุกขนาด (เล็ก / กลาง / ใหญ่)", false, function(v) cfg.scrollAuto = v end)
     input(sL, "APLScrollKeep", "เก็บม้วนไว้อย่างน้อย", "เหลือเท่านี้แล้วหยุดใช้", "0", true, function(v) cfg.scrollKeep = tonumber(v) or 0 end)
-    toggle(sL, "APLDupeAuto", "อัปเกรดด้วยตัวซ้ำอัตโนมัติ", "สุ่มได้ตัวซ้ำ = เพิ่มเกรด (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
+    toggle(sL, "APLDupeAuto", "▶ เพิ่มเกรดด้วยตัวซ้ำ", "สุ่มได้ตัวซ้ำ = เพิ่มเกรด (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
     toggle(sL, "APLDupeTeam", "เพิ่มเกรดเฉพาะตัวในทีม", "", false, function(v) cfg.dupeTeamOnly = v end)
-    toggle(sL, "APLAwakenAuto", "ปลุกพลัง (Awaken) อัตโนมัติเมื่อพร้อม", "⚠ ใช้เพชรตามที่เกมกำหนด", false, function(v) cfg.awakenAuto = v end)
+    toggle(sL, "APLAwakenAuto", "▶ ปลุกพลัง (Awaken) เมื่อพร้อม", "⚠ ใช้เพชรตามที่เกมกำหนด", false, function(v) cfg.awakenAuto = v end)
     toggle(sL, "APLAwakenTeam", "ปลุกพลังเฉพาะตัวในทีม", "", true, function(v) cfg.awakenTeamOnly = v end)
     slider(sL, "APLHeroEvery", "เช็คทุกกี่วินาที", "จบด่านแล้วเช็คให้ทันทีด้วย", 30, 10, 300, 0, function(v) cfg.heroEvery = v end)
     button(sL, "ทำทั้งหมดตอนนี้", "เกรด → ม้วน XP → ปลุกพลัง → ทีม → เกียร์ → อัปเกียร์ (เฉพาะที่เปิดไว้)", function()
@@ -2126,11 +2125,11 @@ buildTab("ตัวละคร / เกียร์", function()
         if cfg.gearUp then doGearUpgrade() end
     end)
 
-    local sS = Tabs.hero:AddSection("บอสลับ (Secret Boss)")
-    toggle(sS, "APLSecretAuto", "สู้บอสลับอัตโนมัติเมื่อโผล่", "เด้ง \"A SECRET BOSS APPEARED!\" เมื่อไหร่ กดสู้ให้ทันที", false, function(v) cfg.secretAuto = v end)
+    local sS = Tabs.hero:AddSection("4. บอสลับ (Secret Boss)")
+    toggle(sS, "APLSecretAuto", "▶ สู้บอสลับเมื่อโผล่", "เด้ง \"A SECRET BOSS APPEARED!\" เมื่อไหร่ กดสู้ให้ทันที", false, function(v) cfg.secretAuto = v end)
     slider(sS, "APLSecretDelay", "รอก่อนกดสู้ (วินาที)", "", 1.5, 0.5, 10, 1, function(v) cfg.secretDelay = v end)
     button(sS, "สู้บอสลับที่ค้างอยู่ตอนนี้", "", function() fightSecret() end)
-    button(sS, "เปิด ALWAYS FIGHT ของเกม", "ตั้งค่าในเกมให้สู้บอสลับเองตลอด (sbAuto)", function()
+    button(sS, "เกม: เปิด ALWAYS FIGHT", "ตั้งค่าในเกมให้สู้บอสลับเองตลอด (sbAuto)", function()
         local d = data(); if d then d.opts = type(d.opts) == "table" and d.opts or {}; d.opts.sbAuto = true end
         fire("Setting", "opt", { "sbAuto", true }); log("เปิด ALWAYS FIGHT บอสลับของเกมแล้ว")
     end)
@@ -2138,37 +2137,35 @@ end)
 ------------------------------------------------ ฟาร์มเสริม
 buildTab("ฟาร์มเสริม", function()
     extraPara = para(Tabs.extra, "สถานะฟาร์มเสริม")
-    local sAll = Tabs.extra:AddSection("รอบการทำงาน")
+    local sAll = Tabs.extra:AddSection("1. รอบการทำงาน")
     slider(sAll, "APLExtraEvery", "ทำทุกกี่วินาที", "ใช้กับทุกอย่างในแท็บนี้", 60, 20, 900, 0, function(v) cfg.extraEvery = v end)
 
-    local sC = Tabs.extra:AddSection("Crest (สุ่มตราให้ตัวละคร)")
-    toggle(sC, "APLCrestLoop", "▶ สุ่ม Crest อัตโนมัติ", "ใช้ Crest token ของเกม สุ่มจนได้ระดับที่ตั้งแล้วใส่ให้เลย ตัวที่มีระดับนั้นแล้วจะข้าม", false, function(v) cfg.crestLoop = v end)
+    local sC = Tabs.extra:AddSection("2. Crest (ตราตัวละคร)")
+    toggle(sC, "APLCrestLoop", "▶ สุ่ม Crest", "ใช้ Crest token ของเกม สุ่มจนได้ระดับที่ตั้งแล้วใส่ให้เลย ตัวที่มีระดับนั้นแล้วจะข้าม", false, function(v) cfg.crestLoop = v end)
     dropdown(sC, "APLCrestRarity", "สุ่มจนได้อย่างน้อย", nil, CREST_RARITY, CREST_RARITY[3], function(v) cfg.crestRarity = indexIn(CREST_RARITY, v) end)
     toggle(sC, "APLCrestTeam", "เฉพาะตัวในทีม", "ปิด = ทำให้ทีมก่อนแล้วไล่ตัวอื่นที่มีทั้งหมด", true, function(v) cfg.crestTeamOnly = v end)
     input(sC, "APLCrestKeep", "เก็บ Crest token ไว้อย่างน้อย", nil, "0", true, function(v) cfg.crestKeep = tonumber(v) or 0 end)
 
-    local sR = Tabs.extra:AddSection("ราเมง (อาหารบัฟ)")
+    local sR = Tabs.extra:AddSection("3. ราเมง (อาหารบัฟ)")
     local meals, mealIds = {}, {}
     for _, m in ipairs(Ramen and Ramen.Meals or {}) do
         local label = ("%s (%s)"):format(m.name, m.text or "")
         table.insert(meals, label); mealIds[label] = m.id
     end
     if #meals == 0 then meals = { "-" } end
-    toggle(sR, "APLRamenLoop", "▶ ทำ/กินอาหารอัตโนมัติ", "ใช้วัตถุดิบที่มีในกระเป๋า", false, function(v) cfg.ramenLoop = v end)
+    toggle(sR, "APLRamenLoop", "▶ ทำและกินอาหาร", "ทำเท่าที่วัตถุดิบพอ แล้วกินเมื่ออาหารเดิมหมดเวลา (ไม่กินทับ)", false, function(v) cfg.ramenLoop = v end)
     dropdown(sR, "APLRamenMeal", "เมนู", nil, meals, meals[1], function(v) cfg.ramenMeal = mealIds[v] end)
-    toggle(sR, "APLRamenCook", "ทำอาหารเท่าที่วัตถุดิบพอ", nil, true, function(v) cfg.ramenCook = v end)
-    toggle(sR, "APLRamenEat", "กินเมื่ออาหารเดิมหมดเวลา", "ไม่กินทับของที่ยังไม่หมด", true, function(v) cfg.ramenEat = v end)
 
-    local sP = Tabs.extra:AddSection("ไข่สัตว์เลี้ยง")
-    toggle(sP, "APLPetLoop", "▶ ฟักไข่อัตโนมัติ", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
+    local sP = Tabs.extra:AddSection("4. ไข่สัตว์เลี้ยง")
+    toggle(sP, "APLPetLoop", "▶ ฟักไข่", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
     toggle(sP, "APLPetBeast", "ฟักไข่บีสต์ด้วย", "ไข่จาก Boss Rush", false, function(v) cfg.petBeast = v end)
 
-    local sG = Tabs.extra:AddSection("กิลด์")
-    toggle(sG, "APLGuildLoop", "▶ รับของกิลด์อัตโนมัติ", "เช็คอิน • หีบกิลด์ • เควส/เป้าหมายที่ครบ • เปิดถุงกิลด์", false, function(v) cfg.guildLoop = v end)
-    button(sG, "รับตอนนี้", nil, function() doGuild() end)
+    local sG = Tabs.extra:AddSection("5. กิลด์")
+    toggle(sG, "APLGuildLoop", "▶ รับของกิลด์", "เช็คอิน • หีบกิลด์ • เควส/เป้าหมายที่ครบ • เปิดถุงกิลด์", false, function(v) cfg.guildLoop = v end)
+    button(sG, "รับของกิลด์ตอนนี้", nil, function() doGuild() end)
 
-    local sS = Tabs.extra:AddSection("ร้านเหรียญ (กิลด์ / อารีน่า)")
-    toggle(sS, "APLShopLoop", "▶ ซื้อของที่ติ๊กไว้อัตโนมัติ", "ใช้เหรียญกิลด์/อารีน่า ซื้อจนครบโควต้าหรือเหรียญหมด", false, function(v) cfg.shopLoop = v end)
+    local sS = Tabs.extra:AddSection("6. ร้านเหรียญ (กิลด์ / อารีน่า)")
+    toggle(sS, "APLShopLoop", "▶ ซื้อของที่ติ๊กไว้", "ใช้เหรียญกิลด์/อารีน่า ซื้อจนครบโควต้าหรือเหรียญหมด", false, function(v) cfg.shopLoop = v end)
     for _, shopId in ipairs({ "guild", "arena" }) do
         local shop = TokenShop and TokenShop.Shops and TokenShop.Shops[shopId]
         for _, it in ipairs(shop and shop.items or {}) do
@@ -2179,7 +2176,7 @@ buildTab("ฟาร์มเสริม", function()
                 false, function(v) cfg.shopBuy[key] = v end)
         end
     end
-    button(sS, "ซื้อตอนนี้", nil, function() doShop() end)
+    button(sS, "ซื้อของตอนนี้", nil, function() doShop() end)
 end)
 ------------------------------------------------ อื่นๆ
 ------------------------------------------------ เทรด
@@ -2194,7 +2191,7 @@ buildTab("เทรด", function()
         end
     end)
 
-    local sG = Tabs.trade:AddSection("ตัวรอง: เทรดของให้ตัวหลัก")
+    local sG = Tabs.trade:AddSection("1. ตัวรอง: ส่งของให้ตัวหลัก")
     local names, ids = { "-" }, {}
     local dd = dropdown(sG, "APLTradeTarget", "เทรดให้ใคร", "รายชื่อคนในเซิร์ฟนี้ (กดรีเฟรชถ้าไม่เจอ)", names, 1, function(v)
         TR.target = ids[v] and v or nil
@@ -2219,9 +2216,9 @@ buildTab("เทรด", function()
     toggle(sG, "APLTradePet", "ส่งสัตว์เลี้ยง", "ไม่ส่งตัวที่ใช้อยู่", true, function(v) TR.send.pet = v end)
     toggle(sG, "APLTradeChar", "ส่งตัวละคร", "⚠ ไม่ส่งตัวที่อยู่ในทีม", false, function(v) TR.send.char = v end)
     button(sG, "เทรดตอนนี้", "ขอเทรด -> ใส่ของที่ติ๊กไว้ทั้งหมด -> กดพร้อม", function() TR.giveOnce() end)
-    toggle(sG, "APLTradeAutoGive", "▶ เทรดให้อัตโนมัติ", "วนเทรดไปเรื่อยๆ ทุก 5 วิ จนกว่าของที่ติ๊กไว้จะหมด", false, function(v) TR.autoGive = v end)
+    toggle(sG, "APLTradeAutoGive", "▶ เทรดให้ตัวหลัก", "วนเทรดไปเรื่อยๆ ทุก 5 วิ จนกว่าของที่ติ๊กไว้จะหมด", false, function(v) TR.autoGive = v end)
 
-    local sR = Tabs.trade:AddSection("ตัวหลัก: รับเทรดอัตโนมัติ")
+    local sR = Tabs.trade:AddSection("2. ตัวหลัก: รับเทรดจากตัวรอง")
     safe("ช่องชื่อที่อนุญาต", function()
         sR:AddInput("APLTradeAllow", { Title = "ชื่อตัวรองที่อนุญาต", Description = "ใส่ชื่อผู้ใช้ หลายชื่อคั่นด้วย , หรือเว้นวรรค (คนอื่นยื่นมาจะไม่รับ)", Default = "", Finished = false })
             :OnChanged(function(v)
@@ -2229,11 +2226,11 @@ buildTab("เทรด", function()
                 for n in tostring(v):gmatch("[^,%s]+") do TR.allow[n:lower()] = true end
             end)
     end)
-    toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดอัตโนมัติ", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะชื่อที่อนุญาต และเฉพาะตอนเราไม่ได้ใส่ของ", false, function(v) TR.autoAccept = v end)
+    toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดจากตัวรอง", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะชื่อที่อนุญาต และเฉพาะตอนเราไม่ได้ใส่ของ", false, function(v) TR.autoAccept = v end)
 end)
-buildTab("อื่นๆ", function()
-    local sM = Tabs.misc:AddSection("ตัวช่วย")
-    toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
+buildTab("ตั้งค่า", function()
+    local sM = Tabs.misc:AddSection("1. เซิร์ฟเวอร์ / กันหลุด")
+    toggle(sM, "APLAfk", "▶ กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
     button(sM, "ย้ายไปเซิร์ฟอื่น (Server Hop)", "สุ่มเซิร์ฟที่ยังไม่เต็ม", function() serverHop() end)
     local jobText = ""
@@ -2249,12 +2246,13 @@ buildTab("อื่นๆ", function()
         if typeof(setclipboard) == "function" then setclipboard(game.JobId) end
         log("Job ID: " .. game.JobId)
     end)
-    button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTavernSend", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
+    local sX = Tabs.misc:AddSection("2. สคริปต์")
+    button(sX, "หยุดทุกอย่าง", "ปิดทุกสวิตช์ ▶ ที่เปิดอยู่ (ไม่ปิดหน้าต่าง)", function()
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
-    button(sM, "ปิดสคริปต์", nil, function()
+    button(sX, "ปิดสคริปต์", nil, function()
         env.APLRun = (env.APLRun or 0) + 1
         pcall(function() Fluent:Destroy() end)
     end)
