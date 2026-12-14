@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.8 • 14/12"
+local VERSION = "v4.9 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1231,7 +1231,7 @@ local kt = {
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
     crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
-    hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
+    hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker", uiScale = 100,
 }
 local ktSave
 -- จอนี้บันทึกการตั้งค่าได้ไหม (คืนค่า true/false, เหตุผล)
@@ -2490,7 +2490,24 @@ do
                 Size = UDim2.fromOffset(760, 560), Theme = theme, Transparent = false, HideSearchBar = false,
                 SideBarWidth = 190, OpenButton = { Title = "APL", Enabled = true, Draggable = true } })
             pcall(function() win:SetToggleKey(o.MinimizeKey or Enum.KeyCode.H) end)
-            pcall(function() win:SetUIScale(1.1) end) -- ตัวหนังสือ/ปุ่มใหญ่ขึ้น
+            -- ย่อ/ขยายหน้าต่างให้พอดีจอ (หน้าต่าง 760x560 ที่สเกล 1) + ตัวคูณจากตัวเลื่อน "ขนาดหน้าต่าง"
+            function F.fit()
+                local cam = workspace.CurrentCamera
+                local vx, vy = 1280, 720
+                pcall(function() vx = tonumber(cam.ViewportSize.X) or vx; vy = tonumber(cam.ViewportSize.Y) or vy end)
+                local sc = math.min(vx * 0.6 / 760, vy * 0.75 / 560, 1) * ((tonumber(kt.uiScale) or 100) / 100) -- กินจอไม่เกิน ~60% กว้าง / 75% สูง
+                pcall(function() win:SetUIScale(math.clamp(sc, 0.35, 1.4)) end)
+            end
+            F.fit()
+            pcall(function()
+                local last = 0
+                workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                    if F.Unloaded then return end
+                    last += 1
+                    local me = last
+                    task.delay(0.3, function() if me == last then F.fit() end end) -- ลากขอบจออยู่ รอหยุดก่อนค่อยปรับ
+                end)
+            end)
             local Wn, tabs = {}, {}
             function Wn:AddTab(t)
                 local wt = win:Tab({ Title = t.Title, Icon = t.Icon })
@@ -2733,6 +2750,9 @@ buildTab("ไก่ตัน", function()
     toggle(sH, "APLKtHud", "โชว์หน้าจอสถานะไก่ตัน (HUD)", "RightCtrl = ซ่อน/โชว์ • ลากหัวการ์ดเพื่อย้าย", kt.hud, function(v) kt.hud = v; hud.hidden = false; ktSave() end)
     toggle(sH, "APLKtBlack", "จอดำหลัง HUD", "บังฉากเกมตอนไก่ตันทำงาน", kt.blackScreen, function(v) kt.blackScreen = v; ktSave() end)
     toggle(sH, "APLKt3d", "ปิดการเรนเดอร์ 3D ตอนไก่ตัน", "ลดการใช้ CPU/GPU มาก (เหมาะเปิดหลายจอ)", kt.no3d, function(v) kt.no3d = v; ktSave(); applyPerf() end)
+    slider(sH, "APLUiScale", "ขนาดหน้าต่างสคริปต์ (%)", "100 = พอดีจออัตโนมัติ • น้อยกว่า = เล็กลง", kt.uiScale, 50, 150, 0, function(v)
+        kt.uiScale = v; ktSave(); pcall(function() Fluent.fit() end)
+    end)
     slider(sH, "APLKtFps", "จำกัด FPS", "0 = ไม่จำกัด (ต้องใช้ตัวรันที่มี setfpscap)", kt.fps, 0, 240, 0, function(v, r)
         local changed = kt.fps ~= v
         kt.fps = v; ktSave(); if changed then applyPerf(true) end
