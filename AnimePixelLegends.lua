@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.1 • 14/12"
+local VERSION = "v5.2 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1499,7 +1499,8 @@ local function text(parent, props)
     return t
 end
 
-local hud = { tiles = {} }
+local hud = { tiles = {}, subs = {} }
+local HUD_W, HUD_H = 372, 396
 local function hudBuild()
     if env.APLHud then pcall(function() env.APLHud:Destroy() end) end
     local gui = mk("ScreenGui", { Name = "APL_Kaitun", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = -1,
@@ -1510,85 +1511,103 @@ local function hudBuild()
     hud.gui = gui
 
     hud.back = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(6, 6, 10), BorderSizePixel = 0, Visible = false }, gui)
-    local card = mk("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 56), Size = UDim2.fromOffset(440, 402),
-        BackgroundColor3 = C_BG, BorderSizePixel = 0 }, gui)
+    -- การ์ดชิดขวาบน (ลากย้ายได้) • เปิดจอดำ = ย้ายมากลางจอ
+    local card = mk("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 64), Size = UDim2.fromOffset(HUD_W, HUD_H),
+        BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, gui)
     hud.card = card
-    corner(card, 16)
-    local stroke = mk("UIStroke", { Thickness = 1.6, Color = Color3.new(1, 1, 1), ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
+    corner(card, 18)
+    mk("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(28, 22, 46), Color3.fromRGB(12, 13, 22)) }, card)
+    local stroke = mk("UIStroke", { Thickness = 1.5, Color = Color3.new(1, 1, 1), Transparency = 0.15, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, card)
     mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2), Rotation = 35 }, stroke)
     hud.scale = mk("UIScale", {}, card)
-    local inner = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 14), Size = UDim2.new(1, -32, 1, -28) }, card)
+    -- แสงจางๆ มุมบน
+    local glow = mk("Frame", { Size = UDim2.new(1, 0, 0, 90), BackgroundColor3 = ACC1, BackgroundTransparency = 0.82, BorderSizePixel = 0 }, card)
+    corner(glow, 18)
+    mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new(0, 1) }, glow)
+    local inner = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 12), Size = UDim2.new(1, -28, 1, -24) }, card)
 
-    -- หัว
-    local title = text(inner, { Text = "⚡ ไก่ตัน", Font = Enum.Font.GothamBlack, TextSize = 24, Size = UDim2.new(1, -120, 0, 28) })
-    mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2) }, title)
-    text(inner, { Text = "Anime Pixel Legends • " .. LocalPlayer.DisplayName, TextColor3 = C_SUB, TextSize = 12,
-        Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, -120, 0, 16) })
-    local pill = mk("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 2), Size = UDim2.fromOffset(104, 24),
+    -- หัว: ไอคอน + ชื่อ + สถานะ
+    local icon = mk("Frame", { Size = UDim2.fromOffset(40, 40), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, inner)
+    corner(icon, 12)
+    mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2), Rotation = 45 }, icon)
+    text(icon, { Text = "⚡", TextSize = 22, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+    text(inner, { Text = "ไก่ตัน", Font = Enum.Font.GothamBlack, TextSize = 20, Position = UDim2.fromOffset(50, 0), Size = UDim2.new(1, -160, 0, 22) })
+    text(inner, { Text = LocalPlayer.DisplayName .. "  •  " .. VERSION, TextColor3 = C_SUB, TextSize = 11,
+        Position = UDim2.fromOffset(50, 23), Size = UDim2.new(1, -160, 0, 15) })
+    local pill = mk("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(100, 22),
         BackgroundColor3 = Color3.fromRGB(40, 40, 56), BorderSizePixel = 0 }, inner)
-    corner(pill, 12)
+    corner(pill, 11)
     hud.pill = pill
-    hud.pillText = text(pill, { Text = "● ปิดอยู่", Font = Enum.Font.GothamBold, TextSize = 12, Size = UDim2.fromScale(1, 1),
+    hud.pillText = text(pill, { Text = "● ปิดอยู่", Font = Enum.Font.GothamBold, TextSize = 11, Size = UDim2.fromScale(1, 1),
         TextXAlignment = Enum.TextXAlignment.Center })
-    hud.time = text(inner, { Text = "⏱ 00:00:00", TextColor3 = C_SUB, TextSize = 12, AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, 0, 0, 30), Size = UDim2.fromOffset(104, 16), TextXAlignment = Enum.TextXAlignment.Center })
+    hud.time = text(inner, { Text = "⏱ 00:00:00", TextColor3 = C_SUB, TextSize = 11, AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 25), Size = UDim2.fromOffset(100, 14), TextXAlignment = Enum.TextXAlignment.Center })
 
-    -- ลากย้ายได้
-    local drag = mk("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, -120, 0, 46), AutoButtonColor = false }, inner)
+    -- ลากย้ายได้ (จับที่หัว)
+    local drag = mk("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, -110, 0, 42), AutoButtonColor = false }, inner)
     local dragging, startPos, startIn
     drag.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             dragging, startPos, startIn = true, card.Position, i.Position
+            hud.moved = true
             i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragging = false end end)
         end
     end)
     UserInputService.InputChanged:Connect(function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local dl = i.Position - startIn
+            local dl = (i.Position - startIn) / math.max(hud.scale.Scale, 0.1)
             card.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + dl.X, startPos.Y.Scale, startPos.Y.Offset + dl.Y)
         end
     end)
 
     -- กำลังทำ
-    local doing = mk("Frame", { Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
+    local doing = mk("Frame", { Position = UDim2.fromOffset(0, 50), Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
     corner(doing, 10)
-    mk("Frame", { Size = UDim2.new(0, 3, 1, -14), Position = UDim2.fromOffset(8, 7), BackgroundColor3 = ACC1, BorderSizePixel = 0 }, doing)
-    hud.doing = text(doing, { Text = "กำลังทำ: -", Position = UDim2.fromOffset(18, 0), Size = UDim2.new(1, -26, 1, 0) })
+    local dot = mk("Frame", { Size = UDim2.fromOffset(8, 8), Position = UDim2.new(0, 12, 0.5, -4), BackgroundColor3 = ACC2, BorderSizePixel = 0 }, doing)
+    corner(dot, 4)
+    hud.dot = dot
+    hud.doing = text(doing, { Text = "กำลังทำ: -", TextSize = 12, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -36, 1, 0) })
 
     -- ความคืบหน้า Story
-    text(inner, { Text = "ความคืบหน้า Story", TextColor3 = C_SUB, TextSize = 12, Position = UDim2.fromOffset(0, 96), Size = UDim2.new(0.5, 0, 0, 16) })
-    hud.progText = text(inner, { Text = "-", TextSize = 12, Font = Enum.Font.GothamBold, Position = UDim2.new(0.4, 0, 0, 96),
-        Size = UDim2.new(0.6, 0, 0, 16), TextXAlignment = Enum.TextXAlignment.Right })
-    local bar = mk("Frame", { Position = UDim2.fromOffset(0, 116), Size = UDim2.new(1, 0, 0, 8), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
-    corner(bar, 4)
+    text(inner, { Text = "📖 Story", TextColor3 = C_SUB, TextSize = 11, Position = UDim2.fromOffset(0, 90), Size = UDim2.new(0.4, 0, 0, 14) })
+    hud.progText = text(inner, { Text = "-", TextSize = 11, Font = Enum.Font.GothamBold, Position = UDim2.new(0.3, 0, 0, 90),
+        Size = UDim2.new(0.7, 0, 0, 14), TextXAlignment = Enum.TextXAlignment.Right })
+    local bar = mk("Frame", { Position = UDim2.fromOffset(0, 108), Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = C_TILE, BorderSizePixel = 0 }, inner)
+    corner(bar, 3)
     hud.fill = mk("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, bar)
-    corner(hud.fill, 4)
+    corner(hud.fill, 3)
     mk("UIGradient", { Color = ColorSequence.new(ACC1, ACC2) }, hud.fill)
 
-    -- ช่องตัวเลข 3x3
-    local grid = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 136), Size = UDim2.new(1, 0, 0, 188) }, inner)
-    mk("UIGridLayout", { CellSize = UDim2.new(1 / 3, -6, 0, 58), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+    -- ช่องตัวเลข 3x3 (ไอคอนสี + ค่า + บรรทัดเล็ก)
+    local grid = mk("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 124), Size = UDim2.new(1, 0, 0, 204) }, inner)
+    mk("UIGridLayout", { CellSize = UDim2.new(1 / 3, -5, 0, 64), CellPadding = UDim2.fromOffset(7, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
     local tiles = {
-        { "gems", "💎 เพชร" }, { "power", "⚔️ พลังทีม" }, { "units", "👥 ตัวละคร" },
-        { "story", "🏆 ชนะ / แพ้" }, { "rolls", "🎲 สุ่มไปแล้ว" }, { "secret", "👹 บอสลับ" },
-        { "scrolls", "📜 ม้วน XP" }, { "gear", "🛡️ เกียร์" }, { "claims", "🎁 รับรางวัล" },
+        { "gems", "💎", "เพชร", Color3.fromRGB(56, 189, 248) }, { "power", "⚔️", "พลังทีม", Color3.fromRGB(244, 114, 182) },
+        { "units", "👥", "ตัวละคร", Color3.fromRGB(167, 139, 250) },
+        { "story", "🏆", "Story ชนะ/แพ้", Color3.fromRGB(250, 204, 21) }, { "raid", "🐉", "Raid ชนะ/แพ้", Color3.fromRGB(248, 113, 113) },
+        { "rush", "🔥", "Rush ผ่านบอส", Color3.fromRGB(251, 146, 60) },
+        { "rolls", "🎲", "สุ่มไปแล้ว", Color3.fromRGB(52, 211, 153) }, { "gear", "🛡️", "เกียร์", Color3.fromRGB(96, 165, 250) },
+        { "claims", "🎁", "รับรางวัล", Color3.fromRGB(232, 121, 249) },
     }
     for i, t in ipairs(tiles) do
         local f = mk("Frame", { BackgroundColor3 = C_TILE, BorderSizePixel = 0, LayoutOrder = i }, grid)
         corner(f, 10)
-        text(f, { Text = t[2], TextColor3 = C_SUB, TextSize = 11, Position = UDim2.fromOffset(10, 8), Size = UDim2.new(1, -16, 0, 14) })
-        hud.tiles[t[1]] = text(f, { Text = "-", Font = Enum.Font.GothamBold, TextSize = 18, Position = UDim2.fromOffset(10, 26), Size = UDim2.new(1, -16, 0, 22) })
+        local chip = mk("Frame", { Size = UDim2.fromOffset(3, 22), Position = UDim2.fromOffset(0, 9), BackgroundColor3 = t[4], BorderSizePixel = 0 }, f)
+        corner(chip, 2)
+        text(f, { Text = t[2] .. " " .. t[3], TextColor3 = C_SUB, TextSize = 10, Position = UDim2.fromOffset(9, 6), Size = UDim2.new(1, -13, 0, 13) })
+        hud.tiles[t[1]] = text(f, { Text = "-", Font = Enum.Font.GothamBold, TextSize = 16, Position = UDim2.fromOffset(9, 21), Size = UDim2.new(1, -13, 0, 20) })
+        hud.subs[t[1]] = text(f, { Text = "", TextColor3 = t[4], TextSize = 10, Position = UDim2.fromOffset(9, 43), Size = UDim2.new(1, -13, 0, 13) })
     end
 
     -- ปุ่มล่าง
     local function btn(txt, x, w, col, fn)
-        local b = mk("TextButton", { Text = txt, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = C_TXT, AutoButtonColor = true,
-            BackgroundColor3 = col, BorderSizePixel = 0, Position = UDim2.new(x, x > 0 and 4 or 0, 0, 334), Size = UDim2.new(w, -4, 0, 32) }, inner)
+        local b = mk("TextButton", { Text = txt, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C_TXT, AutoButtonColor = true,
+            BackgroundColor3 = col, BorderSizePixel = 0, Position = UDim2.new(x, x > 0 and 4 or 0, 0, 338), Size = UDim2.new(w, -4, 0, 30) }, inner)
         corner(b, 10)
         b.Activated:Connect(fn)
         return b
     end
-    hud.toggleBtn = btn("⏻ ปิดไก่ตัน", 0, 0.5, Color3.fromRGB(70, 46, 140), function() setToggle("APLKaitun", not kt.on) end)
+    hud.toggleBtn = btn("⏻ ปิดไก่ตัน", 0, 0.5, Color3.fromRGB(88, 56, 170), function() setToggle("APLKaitun", not kt.on) end)
     btn("ซ่อน (RightCtrl)", 0.5, 0.5, C_TILE, function() hud.hidden = true end)
 end
 local okHud = pcall(hudBuild)
@@ -1603,22 +1622,40 @@ task.spawn(function()
             hud.gui.Enabled = kt.on and kt.hud
             hud.card.Visible = show
             hud.back.Visible = kt.on and kt.hud and kt.blackScreen
+            -- ย่อตามจอ: กินจอไม่เกิน ~40% กว้าง / 70% สูง (+ ตัวคูณ "ขนาดหน้าต่าง")
             local cam = workspace.CurrentCamera
             if cam then
                 local v = cam.ViewportSize
-                hud.scale.Scale = math.clamp(math.min((v.X - 24) / 440, (v.Y - 80) / 402), 0.5, 1.15)
+                hud.scale.Scale = math.clamp(math.min(v.X * 0.4 / HUD_W, v.Y * 0.7 / HUD_H, 1) * ((tonumber(kt.uiScale) or 100) / 100), 0.4, 1.3)
+            end
+            if not hud.moved then
+                if kt.blackScreen then
+                    hud.card.AnchorPoint = Vector2.new(0.5, 0.5); hud.card.Position = UDim2.fromScale(0.5, 0.5)
+                else
+                    hud.card.AnchorPoint = Vector2.new(1, 0); hud.card.Position = UDim2.new(1, -14, 0, 64)
+                end
             end
             if not (kt.on and kt.hud) then return end
             local d = data()
-            hud.pill.BackgroundColor3 = farming() and Color3.fromRGB(120, 80, 20) or Color3.fromRGB(22, 101, 52)
-            hud.pillText.Text = farming() and "● ฟาร์มอยู่" or "● ทำงาน"
+            local farm = farming()
+            hud.pill.BackgroundColor3 = farm and Color3.fromRGB(146, 96, 18) or Color3.fromRGB(22, 120, 60)
+            hud.pillText.Text = farm and "● ฟาร์มอยู่" or "● ทำงาน"
+            hud.dot.BackgroundColor3 = busyWhere() and Color3.fromRGB(52, 211, 153) or ACC2
             hud.time.Text = "⏱ " .. fmtTime(os.clock() - ktState.start)
-            hud.doing.Text = "กำลังทำ: " .. tostring(ktState.doing)
+            hud.doing.Text = tostring(ktState.doing)
             hud.toggleBtn.Text = "⏻ ปิดไก่ตัน"
-            local T = hud.tiles
-            T.gems.Text = fmt(d and d.gems)
+            local T, S = hud.tiles, hud.subs
+            local gems = d and tonumber(d.gems) or 0
             local okP, tp = pcall(function() return Meta.TeamPower(d) end)
+            tp = okP and tonumber(tp) or 0
+            if d and not hud.base then hud.base = { gems = gems, power = tp, at = os.clock() } end
+            local b = hud.base or { gems = gems, power = tp, at = os.clock() }
+            local hrs = math.max((os.clock() - b.at) / 3600, 1 / 60)
+            local dg = gems - b.gems
+            T.gems.Text = fmt(gems)
+            S.gems.Text = (dg >= 0 and "+" or "") .. fmt(dg) .. " • " .. fmt(dg / hrs) .. "/ชม."
             T.power.Text = okP and fmt(tp) or "-"
+            S.power.Text = tp - b.power ~= 0 and ((tp - b.power > 0 and "+" or "") .. fmt(tp - b.power)) or ""
             local units, gear, scrolls = 0, 0, 0
             if d then
                 for _ in pairs(d.owned or {}) do units += 1 end
@@ -1626,12 +1663,23 @@ task.spawn(function()
                 for _, c in pairs(d.scrolls or {}) do scrolls += tonumber(c) or 0 end
             end
             T.units.Text = fmt(units)
-            T.gear.Text = fmt(gear)
-            T.scrolls.Text = fmt(scrolls)
-            T.story.Text = ("%d / %d"):format(ktState.wins, ktState.loses)
+            S.units.Text = "ม้วน XP " .. fmt(scrolls)
+            T.story.Text = ("%d / %d"):format(stat.storyWin or 0, stat.storyLose or 0)
+            S.story.Text = "ดันผ่าน " .. tostring(ktState.pushed or 0) .. " ด่าน"
+            T.raid.Text = ("%d / %d"):format(stat.raidWin or 0, math.max(0, (stat.raidRuns or 0) - (stat.raidWin or 0)))
+            S.raid.Text = cfg.mainRaid and "โหมดตัวหลัก" or ("แพ้ติด " .. tostring(stat.raidLoseStreak or 0))
+            T.rush.Text = fmt(stat.rushCont or 0)
+            S.rush.Text = ""
+            pcall(function()
+                local left = BossRush.RestLeft(d.rushClearAt, serverNow())
+                S.rush.Text = (tonumber(left) or 0) > 0 and ("คูลดาวน์ %d นาที"):format(math.ceil(left / 60)) or "พร้อมเล่น"
+            end)
             T.rolls.Text = fmt(stat.rolls)
-            T.secret.Text = ("%d / %d"):format(stat.secretFought, stat.secretSeen)
+            S.rolls.Text = "บอสลับ " .. ("%d/%d"):format(stat.secretFought, stat.secretSeen)
+            T.gear.Text = fmt(gear)
+            S.gear.Text = ""
             T.claims.Text = fmt(stat.claims)
+            S.claims.Text = ""
             local okC, dd, n = pcall(Story.Continue, d)
             local total = Story and tonumber(Story.Count) or 0
             if okC and n then
@@ -2752,7 +2800,7 @@ buildTab("ไก่ตัน", function()
     toggle(sH, "APLKtHud", "โชว์หน้าจอสถานะไก่ตัน (HUD)", "RightCtrl = ซ่อน/โชว์ • ลากหัวการ์ดเพื่อย้าย", kt.hud, function(v) kt.hud = v; hud.hidden = false; ktSave() end)
     toggle(sH, "APLKtBlack", "จอดำหลัง HUD", "บังฉากเกมตอนไก่ตันทำงาน", kt.blackScreen, function(v) kt.blackScreen = v; ktSave() end)
     toggle(sH, "APLKt3d", "ปิดการเรนเดอร์ 3D ตอนไก่ตัน", "ลดการใช้ CPU/GPU มาก (เหมาะเปิดหลายจอ)", kt.no3d, function(v) kt.no3d = v; ktSave(); applyPerf() end)
-    slider(sH, "APLUiScale", "ขนาดหน้าต่างสคริปต์ (%)", "100 = พอดีจออัตโนมัติ • น้อยกว่า = เล็กลง", kt.uiScale, 50, 150, 0, function(v)
+    slider(sH, "APLUiScale", "ขนาดหน้าต่างสคริปต์ + HUD (%)", "100 = พอดีจออัตโนมัติ • น้อยกว่า = เล็กลง", kt.uiScale, 50, 150, 0, function(v)
         kt.uiScale = v; ktSave(); pcall(function() Fluent.fit() end)
     end)
     slider(sH, "APLKtFps", "จำกัด FPS", "0 = ไม่จำกัด (ต้องใช้ตัวรันที่มี setfpscap)", kt.fps, 0, 240, 0, function(v, r)
