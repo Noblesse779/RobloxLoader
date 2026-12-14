@@ -119,8 +119,7 @@ local cfg = {
     lobbyEvery = 120,
     partyAuto = false, partySize = 4, partyFriends = false,
     -- ในด่าน
-    promptAuto = false, promptKinds = { cash = true, scrap = true, ammo = true, heal = true, gas = true, search = true },
-    lootAuto = false, lootKinds = { LootCrate = true, Crate = true, GasCan = true, Toolbox = true, Cooler = true },
+    lootAuto = false, ammoAuto = false,
     healAuto = false, healAt = 40,
     repairAuto = false, repairAt = 50,
     upgradeAuto = false, upgradeKeep = 0, upgradeOrder = "ถูกสุดก่อน",
@@ -131,8 +130,8 @@ local cfg = {
     antiAfk = false,
 }
 local stat = {
-    lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", prompt = "-",
-    looted = 0, healed = 0, repaired = 0, built = 0, prompted = 0,
+    lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", ammo = "-",
+    looted = 0, healed = 0, repaired = 0, built = 0, ammoGot = 0,
 }
 
 ---------------------------------------------------------------- ล็อบบี้: รับของ
@@ -255,60 +254,8 @@ local function partyStep()
     end
 end
 
----------------------------------------------------------------- ในด่าน: เก็บของเข้ากระเป๋า
-local function packFull()
-    local max = LocalPlayer:GetAttribute("PackMax")
-    local folder = LocalPlayer:FindFirstChild(Grab and Grab.PACK_FOLDER or "R51Pack")
-    local n = 0
-    if folder then
-        for _, c in ipairs(folder:GetChildren()) do if c:IsA("Model") then n += 1 end end
-    else
-        n = tonumber(LocalPlayer:GetAttribute("PackCount")) or 0
-    end
-    return type(max) == "number" and n >= max, n, max
-end
-local function lootable(item, root)
-    if not (item:IsA("Model") and item:IsDescendantOf(workspace) and item.PrimaryPart) then return false end
-    if item:GetAttribute("CarriedBy") then return false end
-    if (item:GetAttribute("NoPickupUntil") or 0) > workspace:GetServerTimeNow() then return false end
-    local vehicles = workspace:FindFirstChild("R51Vehicles")
-    if vehicles and item:IsDescendantOf(vehicles) then return false end
-    if not cfg.lootKinds[item:GetAttribute("Kind") or ""] then return false end
-    return (item.PrimaryPart.Position - root.Position).Magnitude <= ((Grab and Grab.RANGE) or 12.5) - 1
-end
-local function lootStep()
-    local root = hrp()
-    if not root then return end
-    local full, n, max = packFull()
-    if full then stat.loot = ("กระเป๋าเต็ม %d/%d"):format(n, max or 0); return end
-    for _, item in ipairs(CollectionService:GetTagged((Grab and Grab.TAG) or "R51Grab")) do
-        if lootable(item, root) then
-            netEvent("GrabReq", item)
-            task.wait(0.3)
-            netEvent("PackStash", item)
-            task.wait(0.5)
-            -- ใส่กระเป๋าไม่ได้ (ของใหญ่/กระเป๋าเต็ม) แล้วยังถือค้างอยู่ -> วางลง
-            if item:IsDescendantOf(workspace) and item:GetAttribute("CarriedBy") ~= nil then
-                netEvent("GrabDrop", item, "drop")
-            end
-            stat.looted += 1
-            stat.loot = ("เก็บแล้ว %d ชิ้น • ล่าสุด %s"):format(stat.looted, tostring(item:GetAttribute("Kind") or item.Name))
-            return
-        end
-    end
-end
-
----------------------------------------------------------------- ในด่าน: เก็บของด้วยปุ่ม E (ดั้มในด่าน)
---   Map.R51Loot.*  : Grab "$14" (เงิน) / Salvage "20 scrap" / Take "SHELLS ×4" "PISTOL ×7" "Gas Can"
---   Supplies.*     : Take "First Aid"      R51Landmarks.*.SearchAnchor : Search
-local PROMPT_KINDS = {
-    { key = "cash", name = "เงิน ($)" },
-    { key = "scrap", name = "เศษเหล็ก (Salvage)" },
-    { key = "ammo", name = "กระสุน" },
-    { key = "heal", name = "ยา / First Aid" },
-    { key = "gas", name = "ถังน้ำมัน" },
-    { key = "search", name = "ค้นของ (Search)" },
-}
+---------------------------------------------------------------- ในด่าน: ปุ่ม E รอบตัว (ดั้มในด่าน)
+--   Map.R51Loot.*  : Grab "$14" (เงิน) / Take "SHELLS  ×4" "PISTOL  ×7" (กระสุน)
 local function promptKind(p)
     local a, o = p.ActionText or "", p.ObjectText or ""
     if a == "Grab" and o:find("%$") then return "cash" end
@@ -349,22 +296,126 @@ local function pressPrompt(p)
     end)
 end
 local pressedAt = {}
-local function promptLootStep()
-    local root = hrp()
-    if not root then return end
+-- ปุ่ม E ชนิดที่ต้องการที่อยู่ในระยะกด
+local function nearPrompts(kind, root)
+    local out = {}
     for p in pairs(prompts) do
         if not p.Parent then
             prompts[p] = nil
-        else
-            local kind = promptKind(p)
-            local pos = p.Enabled and kind and cfg.promptKinds[kind] and promptPos(p)
-            if pos and (pos - root.Position).Magnitude <= p.MaxActivationDistance - 0.5 and os.clock() - (pressedAt[p] or 0) > 2 then
-                pressedAt[p] = os.clock()
-                pressPrompt(p)
-                stat.prompted += 1
-                stat.prompt = ("เก็บแล้ว %d ครั้ง • ล่าสุด %s %s"):format(stat.prompted, p.ActionText, p.ObjectText)
-                return
+        elseif p.Enabled and promptKind(p) == kind and os.clock() - (pressedAt[p] or 0) > 2 then
+            local pos = promptPos(p)
+            if pos and (pos - root.Position).Magnitude <= p.MaxActivationDistance - 0.5 then table.insert(out, p) end
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------- ในด่าน: เก็บของอัตโนมัติ (แพงสุดก่อน + สลับของในกระเป๋า)
+--   ราคา = require(Road51.Value).price(ของ)   กระเป๋า = LocalPlayer.R51Pack (Model)  ช่อง = LocalPlayer.PackMax
+--   เก็บ = event("GrabReq")(ของ) -> event("PackStash")(ของ)   เอาออก = event("PackTake")(ตำแหน่งวาง, nil, ของ)
+local ValueMod = req(Road51 and Road51:FindFirstChild("Value"))
+local function priceOf(m)
+    if not ValueMod then return 0 end
+    local ok, p = pcall(ValueMod.price, m)
+    return ok and tonumber(p) or 0
+end
+local function packItems()
+    local folder = LocalPlayer:FindFirstChild((Grab and Grab.PACK_FOLDER) or "R51Pack")
+    local list = {}
+    for _, c in ipairs(folder and folder:GetChildren() or {}) do
+        if c:IsA("Model") then table.insert(list, c) end
+    end
+    return list
+end
+local function packFull()
+    local max = LocalPlayer:GetAttribute("PackMax")
+    local folder = LocalPlayer:FindFirstChild((Grab and Grab.PACK_FOLDER) or "R51Pack")
+    local n = folder and #packItems() or (tonumber(LocalPlayer:GetAttribute("PackCount")) or 0)
+    return type(max) == "number" and n >= max, n, max
+end
+local skipUntil = {}
+local function lootable(item, root)
+    if not (item:IsA("Model") and item:IsDescendantOf(workspace) and item.PrimaryPart) then return false end
+    if item:GetAttribute("CarriedBy") then return false end
+    if (skipUntil[item] or 0) > os.clock() then return false end
+    if (item:GetAttribute("NoPickupUntil") or 0) > workspace:GetServerTimeNow() then return false end
+    local vehicles = workspace:FindFirstChild("R51Vehicles")
+    if vehicles and item:IsDescendantOf(vehicles) then return false end
+    return (item.PrimaryPart.Position - root.Position).Magnitude <= ((Grab and Grab.RANGE) or 12.5) - 1
+end
+local function grabToPack(item)
+    netEvent("GrabReq", item)
+    task.wait(0.3)
+    netEvent("PackStash", item)
+    task.wait(0.5)
+    -- ใส่กระเป๋าไม่ได้ (ของใหญ่) แล้วยังถือค้าง -> วางลง แล้วข้ามชิ้นนี้ไปสักพัก
+    if item:IsDescendantOf(workspace) and item:GetAttribute("CarriedBy") ~= nil then
+        netEvent("GrabDrop", item, "drop")
+        skipUntil[item] = os.clock() + 60
+        return false
+    end
+    return not item:IsDescendantOf(workspace)
+end
+local function lootStep()
+    local root = hrp()
+    if not root then return end
+    -- เงินสดเข้ากระเป๋าตังทันที ไม่กินช่อง
+    for _, p in ipairs(nearPrompts("cash", root)) do
+        pressedAt[p] = os.clock()
+        pressPrompt(p)
+        stat.loot = "เก็บเงิน " .. tostring(p.ObjectText)
+        return
+    end
+    local best, bestP = nil, 0
+    for _, item in ipairs(CollectionService:GetTagged((Grab and Grab.TAG) or "R51Grab")) do
+        if lootable(item, root) then
+            local p = priceOf(item)
+            if p > bestP then best, bestP = item, p end
+        end
+    end
+    if not best then return end
+    local full, n, max = packFull()
+    if full then
+        local cheap, cheapP
+        for _, it in ipairs(packItems()) do
+            local p = priceOf(it)
+            if not cheapP or p < cheapP then cheap, cheapP = it, p end
+        end
+        if not cheap or cheapP >= bestP then
+            stat.loot = ("กระเป๋าเต็ม %d/%d • ของแถวนี้ไม่แพงกว่าในกระเป๋า"):format(n, max or 0)
+            return
+        end
+        netEvent("PackTake", root.CFrame * CFrame.new(0, 0, -4), nil, cheap)
+        task.wait(0.6)
+        log(("ทิ้ง %s ($%d) เก็บ %s ($%d) แทน"):format(tostring(cheap:GetAttribute("Kind") or cheap.Name), cheapP,
+            tostring(best:GetAttribute("Kind") or best.Name), bestP))
+    end
+    if grabToPack(best) then
+        stat.looted += 1
+        stat.loot = ("เก็บแล้ว %d ชิ้น • ล่าสุด %s ($%d)"):format(stat.looted, tostring(best:GetAttribute("Kind") or best.Name), bestP)
+    end
+end
+
+---------------------------------------------------------------- ในด่าน: เก็บกระสุนอัตโนมัติ
+-- กดเก็บกระสุนทุกชนิดที่อยู่ในระยะ ถ้ากดแล้วยังอยู่ = ชนิดนั้นเต็มแล้ว พักชนิดนั้นไว้ 20 วิ
+local ammoFullUntil = {}
+local function ammoStep()
+    local root = hrp()
+    if not root then return end
+    for _, p in ipairs(nearPrompts("ammo", root)) do
+        local kind = (p.ObjectText or ""):match("^(%S+)") or "?"
+        if (ammoFullUntil[kind] or 0) < os.clock() then
+            pressedAt[p] = os.clock()
+            pressPrompt(p)
+            task.wait(0.8)
+            if p.Parent and p.Enabled then
+                ammoFullUntil[kind] = os.clock() + 20
+                stat.ammo = kind .. " เต็มแล้ว"
+            else
+                stat.ammoGot += 1
+                stat.ammo = ("เก็บแล้ว %d ครั้ง • ล่าสุด %s"):format(stat.ammoGot, tostring(p.ObjectText))
             end
+            return
         end
     end
 end
@@ -474,7 +525,7 @@ task.spawn(function()
                 if cfg.partyAuto then partyStep() end
             else
                 if cfg.healAuto then healStep() end
-                if cfg.promptAuto then promptLootStep() end
+                if cfg.ammoAuto then ammoStep() end
                 if cfg.lootAuto then lootStep() end
                 if cfg.repairAuto then repairStep() end
                 if cfg.upgradeAuto then upgradeStep() end
@@ -528,7 +579,8 @@ task.spawn(function()
                             if dist <= cfg.espDist then
                                 local kind = item:GetAttribute("Kind") or item.Name
                                 local def = Grab and Grab.KINDS and Grab.KINDS[kind]
-                                espTag(p, ("%s  %dm"):format(def and def.name or kind, dist), Color3.fromRGB(255, 210, 90))
+                                local price = priceOf(item)
+                                espTag(p, ("%s%s  %dm"):format(def and def.name or kind, price > 0 and ("  $" .. price) or "", dist), Color3.fromRGB(255, 210, 90))
                             end
                         end
                     end
@@ -768,27 +820,9 @@ end) end
 ------------------------------------------------ ในด่าน
 if not LOBBY then buildTab("ในด่าน", function()
     runPara = para(Tabs.run, "สถานะในด่าน")
-    local sp = Tabs.run:AddSection("เก็บของรอบตัว (ปุ่ม E)")
-    toggle(sp, "R51Prompt", "▶ กด E เก็บของรอบตัวอัตโนมัติ", "เงิน • เศษเหล็ก • กระสุน • ยา • ถังน้ำมัน • จุดค้นของ ที่อยู่ในระยะกด", function(v) cfg.promptAuto = v end)
-    for _, k in ipairs(PROMPT_KINDS) do
-        safe("E " .. k.key, function()
-            sp:AddToggle("R51PromptKind_" .. k.key, { Title = "เก็บ " .. k.name, Default = true })
-                :OnChanged(function(v) cfg.promptKinds[k.key] = v end)
-        end)
-    end
-
-    local sl = Tabs.run:AddSection("หยิบของใส่กระเป๋า (ของชิ้นใหญ่)")
-    toggle(sl, "R51Loot", "▶ เก็บของใกล้ตัวอัตโนมัติ", "หยิบของในระยะมือเอื้อมแล้วใส่กระเป๋า (ไม่แตะของที่ติดอยู่บนรถ)", function(v) cfg.lootAuto = v end)
-    local kinds = {}
-    for k in pairs(Grab and Grab.KINDS or {}) do table.insert(kinds, k) end
-    table.sort(kinds)
-    for _, k in ipairs(kinds) do
-        local def = type(Grab.KINDS[k]) == "table" and Grab.KINDS[k] or {}
-        safe("เก็บ " .. k, function()
-            sl:AddToggle("R51LootKind_" .. k, { Title = "เก็บ " .. (def.name or k), Default = cfg.lootKinds[k] == true })
-                :OnChanged(function(v) cfg.lootKinds[k] = v or nil end)
-        end)
-    end
+    local sl = Tabs.run:AddSection("เก็บของ")
+    toggle(sl, "R51Loot", "เก็บของอัตโนมัติ", "เก็บชิ้นที่แพงที่สุดก่อน • กระเป๋าเต็มแล้วเจอชิ้นแพงกว่า จะทิ้งชิ้นถูกสุดแล้วเก็บแทน • เงินสดเก็บทันที", function(v) cfg.lootAuto = v end)
+    toggle(sl, "R51Ammo", "เก็บกระสุนอัตโนมัติ", "เก็บกระสุนทุกชนิดที่อยู่ใกล้ จนกว่าชนิดนั้นจะเต็ม", function(v) cfg.ammoAuto = v end)
 
     local sh = Tabs.run:AddSection("เลือด")
     toggle(sh, "R51Heal", "ใช้ยาอัตโนมัติเมื่อเลือดต่ำ", "ใช้ First Aid / Bandage ที่มีในกระเป๋า", function(v) cfg.healAuto = v end)
@@ -849,10 +883,10 @@ task.spawn(function()
             where, tostring(LocalPlayer:GetAttribute("Commissary") or "-"), tostring(LocalPlayer:GetAttribute("R51StreakCount") or "-"),
             tostring(LocalPlayer:GetAttribute("R51SalvageBank") or 0), stat.lobby, stat.party))
         setP(codePara, stat.codes)
-        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nปุ่ม E: %s\nหยิบของ: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
-            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.prompt, stat.loot, stat.heal, stat.rv, stat.upgrade))
-        setP(allPara, ("ตอนนี้: %s\nกด E %d • หยิบของ %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nปุ่มที่สร้างไม่ได้: %d"):format(
-            where, stat.prompted, stat.looted, stat.healed, stat.repaired, stat.built, uiErrors))
+        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nเก็บของ: %s\nกระสุน: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
+            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.loot, stat.ammo, stat.heal, stat.rv, stat.upgrade))
+        setP(allPara, ("ตอนนี้: %s\nเก็บของ %d • กระสุน %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nปุ่มที่สร้างไม่ได้: %d"):format(
+            where, stat.looted, stat.ammoGot, stat.healed, stat.repaired, stat.built, uiErrors))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
