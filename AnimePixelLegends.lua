@@ -101,7 +101,7 @@ local cfg = {
     -- รางวัล
     claimLoop = false, claimEvery = 90,
     claim = { daily = true, bonus = true, offline = true, all = true, group = false },
-    tavernLoop = false,
+    tavernLoop = false, tavernSend = false,
     -- ฟาร์มเสริม
     crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0,
     ramenLoop = false, ramenMeal = nil, ramenCook = true, ramenEat = true,
@@ -144,10 +144,17 @@ end
 
 ---------------------------------------------------------------- ข้อมูลผู้เล่น
 local captured
-pcall(function()
-    RS:WaitForChild("Remotes"):WaitForChild("Data").OnClientEvent:Connect(function(d)
-        if type(d) == "table" then captured = d end
-    end)
+-- เกมเอา Remotes.Data ออกแล้ว (ดั้ม 14/12): รอแบบมีกำหนดเวลาเบื้องหลัง ไม่ให้สคริปต์ค้างก่อนเปิดหน้าต่าง
+task.spawn(function()
+    local remotes = RS:WaitForChild("Remotes", 30)
+    local ev = remotes and remotes:WaitForChild("Data", 30)
+    if ev then
+        pcall(function()
+            ev.OnClientEvent:Connect(function(d)
+                if type(d) == "table" then captured = d end
+            end)
+        end)
+    end
 end)
 local function data()
     if UI and UI.Data then
@@ -384,6 +391,75 @@ local function claimNow()
     stat.claim = ("%s ได้ %d อย่าง %s (รวม %d)"):format(os.date("%H:%M"), got,
         #list > 0 and ("[" .. table.concat(list, ",") .. "]") or "", stat.claims)
 end
+-- ส่งภารกิจ Tavern (ดั้ม 14/12): Func("Tavern"):InvokeServer("send", ภารกิจที่, {ตัวละคร...})
+--   กระดาน = Tavern.Board(UserId, วัน, ครั้งที่สุ่มกระดาน)  ส่งแล้ว = Tavern.Today(data)[3][tostring(ที่)]
+--   ต้องครบ mission.size และผ่าน Tavern.Met(data, mission, ทีม).all   ห้ามใช้ตัวในทีม / ตัวที่ออกภารกิจอยู่
+stat.tavernSend = "-"
+local function tavernPick(d, mission, pool)
+    local chosen, used = {}, {}
+    for _, req in ipairs(mission.reqs or {}) do
+        local have = 0
+        for _, k in ipairs(chosen) do if Tavern.Fits(req, k) then have += 1 end end
+        for _, k in ipairs(pool) do
+            if have >= (req.n or 1) then break end
+            if not used[k] and #chosen < mission.size and Tavern.Fits(req, k) then
+                table.insert(chosen, k); used[k] = true; have += 1
+            end
+        end
+    end
+    for _, k in ipairs(pool) do
+        if #chosen >= mission.size then break end
+        if not used[k] then table.insert(chosen, k); used[k] = true end
+    end
+    local ok, met = pcall(Tavern.Met, d, mission, chosen)
+    if ok and type(met) == "table" and met.full and met.all then return chosen end
+    return nil
+end
+local function tavernSend()
+    local d = data()
+    if not (d and Tavern and Tavern.Board and Tavern.Met) then stat.tavernSend = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    local now = Tavern.Now()
+    local day, re, took = Tavern.Today(d, now)
+    local busy = 0
+    for _, r in ipairs(Tavern.Runs(d, now)) do
+        if r.i <= Tavern.SlotCount(d) then busy += 1 end
+    end
+    local free = Tavern.SlotCount(d) - busy
+    if free <= 0 then stat.tavernSend = "ช่องส่งเต็ม (เก็บภารกิจที่ครบก่อน)"; return end
+    local board = Tavern.Board(LocalPlayer.UserId, day, re)
+    local inTeam = {}
+    for _, k in ipairs(d.team or {}) do inTeam[k] = true end
+    local sent, skipped = 0, 0
+    for idx = 1, Tavern.Count(d) do
+        if free <= 0 then break end
+        local mission = board[idx]
+        if mission and not took[tostring(idx)] then
+            -- ตัวที่ว่าง: มีแล้ว ไม่อยู่ในทีม ไม่ได้ออกภารกิจ  เรียงเกรดสูงก่อน (เพิ่มรางวัล)
+            local pool = {}
+            for k, v in pairs(d.owned or {}) do
+                if v and not inTeam[k] and not Tavern.IsAway(d, k, now) then table.insert(pool, k) end
+            end
+            table.sort(pool, function(a, b) return (tonumber(d.owned[a]) or 0) > (tonumber(d.owned[b]) or 0) end)
+            local party = tavernPick(d, mission, pool)
+            if party then
+                local r, err = invoke("Tavern", "send", idx, party)
+                if okOf(r) then
+                    sent += 1; free -= 1
+                    log(("ส่งภารกิจ Tavern %s (%d ชม.)"):format(tostring(mission.name), tonumber(mission.hours) or 0))
+                    d = data() or d
+                    task.wait(0.8)
+                else
+                    skipped += 1
+                    stat.tavernSend = "ส่งไม่ได้: " .. msgOf(r, err)
+                end
+            else
+                skipped += 1
+            end
+        end
+    end
+    stat.tavernSend = ("%s ส่ง %d ภารกิจ%s"):format(os.date("%H:%M"), sent,
+        skipped > 0 and (" • ตัวละครว่างไม่พอ %d ภารกิจ"):format(skipped) or "")
+end
 local function tavernNow()
     local d = data()
     if not (d and Tavern and Tavern.Runs) then stat.tavern = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
@@ -411,9 +487,13 @@ task.spawn(function()
             nextClaim = os.clock() + cfg.claimEvery
             pcall(claimNow)
         end
-        if cfg.tavernLoop and os.clock() >= nextTav then
+        if (cfg.tavernLoop or cfg.tavernSend) and os.clock() >= nextTav then
             nextTav = os.clock() + 60
-            pcall(tavernNow)
+            if cfg.tavernLoop then pcall(tavernNow) end
+            if cfg.tavernSend then
+                local ok, e = pcall(tavernSend)
+                if not ok then stat.tavernSend = "พัง: " .. tostring(e) end
+            end
         end
         task.wait(1)
     end
@@ -1781,7 +1861,9 @@ buildTab("รางวัล", function()
     button(sC, "รับตอนนี้", nil, function() claimNow() end)
 
     local sT = Tabs.reward:AddSection("Tavern")
-    toggle(sT, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที (ส่งภารกิจใหม่ต้องเลือกทีมในเกม)", false, function(v) cfg.tavernLoop = v end)
+    toggle(sT, "APLTavernLoop", "▶ เก็บภารกิจที่ครบเวลาอัตโนมัติ", "เช็คทุก 1 นาที", false, function(v) cfg.tavernLoop = v end)
+    toggle(sT, "APLTavernSend", "▶ ส่งภารกิจใหม่อัตโนมัติ", "เลือกตัวละครที่ว่างให้ตรงเงื่อนไขภารกิจ (ไม่ใช้ตัวในทีม) เกรดสูงก่อน", false, function(v) cfg.tavernSend = v end)
+    button(sT, "ส่งภารกิจตอนนี้", nil, function() tavernSend() end)
     button(sT, "เก็บตอนนี้", nil, function() tavernNow() end)
     button(sT, "สุ่มภารกิจใหม่ (Reroll)", "อาจใช้ของในเกมตามที่เกมกำหนด", function()
         local r, e = invoke("Tavern", "reroll"); stat.tavern = "Reroll: " .. msgOf(r, e)
@@ -1912,7 +1994,7 @@ buildTab("อื่นๆ", function()
         log("Job ID: " .. game.JobId)
     end)
     button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTavernSend", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -1966,7 +2048,7 @@ task.spawn(function()
             left and (left > 0 and ("\nคูลดาวน์ Rush อีก %d นาที"):format(math.ceil(left / 60)) or "\nRush พร้อมลง") or "",
             stat.elem, stat.wb))
         setP(sumPara, ("เพชร: %d\n%s"):format(gems, stat.summon))
-        setP(rewPara, ("รางวัล: %s\nTavern: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.code))
+        setP(rewPara, ("รางวัล: %s\nTavern: %s\nส่งภารกิจ: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.tavernSend, stat.code))
         setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d"):format(
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
