@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.1 • 14/12"
+local VERSION = "v4.2 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -2037,6 +2037,7 @@ function TR.players()
     return out
 end
 function TR.allowed(userId, name)
+    if next(TR.allow) == nil then return true end -- ไม่ได้ใส่ชื่อ = รับจากทุกคน (ยังกดพร้อมเฉพาะตอนเราไม่ได้ใส่ของ)
     local p = Players:GetPlayerByUserId(tonumber(userId) or 0)
     for n in pairs(TR.allow) do
         if (name and n == tostring(name):lower()) or (p and (n == p.Name:lower() or n == p.DisplayName:lower())) then return true end
@@ -3035,13 +3036,13 @@ buildTab("เทรด", function()
 
     local sR = Tabs.trade:AddSection("2. ตัวหลัก: รับเทรดจากตัวรอง")
     safe("ช่องชื่อที่อนุญาต", function()
-        sR:AddInput("APLTradeAllow", { Title = "ชื่อตัวรองที่อนุญาต", Description = "ใส่ชื่อผู้ใช้ หลายชื่อคั่นด้วย , หรือเว้นวรรค (คนอื่นยื่นมาจะไม่รับ)", Default = "", Finished = false })
+        sR:AddInput("APLTradeAllow", { Title = "ชื่อตัวรองที่อนุญาต (ไม่ต้องใส่ก็ได้)", Description = "ว่าง = รับจากทุกคน • ใส่ชื่อ = รับเฉพาะชื่อนั้น คั่นด้วย , หรือเว้นวรรค", Default = "", Finished = false })
             :OnChanged(function(v)
                 TR.allow = {}
                 for n in tostring(v):gmatch("[^,%s]+") do TR.allow[n:lower()] = true end
             end)
     end)
-    toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดจากตัวรอง", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะชื่อที่อนุญาต และเฉพาะตอนเราไม่ได้ใส่ของ", false, function(v) TR.autoAccept = v end)
+    toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดจากตัวรอง", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะตอนเราไม่ได้ใส่ของ (ไม่มีทางเสียของ) • ไม่ใส่ชื่อ = รับทุกคน", false, function(v) TR.autoAccept = v end)
 end)
 buildTab("ตั้งค่า", function()
     local sM = Tabs.misc:AddSection("1. เซิร์ฟเวอร์ / กันหลุด")
