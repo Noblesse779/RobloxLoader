@@ -673,17 +673,37 @@ local function para(t, title)
     return p
 end
 
-local Tabs = {
-    lobby = tab("ล็อบบี้", "home"),
-    run = tab("ในด่าน", "truck"),
-    esp = tab("มองเห็น", "eye"),
-    misc = tab("อื่นๆ", "settings"),
-    status = tab("สถานะ", "list"),
-}
-
------------------------------------------------- ล็อบบี้
-local lobbyPara = para(Tabs.lobby, "สถานะล็อบบี้")
+-- ล็อบบี้กับในด่านเป็นเซิร์ฟคนละแบบ: โชว์เฉพาะแท็บของที่ที่อยู่
+-- workspace.BootMode = "Lobby" (ล็อบบี้) / "Game" (ในด่าน) เกมตั้งค่าหลังโหลดเสร็จ รอได้ไม่เกิน 10 วิ
 do
+    local t = os.clock() + 10
+    while workspace:GetAttribute("BootMode") == nil and os.clock() < t do task.wait(0.2) end
+end
+local LOBBY = inLobby()
+local Tabs = {}
+if LOBBY then
+    Tabs.lobby = tab("ล็อบบี้", "home")
+else
+    Tabs.run = tab("ในด่าน", "truck")
+    Tabs.esp = tab("มองเห็น", "eye")
+end
+Tabs.misc = tab("อื่นๆ", "settings")
+Tabs.status = tab("สถานะ", "list")
+
+-- สร้างทีละแท็บแบบกันพัง: แท็บไหนพังเด้งแจ้งเตือนบอกสาเหตุ แท็บอื่นยังขึ้นครบ
+local function buildTab(name, fn)
+    local ok, e = xpcall(fn, function(err) return tostring(err) end)
+    if not ok then
+        uiErrors += 1
+        log("แท็บ " .. name .. " สร้างไม่ครบ: " .. tostring(e))
+        pcall(function() Fluent:Notify({ Title = "แท็บ " .. name .. " มีปัญหา", Content = tostring(e), Duration = 15 }) end)
+    end
+end
+
+local lobbyPara, codePara, runPara
+------------------------------------------------ ล็อบบี้
+if LOBBY then buildTab("ล็อบบี้", function()
+    lobbyPara = para(Tabs.lobby, "สถานะล็อบบี้")
     local s = Tabs.lobby:AddSection("รับของอัตโนมัติ")
     toggle(s, "R51Daily", "รับของล็อกอินรายวัน", "รับทันทีที่ถึงเวลา (Daily Streak)", function(v) cfg.dailyAuto = v end)
     toggle(s, "R51Index", "รับรางวัลดัชนีศัตรู", "Enemy Index: รับทั้งหมดที่ค้าง", function(v) cfg.indexAuto = v end)
@@ -714,7 +734,7 @@ do
     local classes, classIds = {}, {}
     local owned = saved()[ClassConfig and ClassConfig.OWNED_KEY or "Classes"]
     for id, c in pairs(ClassConfig and ClassConfig.Classes or {}) do
-        if id == "None" or (type(owned) == "table" and owned[id]) then
+        if type(c) == "table" and (id == "None" or (type(owned) == "table" and owned[id])) then
             local label = ("%s (%s)"):format(c.name or id, c.tagline or "")
             table.insert(classes, label); classIds[label] = id
         end
@@ -742,11 +762,12 @@ do
         local r, e = invokeR("TruckEquip", truckIds[pickTruck])
         log("ใช้รถ " .. tostring(pickTruck) .. ": " .. codeOf(r, e))
     end)
-end
+    codePara = para(Tabs.lobby, "ผลการแลกโค้ด")
+end) end
 
 ------------------------------------------------ ในด่าน
-local runPara = para(Tabs.run, "สถานะในด่าน")
-do
+if not LOBBY then buildTab("ในด่าน", function()
+    runPara = para(Tabs.run, "สถานะในด่าน")
     local sp = Tabs.run:AddSection("เก็บของรอบตัว (ปุ่ม E)")
     toggle(sp, "R51Prompt", "▶ กด E เก็บของรอบตัวอัตโนมัติ", "เงิน • เศษเหล็ก • กระสุน • ยา • ถังน้ำมัน • จุดค้นของ ที่อยู่ในระยะกด", function(v) cfg.promptAuto = v end)
     for _, k in ipairs(PROMPT_KINDS) do
@@ -762,7 +783,7 @@ do
     for k in pairs(Grab and Grab.KINDS or {}) do table.insert(kinds, k) end
     table.sort(kinds)
     for _, k in ipairs(kinds) do
-        local def = Grab.KINDS[k]
+        local def = type(Grab.KINDS[k]) == "table" and Grab.KINDS[k] or {}
         safe("เก็บ " .. k, function()
             sl:AddToggle("R51LootKind_" .. k, { Title = "เก็บ " .. (def.name or k), Default = cfg.lootKinds[k] == true })
                 :OnChanged(function(v) cfg.lootKinds[k] = v or nil end)
@@ -782,18 +803,18 @@ do
 
     local se = Tabs.run:AddSection("จบรอบ")
     toggle(se, "R51Return", "กลับล็อบบี้อัตโนมัติเมื่อจบรอบ", "รอดูหน้าสรุป 5 วิ แล้วกดกลับให้", function(v) cfg.lobbyReturn = v end)
-end
+end) end
 
 ------------------------------------------------ มองเห็น
-do
+if not LOBBY then buildTab("มองเห็น", function()
     local s = Tabs.esp:AddSection("ESP")
     toggle(s, "R51EspLoot", "มองเห็นของที่เก็บได้", "ของกด E (สีเขียว) • ของหยิบได้ (สีเหลือง)", function(v) cfg.espLoot = v end)
     toggle(s, "R51EspEnemy", "มองเห็นศัตรู", "ชื่อ + ระยะ + เลือด (สีแดง)", function(v) cfg.espEnemy = v end)
     slider(s, "R51EspDist", "ระยะที่แสดง", "", 250, 50, 1000, function(v) cfg.espDist = v end)
-end
+end) end
 
 ------------------------------------------------ อื่นๆ
-do
+buildTab("อื่นๆ", function()
     local s = Tabs.misc:AddSection("ตัวช่วย")
     toggle(s, "R51Afk", "กันหลุด AFK", "", function(v) cfg.antiAfk = v end)
     button(s, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
@@ -808,15 +829,15 @@ do
         env.R51Run = (env.R51Run or 0) + 1
         pcall(function() Fluent:Destroy() end)
     end)
-end
+end)
 
 local allPara = para(Tabs.status, "ภาพรวม")
 local logPara = para(Tabs.status, "บันทึก")
-local codePara = para(Tabs.lobby, "ผลการแลกโค้ด")
 
-pcall(function() Window:SelectTab(inLobby() and 1 or 2) end)
+pcall(function() Window:SelectTab(1) end)
 pcall(function()
-    Fluent:Notify({ Title = "Road to Area 51", Content = (inLobby() and "อยู่ในล็อบบี้" or "อยู่ในด่าน") .. " • RightCtrl ซ่อน/โชว์", Duration = 6 })
+    Fluent:Notify({ Title = "Road to Area 51", Content = (LOBBY and "อยู่ในล็อบบี้" or "อยู่ในด่าน") .. " • RightCtrl ซ่อน/โชว์"
+        .. (uiErrors > 0 and (" • สร้างไม่ได้ %d จุด ดูแท็บสถานะ"):format(uiErrors) or ""), Duration = 6 })
 end)
 
 local function setP(p, s) if p then pcall(function() p:SetDesc(s) end) end end
