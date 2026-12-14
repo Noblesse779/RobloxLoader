@@ -22,6 +22,7 @@ local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
+local VERSION = "v6 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.R51Run = (env.R51Run or 0) + 1
 local RUN = env.R51Run
@@ -559,16 +560,28 @@ local function espTag(target, text, color)
         lb.Parent = bb
         bb.Parent = espFolder
         e = { bb = bb, lb = lb }
+        -- เส้นไฮไลต์รอบของ (Roblox วาดพร้อมกันได้ ~31 อัน)
+        local nHl = 0
+        for _, x in pairs(espTags) do if x.hl then nHl += 1 end end
+        if nHl < 28 then
+            local hl = Instance.new("Highlight")
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.FillTransparency = 0.75
+            hl.Adornee = (target.Parent and target.Parent:IsA("Model")) and target.Parent or target
+            hl.Parent = espFolder
+            e.hl = hl
+        end
         espTags[target] = e
     end
     e.bb.Adornee = target
     e.lb.Text = text
     e.lb.TextColor3 = color
+    if e.hl then e.hl.OutlineColor = color; e.hl.FillColor = color end
     e.seen = true
 end
 task.spawn(function()
     while alive() do
-        pcall(function()
+        local okEsp, errEsp = pcall(function()
             for _, e in pairs(espTags) do e.seen = false end
             local root = hrp()
             if root and not inLobby() then
@@ -621,13 +634,22 @@ task.spawn(function()
                 end
             end
             for t, e in pairs(espTags) do
-                if not e.seen or not t.Parent then e.bb:Destroy(); espTags[t] = nil end
+                if not e.seen or not t.Parent then
+                    e.bb:Destroy()
+                    if e.hl then e.hl:Destroy() end
+                    espTags[t] = nil
+                end
             end
             local nTags = 0
             for _ in pairs(espTags) do nTags += 1 end
             stat.esp = ("%d ป้าย • ของที่หยิบได้ทั้งแมพ %d ชิ้น • ปุ่ม E %d จุด"):format(nTags,
                 #CollectionService:GetTagged((Grab and Grab.TAG) or "R51Grab"), (function() local n = 0 for _ in pairs(prompts) do n += 1 end return n end)())
         end)
+        if not okEsp then
+            if stat.espErr ~= tostring(errEsp) then log("ESP พัง: " .. tostring(errEsp)) end
+            stat.espErr = tostring(errEsp)
+            stat.esp = "พัง: " .. tostring(errEsp)
+        end
         task.wait(0.4)
     end
     espFolder:Destroy()
@@ -681,7 +703,7 @@ if env.R51Fluent then pcall(function() env.R51Fluent:Destroy() end) end
 env.R51Fluent = Fluent
 
 local Window = Fluent:CreateWindow({
-    Title = "Road to Area 51",
+    Title = "Road to Area 51  " .. VERSION,
     SubTitle = "ล็อบบี้ • ในด่าน • ESP",
     TabWidth = 150,
     Size = UDim2.fromOffset(620, 480),
@@ -875,7 +897,7 @@ local logPara = para(Tabs.status, "บันทึก")
 
 pcall(function() Window:SelectTab(1) end)
 pcall(function()
-    Fluent:Notify({ Title = "Road to Area 51", Content = (LOBBY and "อยู่ในล็อบบี้" or "อยู่ในด่าน") .. " • RightCtrl ซ่อน/โชว์"
+    Fluent:Notify({ Title = "Road to Area 51 " .. VERSION, Content = (LOBBY and "อยู่ในล็อบบี้" or "อยู่ในด่าน") .. " • RightCtrl ซ่อน/โชว์"
         .. (uiErrors > 0 and (" • สร้างไม่ได้ %d จุด ดูแท็บสถานะ"):format(uiErrors) or ""), Duration = 6 })
 end)
 
