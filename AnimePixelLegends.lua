@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.0 • 14/12"
+local VERSION = "v3.1 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -81,7 +81,7 @@ local cfg = {
     -- ตัวละคร / เกียร์
     gearMode = "ข้อมูลเกม (พลังจริง)",
     teamAuto = false, gearAuto = false, gearOnce = false, gearUp = false, gearUpMax = 5,
-    gearBreak = false, gearBreakSafe = true, heroScope = "เฉพาะตัวในทีม",
+    gearBreak = false, gearBreakSafe = true, gearBreakBelowA = true, gearMinRarity = 1, heroScope = "เฉพาะตัวในทีม",
     scrollAuto = false, scroll = { s = true, m = true, l = true }, scrollKeep = 0,
     dupeAuto = false, dupeTeamOnly = false, awakenAuto = false, awakenTeamOnly = true,
     heroEvery = 30,
@@ -994,7 +994,7 @@ local function doGearUpgrade()
     local ups = 0
     for _, key in ipairs(d.team or {}) do
         for _, gid in ipairs(d.equip[key] or {}) do
-            if gid ~= "" and d.gear and d.gear[gid] then
+            if gid ~= "" and d.gear and d.gear[gid] and (tonumber(d.gear[gid].r) or 0) >= cfg.gearMinRarity then
                 for _ = 1, 30 do
                     if not alive() or not cfg.gearUp then return ups end
                     local g = data().gear[gid]
@@ -1026,7 +1026,7 @@ local function doGearBreak()
                 if not alive() or not cfg.gearBreak then return n end
                 d = data()
                 local g = gid ~= "" and d.gear and d.gear[gid]
-                if not (g and Meta.BreakStep(g)) then break end
+                if not (g and Meta.BreakStep(g)) or (tonumber(g.r) or 0) < cfg.gearMinRarity then break end
                 local q = 0
                 pcall(function() q = Equip.Quality(g) end)
                 local pick
@@ -1034,7 +1034,10 @@ local function doGearBreak()
                     local c = d.gear[cid]
                     local cq = 0
                     pcall(function() cq = Equip.Quality(c) end)
-                    if c and (not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))) then pick = cid; break end
+                    -- เกรด A = Quality >= 0.7 (Equip.Grades)  ->  "ต่ำกว่า A" คือ B / C / D
+                    local okA = not cfg.gearBreakBelowA or cq < 0.7
+                    local okWorse = not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))
+                    if c and okA and okWorse then pick = cid; break end
                 end
                 if not pick then break end
                 local r, err = invoke("Gear", "limit", gid, { pick })
@@ -1173,7 +1176,7 @@ local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
 local kt = {
     on = false, autoStart = false,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
-    secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true,
+    secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker",
 }
@@ -1247,10 +1250,39 @@ local function ktCanSummon()
     if not d then return false end
     return (tonumber(d.gems) or 0) - costOf(d, cfg.sumCount) >= kt.sumKeep
 end
+-- แผนเกียร์ทอง: ทีมยังมีช่องที่ไม่ใช่ Legendary (gear.r >= 4) -> ฟาร์ม Story + ใส่ชิ้นดีสุด ไม่ตีบวก
+--                ครบแล้ว -> ตีบวกเฉพาะ Legendary ขึ้นไป: +1..+5 แร่, +6..+10 กินชิ้นซ้ำเกรดต่ำกว่า A
+local function ktGearPlan()
+    local d = data()
+    if not (d and d.team) then return end
+    local gold, total = 0, 0
+    for _, key in ipairs(d.team) do
+        for slot = 1, gearSlots() do
+            total += 1
+            local gid = d.equip and d.equip[key] and d.equip[key][slot]
+            local g = gid and gid ~= "" and d.gear and d.gear[gid]
+            if g and (tonumber(g.r) or 0) >= 4 then gold += 1 end
+        end
+    end
+    local ready = total > 0 and gold >= total
+    ktState.gear = ("เกียร์ทอง %d/%d ช่อง%s"):format(gold, total, ready and " • ตีบวกถึง +10" or " • ฟาร์ม Story หาเกียร์ทอง")
+    cfg.gearMinRarity = 4
+    if ready then
+        cfg.gearUpMax = 5; cfg.gearBreakBelowA = true; cfg.gearBreakSafe = false
+        if not optVal("APLGearUp") then setToggle("APLGearUp", true) end
+        if not optVal("APLGearBreak") then setToggle("APLGearBreak", true) end
+    else
+        if optVal("APLGearUp") then setToggle("APLGearUp", false) end
+        if optVal("APLGearBreak") then setToggle("APLGearBreak", false) end
+        if not kt.story and not optVal("APLStoryLoop") then setToggle("APLStoryLoop", true) end
+    end
+end
 local function ktApply(first)
+    if kt.gearPlan then pcall(ktGearPlan) end
     for _, k in ipairs(KT_ORDER) do
         for _, id in ipairs(KT_MAP[k]) do
             local want = kt[k] == true
+            if id == "APLGearUp" and kt.gearPlan then want = optVal(id) end
             if id == "APLSumLoop" then want = want and ktCanSummon() end
             if optVal(id) ~= want and (first or want) then setToggle(id, want) end
         end
@@ -1276,6 +1308,8 @@ local function ktStop()
     kt.on = false
     for _, ids in pairs(KT_MAP) do for _, id in ipairs(ids) do setToggle(id, false) end end
     setToggle("APLRaidLoop", false)
+    setToggle("APLGearBreak", false)
+    cfg.gearMinRarity = 1
     stopGameAuto("ปิดไก่ตัน")
     ktState.doing = "ปิดอยู่"
     log("ปิดโหมดไก่ตัน")
@@ -2224,6 +2258,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtElem", "elem", "Elem Rush", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน")
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
+    sub("APLKtGear", "gearPlan", "แผนเกียร์ทอง", "เกียร์ทีมยังไม่ใช่ Legendary ครบ -> ฟาร์ม Story ไม่ตีบวก • ครบแล้ว -> ตีบวกเฉพาะเกียร์ทองถึง +10 (กินชิ้นซ้ำเกรดต่ำกว่า A)")
 
     local sC = Tabs.kaitun:AddSection("3. ตั้งค่าไก่ตัน")
     input(sC, "APLKtSumKeep", "เก็บเพชรไว้อย่างน้อย", "สุ่มเฉพาะเพชรที่เกินจากนี้", tostring(kt.sumKeep), true, function(v)
@@ -2528,6 +2563,7 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearUp", "▶ ตีบวก +1 ถึง +5 (ใช้แร่)", "เฉพาะเกียร์ที่ทีมใส่ • ไม่ใช้เกียร์ชิ้นอื่นเลย", false, function(v) cfg.gearUp = v end)
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
+    toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S เก็บไว้)", true, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
@@ -2735,7 +2771,7 @@ task.spawn(function()
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
-        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d"):format(
+        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "")):format(
             kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
