@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.6 • 14/12"
+local VERSION = "v4.7 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1241,6 +1241,24 @@ local function canSaveHere()
     end
     return true, "บันทึกอัตโนมัติ (แยกไฟล์ตามไอดี)"
 end
+-- ตั้งที่ตัวหลักครั้งเดียว ไอดีอื่นตามหมด: ตัวหลักเขียนค่าลง APL/*_shared.json  ไอดีอื่นโหลดค่าของตัวเองแล้วทับด้วยค่าตัวหลัก
+--   ยกเว้นปุ่มที่ต้องต่างกันในแต่ละไอดี (เทรด / โหมดตัวหลัก)
+local SHARE = { kt = "APL/kaitun_shared.json", ui = "APL/ui_shared.json" }
+function SHARE.isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true end
+function SHARE.skip(id) return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainNames" end
+function SHARE.read(file)
+    local t
+    pcall(function()
+        if typeof(isfile) == "function" and isfile(file) then t = HttpService:JSONDecode(readfile(file)) end
+    end)
+    return type(t) == "table" and t or nil
+end
+function SHARE.write(file, t)
+    pcall(function()
+        if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("APL")) then makefolder("APL") end
+        writefile(file, HttpService:JSONEncode(t))
+    end)
+end
 do
 local KT_DIR = "APL"
 local KT_FILE = KT_DIR .. "/kaitun_" .. tostring(LocalPlayer.UserId) .. ".json"
@@ -1253,6 +1271,13 @@ pcall(function()
         end
     end
 end)
+if SHARE.isMain() then
+    if canFile and isfile(KT_FILE) then SHARE.write(SHARE.kt, kt) end -- เปิดตัวหลักทีไร ส่งค่าล่าสุดให้ไอดีอื่น
+else
+    for k, v in pairs(SHARE.read(SHARE.kt) or {}) do
+        if k ~= "on" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v; SHARE.usedKt = true end
+    end
+end
 -- ทุกจอบันทึก (รวมจอจาก Roblox Manager) แยกไฟล์ตาม UserId จึงไม่ทับกัน
 function ktSave()
     if not canSaveHere() then return end
@@ -1260,6 +1285,7 @@ function ktSave()
         if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
         writefile(KT_FILE, HttpService:JSONEncode(kt))
     end)
+    if SHARE.isMain() then SHARE.write(SHARE.kt, kt) end
 end
 end
 
@@ -2541,6 +2567,18 @@ do
             if type(t) == "table" then UIS.vals = t end
         end
     end)
+    if not SHARE.isMain() then
+        for id, v in pairs(SHARE.read(SHARE.ui) or {}) do
+            if not SHARE.skip(id) then UIS.vals[id] = v; SHARE.usedUi = true end
+        end
+    end
+    local function shareOut()
+        if not SHARE.isMain() then return end
+        local t = {}
+        for id, v in pairs(UIS.vals) do if not SHARE.skip(id) then t[id] = v end end
+        SHARE.write(SHARE.ui, t)
+    end
+    if next(UIS.vals) ~= nil then shareOut() end
     local pending = false
     function UIS.get(id, default)
         local v = UIS.vals[id]
@@ -2560,6 +2598,7 @@ do
                 writefile(file, HttpService:JSONEncode(UIS.vals))
                 stat.savedAt = os.date("%H:%M:%S")
             end)
+            shareOut()
         end)
     end
 end
@@ -3290,7 +3329,8 @@ task.spawn(function()
         setP(rewPara, ("รางวัล: %s\nTavern: %s\nส่งภารกิจ: %s\nโค้ด:\n%s"):format(stat.claim, stat.tavern, stat.tavernSend, stat.code))
         setP(allPara, ("ตอนนี้: %s • เพชร %d%s\nStory %d รอบ • Raid %d รอบ • สุ่ม %d • รางวัล %d • Tavern %d\nปุ่มที่สร้างไม่ได้: %d\nบันทึกค่า: %s%s"):format(
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors,
-            canSaveHere() and "✅ " or "❌ ", select(2, canSaveHere()) .. (stat.savedAt and (" • ล่าสุด " .. stat.savedAt) or "")))
+            canSaveHere() and "✅ " or "❌ ", select(2, canSaveHere()) .. (stat.savedAt and (" • ล่าสุด " .. stat.savedAt) or "")
+                .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
