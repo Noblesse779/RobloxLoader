@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.9 • 14/12"
+local VERSION = "v4.0 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -93,7 +93,7 @@ local cfg = {
     storyGap = 3, storyMax = 0, storyStopLose = false,
     -- Raid
     raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 1, raidMax = 0,
-    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 5, raidBackDelay = 0.3,
+    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 3, raidBackDelay = 0.3,
     -- โหมดตัวหลัก: ใช้ได้เฉพาะชื่อผู้ใช้ในรายการนี้ (ตัวเล็ก)
     mainNames = { asura_x78 = true }, mainRaid = false, mainAuto = true,
     -- Rush
@@ -1339,7 +1339,8 @@ local function ktRaidPlan()
     ktState.infinite = false
     if targetsDone and gearDone then
         ktState.raid = "เตรียมตัวครบ -> ลง Raid ระดับตามพลังทีม"
-        cfg.raidAutoDiff = true; cfg.raidLoseLimit = 5
+        cfg.raidAutoDiff = true; cfg.raidLoseLimit = 3
+        if optVal("APLRaidLoseLimit") ~= 3 then setToggle("APLRaidLoseLimit", 3) end
         if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
         if not optVal("APLRaidLoop") then setToggle("APLRaidLoop", true) end
     else
@@ -2493,7 +2494,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
     sub("APLKtCrest", "crest", "สุ่ม Crest ให้ทีม", "ทุกตัวในทีมได้ Epic ก่อน (ตัวแรงสุดก่อน) token เหลือ -> ตัวแรงสุดหา Mythic • ทำเบื้องหลัง ไม่ต้องเปิดหน้า Crest")
-    sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ -> Raid ระดับตามพลังทีม • แพ้ติด 5 รอบ -> อยู่ Infinite 30 นาที")
+    sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ -> Raid ระดับตามพลังทีม • แพ้ติด 3 รอบ -> อยู่ Infinite 30 นาที")
     sub("APLKtGear", "gearPlan", "แผนเกียร์ทอง", "เกียร์ทีมยังไม่ใช่ Legendary ครบ -> ฟาร์ม Story ไม่ตีบวก • ครบแล้ว -> ตีบวกเฉพาะเกียร์ทองถึง +10 (กินชิ้นซ้ำเกรดต่ำกว่า A)")
 
     local sC = Tabs.kaitun:AddSection("3. ตั้งค่าไก่ตัน")
@@ -2667,7 +2668,7 @@ buildTab("บอส / Raid", function()
         end
     end)
     slider(sR, "APLRaidRotate", "สลับ Raid / ฟาร์มอย่างอื่น (นาที)", "เล่น Raid กี่นาที แล้วพักให้ Story ฯลฯ เล่นเท่ากัน • 0 = ไม่สลับ", 0, 0, 120, 0, function(v) cfg.raidRotate = v; raidRunUntil = 0; raidRestUntil = 0 end)
-    slider(sR, "APLRaidLoseLimit", "แพ้ติดกันกี่รอบให้เลิก Raid", "ถึงแล้วปิด ▶ เล่น Raid วน ออกจากห้อง กลับไปเล่นด่านปกติ / Infinite • 0 = ไม่เลิก", 5, 0, 20, 0, function(v) cfg.raidLoseLimit = v end)
+    slider(sR, "APLRaidLoseLimit", "แพ้ติดกันกี่รอบให้เลิก Raid", "ถึงแล้วปิด ▶ เล่น Raid วน ออกจากห้อง กลับไปเล่นด่านปกติ / Infinite • 0 = ไม่เลิก", 3, 0, 20, 0, function(v) cfg.raidLoseLimit = v end)
     slider(sR, "APLRaidBackDelay", "กด กลับ หลังจบบอสกี่วินาที", "หน้าสรุปผล Raid • 0 = กดทันที (ไม่เห็นของที่ได้)", 0.3, 0, 5, 1, function(v) cfg.raidBackDelay = v end)
     slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 1, 0, 60, 0, function(v) cfg.raidGap = v end)
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
