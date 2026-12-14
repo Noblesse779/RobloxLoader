@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.0 • 14/12"
+local VERSION = "v5.1 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1248,6 +1248,7 @@ function SHARE.isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true e
 function SHARE.skip(id)
     return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainNames"
         or id == "APLKaitun" or id == "APLKtAutoStart" -- เปิด/ปิดไก่ตันของตัวหลักไม่ลามไปไอดีรอง (ไอดีรองดู kt.altKaitun แทน)
+        or tostring(id):find("^APLRaid") ~= nil or id == "APLGameRaidAuto" -- Raid ของตัวหลัก (ระดับโหดสุด ไม่เลิก) ห้ามลามไปไอดีรอง ไอดีรองให้ไก่ตันคุม
 end
 function SHARE.read(file)
     local t
@@ -2843,6 +2844,7 @@ buildTab("บอส / Raid", function()
     local function mainOn()
         cfg.mainRaid = true
         cfg.raidCycle = true; cfg.raidAutoDiff = false; cfg.raidLoseLimit = 0
+        if (cfg.raidRotate or 0) > 0 then setToggle("APLRaidRotate", 0); cfg.raidRotate = 0 end -- ตัวหลักไม่พัก Raid
         cfg.raidDiff = (Raid and Raid.Diffs and #Raid.Diffs) or cfg.raidDiff
         setToggle("APLRaidAutoDiff", false)
         pcall(function() setToggle("APLRaidDiff", Raid.Diffs[cfg.raidDiff].name) end) -- ให้ช่องระดับโชว์ระดับโหดสุดด้วย
@@ -2866,7 +2868,22 @@ buildTab("บอส / Raid", function()
             if isReady then pcall(function() Fluent:Notify({ Title = "ไม่ใช่ตัวหลัก", Content = "บัญชี " .. LocalPlayer.Name .. " ใช้โหมดนี้ไม่ได้", Duration = 6 }) end) end
             return
         end
-        mainOn()
+        -- ตอนโหลดค่าที่บันทึกไว้ ปุ่ม Raid ข้างล่างยังไม่ถูกสร้าง -> รอสร้างหน้าต่างเสร็จก่อนค่อยตั้ง (ไม่งั้นค่าเก่าทับ)
+        if isReady then mainOn() else cfg.mainRaid = true end
+    end)
+    -- โหมดตัวหลักเปิดอยู่ = คุม Raid ตลอด: ทุก 5 วิ เช็คว่ายังวนบอสระดับโหดสุดอยู่ (กันค่าที่บันทึกไว้ / ไก่ตัน / อย่างอื่นมาเปลี่ยน)
+    task.spawn(function()
+        while not ready and alive() do task.wait(0.3) end
+        if alive() and cfg.mainRaid and isMain() then mainOn() end
+        while alive() do
+            task.wait(5)
+            if cfg.mainRaid and isMain() then
+                local maxD = (Raid and Raid.Diffs and #Raid.Diffs) or cfg.raidDiff
+                if not optVal("APLRaidLoop") or cfg.raidAutoDiff or cfg.raidDiff ~= maxD or not cfg.raidCycle or (cfg.raidLoseLimit or 0) ~= 0 or (cfg.raidRotate or 0) > 0 then
+                    mainOn()
+                end
+            end
+        end
     end)
     toggle(sM0, "APLMainAuto", "เปิดเองเมื่อรันบนตัวหลัก", "รันสคริปต์เดียวกันทุกจอได้ เฉพาะตัวหลักที่จะเปิดโหมดนี้", true, function(v) cfg.mainAuto = v end)
     safe("ชื่อตัวหลัก", function()
