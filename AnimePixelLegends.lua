@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.7 • 14/12"
+local VERSION = "v2.8 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -80,7 +80,8 @@ local Meta = req(Shared, "Meta")
 local cfg = {
     -- ตัวละคร / เกียร์
     gearMode = "ข้อมูลเกม (พลังจริง)",
-    teamAuto = false, gearAuto = false, gearOnce = false, gearUp = false, gearUpMax = 0,
+    teamAuto = false, gearAuto = false, gearOnce = false, gearUp = false, gearUpMax = 5,
+    gearBreak = false, gearBreakSafe = true, heroScope = "เฉพาะตัวในทีม",
     scrollAuto = false, scroll = { s = true, m = true, l = true }, scrollKeep = 0,
     dupeAuto = false, dupeTeamOnly = false, awakenAuto = false, awakenTeamOnly = true,
     heroEvery = 30,
@@ -945,7 +946,9 @@ local function doGearUpgrade()
                 for _ = 1, 30 do
                     if not alive() or not cfg.gearUp then return ups end
                     local g = data().gear[gid]
-                    if not g or (cfg.gearUpMax > 0 and (tonumber(g.l) or 0) >= cfg.gearUpMax) then break end
+                    -- ช่วงนี้ใช้แร่ได้ถึง Meta.GearMaxLevel (+5) เท่านั้น เกินนั้นเป็น Limit Break (ใช้ชิ้นซ้ำ) แยกอีกปุ่ม
+                    local cap = math.min(cfg.gearUpMax > 0 and cfg.gearUpMax or 99, (Meta and Meta.GearMaxLevel) or 5)
+                    if not g or (tonumber(g.l) or 0) >= cap then break end
                     local r = invoke("Gear", "upgrade", gid)
                     if not okOf(r) then break end
                     ups += 1
@@ -958,19 +961,72 @@ local function doGearUpgrade()
     return ups
 end
 
+-- 3b) ตีบวก +6 ถึง +10 (Limit Break): Func("Gear"):InvokeServer("limit", เกียร์, {ชิ้นซ้ำ})
+--   ชิ้นซ้ำที่ใช้ได้ = Meta.BreakDupes(data, เกียร์): ชนิดเดียวกัน ไม่ล็อก ไม่มีใครใส่ เรียงเลเวลต่ำ/% ต่ำสุดก่อน (ชิ้นที่ใช้จะหายถาวร)
+--   ทำเฉพาะเกียร์ที่ทีมใส่อยู่ และ (ค่าเริ่มต้น) ใช้เฉพาะชิ้นซ้ำที่ % ต่ำกว่าและเลเวลไม่สูงกว่าชิ้นที่ตีบวก
+local function doGearBreak()
+    local d = data()
+    if not (d and d.equip and Meta and Meta.BreakDupes and Meta.BreakStep) then return 0 end
+    local n = 0
+    for _, key in ipairs(d.team or {}) do
+        for _, gid in ipairs(d.equip[key] or {}) do
+            for _ = 1, 5 do
+                if not alive() or not cfg.gearBreak then return n end
+                d = data()
+                local g = gid ~= "" and d.gear and d.gear[gid]
+                if not (g and Meta.BreakStep(g)) then break end
+                local q = 0
+                pcall(function() q = Equip.Quality(g) end)
+                local pick
+                for _, cid in ipairs(Meta.BreakDupes(d, gid)) do
+                    local c = d.gear[cid]
+                    local cq = 0
+                    pcall(function() cq = Equip.Quality(c) end)
+                    if c and (not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))) then pick = cid; break end
+                end
+                if not pick then break end
+                local r, err = invoke("Gear", "limit", gid, { pick })
+                if not okOf(r) then stat.gear = "ตีบวก +6 ขึ้นไปไม่ได้: " .. msgOf(r, err); break end
+                n += 1
+                log(("ตีบวก %s เป็น +%d (ใช้ชิ้นซ้ำ 1 ชิ้น)"):format(gearName(d, gid), (tonumber(g.l) or 0) + 1))
+                task.wait(0.6)
+            end
+        end
+    end
+    if n > 0 then stat.gear = ("ตีบวก +6 ขึ้นไป %d ครั้ง %s"):format(n, os.date("%H:%M")) end
+    return n
+end
+
+-- ตัวที่จะอัป: ทีมก่อน ถ้าเลือก "ทุกตัว" ต่อด้วยตัวอื่นที่มี เรียงพลังสูงก่อน
+local function heroKeys(d)
+    local keys, seen = {}, {}
+    for _, k in ipairs(d.team or {}) do keys[#keys + 1] = k; seen[k] = true end
+    if cfg.heroScope == "ทุกตัว" then
+        local rest = {}
+        for k, v in pairs(d.owned or {}) do if v and not seen[k] then rest[#rest + 1] = k end end
+        table.sort(rest, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+        for _, k in ipairs(rest) do keys[#keys + 1] = k end
+    end
+    return keys
+end
+
 -- 4) ใช้ม้วน XP กับทีม
 local function doScrolls()
     local d = data()
     if not d or type(d.scrolls) ~= "table" then return 0 end
     local used = 0
-    for _, sid in ipairs({ "l", "m", "s" }) do
-        if cfg.scroll[sid] then
-            for _, key in ipairs(d.team or {}) do
+    -- อัปจนตัน: ใช้ซ้ำกับตัวเดิมจนเกมไม่ให้ใช้แล้ว (เลเวลเต็ม) ค่อยไปตัวถัดไป
+    for _, key in ipairs(heroKeys(d)) do
+        for _, sid in ipairs({ "l", "m", "s" }) do
+            for _ = 1, 30 do
+                if not alive() then return used end
                 local have = tonumber(data().scrolls[sid]) or 0
                 if have <= cfg.scrollKeep then break end
                 local n = math.min(have - cfg.scrollKeep, 10)
                 local r = invoke("Level", "scroll", key, sid, n)
-                if okOf(r) then used += n; task.wait(0.4) end
+                if not okOf(r) then break end
+                used += n
+                task.wait(0.3)
             end
         end
     end
@@ -983,11 +1039,11 @@ local function doDupes()
     local d = data()
     if not d or type(d.dupes) ~= "table" then return 0 end
     local maxG = (Balance and Balance.MaxGrade) or 5
-    local inTeam = {}
-    for _, k in ipairs(d.team or {}) do inTeam[k] = true end
+    local pick = {}
+    for _, k in ipairs(heroKeys(d)) do pick[k] = true end
     local n = 0
     for key, left in pairs(d.dupes) do
-        if (tonumber(left) or 0) > 0 and (tonumber(d.owned and d.owned[key]) or 0) < maxG and (not cfg.dupeTeamOnly or inTeam[key]) then
+        if (tonumber(left) or 0) > 0 and (tonumber(d.owned and d.owned[key]) or 0) < maxG and pick[key] then
             local r = invoke("Level", "dupe", key)
             if okOf(r) then n += 1; task.wait(0.4) end
         end
@@ -1000,8 +1056,7 @@ end
 local function doAwaken()
     local d = data()
     if not (d and Defs and Defs.CanAwaken) then return 0 end
-    local keys = {}
-    if cfg.awakenTeamOnly then keys = d.team or {} else for k in pairs(d.owned or {}) do keys[#keys + 1] = k end end
+    local keys = heroKeys(d)
     local n = 0
     for _, key in ipairs(keys) do
         local ok, can = pcall(Defs.CanAwaken, d, key)
@@ -1028,6 +1083,7 @@ task.spawn(function()
                 if cfg.teamAuto then doBestTeam(false) end
                 if cfg.gearAuto then doBestGear() end
                 if cfg.gearUp then doGearUpgrade() end
+                if cfg.gearBreak then doGearBreak() end
             end)
         end
         task.wait(1)
@@ -2261,16 +2317,17 @@ buildTab("ตัวละคร", function()
     dropdown(sG, "APLGearMode", "เลือกเกียร์ตาม", "ข้อมูลเกม = เลขพลังที่เกมคำนวณจากค่าสถานะจริง • เกรดและ % = สีกรอบ > % > +เลเวล", { "ข้อมูลเกม (พลังจริง)", "เกรดและ %" }, 1, function(v) cfg.gearMode = v end)
     toggle(sG, "APLGearAuto", "▶ ใส่เกียร์ดีที่สุดให้ทีม", "ลองทุกชิ้นในกระเป๋า เลือกชิ้นที่ทำให้พลังตัวนั้นสูงสุด (ไม่แย่งของจากตัวอื่นในทีม)", false, function(v) cfg.gearAuto = v end)
     button(sG, "ใส่เกียร์ดีที่สุดตอนนี้", "", function() cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false end)
-    toggle(sG, "APLGearUp", "▶ อัปเกรดเกียร์ที่ทีมใส่", "ใช้ทรัพยากรของเกม อัปจนเงินไม่พอหรือถึงเลเวลที่ตั้ง", false, function(v) cfg.gearUp = v end)
-    slider(sG, "APLGearUpMax", "อัปเกรดถึง +เท่าไหร่", "0 = จนกว่าจะอัปไม่ได้", 0, 0, 30, 0, function(v) cfg.gearUpMax = v end)
+    toggle(sG, "APLGearUp", "▶ ตีบวก +1 ถึง +5 (ใช้แร่)", "เฉพาะเกียร์ที่ทีมใส่ • ไม่ใช้เกียร์ชิ้นอื่นเลย", false, function(v) cfg.gearUp = v end)
+    slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
+    toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
+    toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
-    toggle(sL, "APLScrollAuto", "▶ ใช้ม้วน XP กับทีม", "ใช้ทุกขนาด (เล็ก / กลาง / ใหญ่)", false, function(v) cfg.scrollAuto = v end)
+    dropdown(sL, "APLHeroScope", "อัปตัวไหน", "ใช้กับเลเวล / เกรด / Awaken ด้านล่าง • ทุกตัว = ทีมก่อน แล้วไล่ตัวที่แรงรองลงมา", { "เฉพาะตัวในทีม", "ทุกตัว" }, 1, function(v) cfg.heroScope = v end)
+    toggle(sL, "APLScrollAuto", "▶ อัปเลเวลจนตัน (ม้วน XP)", "ใช้ม้วนทุกขนาดจนเลเวลเต็มทีละตัว", false, function(v) cfg.scrollAuto = v end)
     input(sL, "APLScrollKeep", "เก็บม้วนไว้อย่างน้อย", "เหลือเท่านี้แล้วหยุดใช้", "0", true, function(v) cfg.scrollKeep = tonumber(v) or 0 end)
     toggle(sL, "APLDupeAuto", "▶ เพิ่มเกรดด้วยตัวซ้ำ", "สุ่มได้ตัวซ้ำ = เพิ่มเกรด (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
-    toggle(sL, "APLDupeTeam", "เพิ่มเกรดเฉพาะตัวในทีม", "", false, function(v) cfg.dupeTeamOnly = v end)
     toggle(sL, "APLAwakenAuto", "▶ ปลุกพลัง (Awaken) เมื่อพร้อม", "⚠ ใช้เพชรตามที่เกมกำหนด", false, function(v) cfg.awakenAuto = v end)
-    toggle(sL, "APLAwakenTeam", "ปลุกพลังเฉพาะตัวในทีม", "", true, function(v) cfg.awakenTeamOnly = v end)
     slider(sL, "APLHeroEvery", "เช็คทุกกี่วินาที", "จบด่านแล้วเช็คให้ทันทีด้วย", 30, 10, 300, 0, function(v) cfg.heroEvery = v end)
     button(sL, "ทำทั้งหมดตอนนี้", "เกรด → ม้วน XP → ปลุกพลัง → ทีม → เกียร์ → อัปเกียร์ (เฉพาะที่เปิดไว้)", function()
         if cfg.dupeAuto then doDupes() end
@@ -2279,6 +2336,7 @@ buildTab("ตัวละคร", function()
         doBestTeam(true)
         cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false
         if cfg.gearUp then doGearUpgrade() end
+        if cfg.gearBreak then doGearBreak() end
     end)
 
     local sS = Tabs.hero:AddSection("4. บอสลับ (Secret Boss)")
@@ -2404,7 +2462,7 @@ buildTab("ตั้งค่า", function()
     end)
     local sX = Tabs.misc:AddSection("2. สคริปต์")
     button(sX, "หยุดทุกอย่าง", "ปิดทุกสวิตช์ ▶ ที่เปิดอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLGearBreak", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
