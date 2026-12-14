@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.5 • 14/12"
+local VERSION = "v2.6 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -91,8 +91,8 @@ local cfg = {
     storyMode = "เล่นด่านที่เลือกซ้ำ",
     storyGap = 3, storyMax = 0, storyStopLose = false,
     -- Raid
-    raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 5, raidMax = 0,
-    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 5,
+    raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 1, raidMax = 0,
+    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 5, raidBackDelay = 0.3,
     -- Rush
     rushLoop = false, rushId = nil,
     -- Elem
@@ -297,7 +297,7 @@ local function startRaid()
         boss = Raid.List[raidCycleIdx]
         -- ห้องเดิมยังค้างหลังจบรอบ: ถ้าไม่ออกก่อน สร้างห้องใหม่จะไม่ได้แล้วไปเริ่มห้องบอสเดิมซ้ำ
         invoke("Raid", "leave")
-        task.wait(0.6)
+        task.wait(0.3)
     end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
     local diff = raidPickDiff()
@@ -309,7 +309,7 @@ local function startRaid()
         if okOf(r2) then lock("Raid", 8) end
         return okOf(r2)
     end
-    task.wait(0.8)
+    task.wait(0.4)
     local r2, err2 = invoke("Raid", "start")
     local dname = Raid and Raid.Diffs and Raid.Diffs[diff] and Raid.Diffs[diff].name or tostring(diff)
     stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), dname, msgOf(r2, err2))
@@ -397,7 +397,7 @@ pcall(function()
             log("Raid จบ " .. (won and "ชนะ" or ("แพ้ (ติดกัน %d รอบ)"):format(stat.raidLoseStreak)))
             local wasLoop = cfg.raidLoop
             -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
-            if wasLoop then task.delay(3, pressRaidBack) end
+            if wasLoop then task.delay(cfg.raidBackDelay, pressRaidBack) end
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
@@ -443,10 +443,10 @@ task.spawn(function()
                 end
             end
             if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
-            if cfg.raidLoop and not raidResting() and tryEvery("raid", 10) then if startRaid() then return end end
+            if cfg.raidLoop and not raidResting() and tryEvery("raid", 2) then if startRaid() then return end end
             if cfg.storyLoop and tryEvery("story", math.max(3, cfg.storyGap)) then startStory() end
         end)
-        task.wait(1)
+        task.wait(cfg.raidLoop and 0.25 or 1)
     end
 end)
 
@@ -2075,7 +2075,8 @@ buildTab("บอส / Raid", function()
     end)
     slider(sR, "APLRaidRotate", "สลับ Raid / ฟาร์มอย่างอื่น (นาที)", "เล่น Raid กี่นาที แล้วพักให้ Story ฯลฯ เล่นเท่ากัน • 0 = ไม่สลับ", 0, 0, 120, 0, function(v) cfg.raidRotate = v; raidRunUntil = 0; raidRestUntil = 0 end)
     slider(sR, "APLRaidLoseLimit", "แพ้ติดกันกี่รอบให้เลิก Raid", "ถึงแล้วปิด ▶ เล่น Raid วน ออกจากห้อง กลับไปเล่นด่านปกติ / Infinite • 0 = ไม่เลิก", 5, 0, 20, 0, function(v) cfg.raidLoseLimit = v end)
-    slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
+    slider(sR, "APLRaidBackDelay", "กด กลับ หลังจบบอสกี่วินาที", "หน้าสรุปผล Raid • 0 = กดทันที (ไม่เห็นของที่ได้)", 0.3, 0, 5, 1, function(v) cfg.raidBackDelay = v end)
+    slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 1, 0, 60, 0, function(v) cfg.raidGap = v end)
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
     button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
     button(sR, "ออกจากห้อง Raid", nil, function() local r, e = invoke("Raid", "leave"); stat.raid = "ออก: " .. msgOf(r, e) end)
