@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.4 • 14/12"
+local VERSION = "v2.5 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -92,7 +92,7 @@ local cfg = {
     storyGap = 3, storyMax = 0, storyStopLose = false,
     -- Raid
     raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 5, raidMax = 0,
-    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0,
+    raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 5,
     -- Rush
     rushLoop = false, rushId = nil,
     -- Elem
@@ -392,15 +392,26 @@ pcall(function()
             lock("Story", cfg.storyGap)
         elseif kind == "raidend" then
             stat.raidRuns += 1
-            if type(p) == "table" and p.win then stat.raidWin += 1 end
-            log("Raid จบ " .. ((type(p) == "table" and p.win) and "ชนะ" or ""))
+            local won = type(p) == "table" and p.win
+            if won then stat.raidWin += 1; stat.raidLoseStreak = 0 else stat.raidLoseStreak = (stat.raidLoseStreak or 0) + 1 end
+            log("Raid จบ " .. (won and "ชนะ" or ("แพ้ (ติดกัน %d รอบ)"):format(stat.raidLoseStreak)))
+            local wasLoop = cfg.raidLoop
+            -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
+            if wasLoop then task.delay(3, pressRaidBack) end
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
             end
+            -- แพ้ติดกันเกินที่ตั้ง (บัญชีที่ยังอ่อน): เลิกลง Raid ออกจากห้อง กลับไปเล่นปกติ (Story / Infinite)
+            if cfg.raidLoop and cfg.raidLoseLimit > 0 and stat.raidLoseStreak >= cfg.raidLoseLimit then
+                cfg.raidLoop = false
+                pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
+                stat.raid = ("แพ้ติดกัน %d รอบ -> เลิกลง Raid กลับไปเล่นปกติ"):format(stat.raidLoseStreak)
+                log(stat.raid)
+                stat.raidLoseStreak = 0
+                task.delay(5, function() invoke("Raid", "leave") end)
+            end
             lock("Raid", cfg.raidGap)
-            -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
-            if cfg.raidLoop then task.delay(3, pressRaidBack) end
         elseif kind == "rushend" or kind == "erushend" then
             log(kind == "rushend" and "Boss Rush จบ" or "Elem Rush จบ")
             lock("พัก", cfg.elemGap)
@@ -2049,7 +2060,7 @@ buildTab("บอส / Raid", function()
         dropdown(sR, "APLRaidDiff", "ระดับ", nil, raidDiffNames, 1, function(v) cfg.raidDiff = indexIn(raidDiffNames, v) end)
     end
     toggle(sR, "APLRaidLoop", "▶ เล่น Raid วน (คนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
-        cfg.raidLoop = v; if v then stat.raidRuns = 0 end
+        cfg.raidLoop = v; if v then stat.raidRuns = 0; stat.raidLoseStreak = 0 end
     end)
     toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
     slider(sR, "APLRaidPowerPct", "พลังที่ต้องมี (% ของค่าแนะนำ)", "100 = ต้องถึงค่าแนะนำพอดี • ต่ำกว่า = ลงระดับยากเร็วขึ้น", 100, 50, 200, 0, function(v) cfg.raidPowerPct = v end)
@@ -2063,6 +2074,7 @@ buildTab("บอส / Raid", function()
         end
     end)
     slider(sR, "APLRaidRotate", "สลับ Raid / ฟาร์มอย่างอื่น (นาที)", "เล่น Raid กี่นาที แล้วพักให้ Story ฯลฯ เล่นเท่ากัน • 0 = ไม่สลับ", 0, 0, 120, 0, function(v) cfg.raidRotate = v; raidRunUntil = 0; raidRestUntil = 0 end)
+    slider(sR, "APLRaidLoseLimit", "แพ้ติดกันกี่รอบให้เลิก Raid", "ถึงแล้วปิด ▶ เล่น Raid วน ออกจากห้อง กลับไปเล่นด่านปกติ / Infinite • 0 = ไม่เลิก", 5, 0, 20, 0, function(v) cfg.raidLoseLimit = v end)
     slider(sR, "APLRaidGap", "พักระหว่างรอบ (วินาที)", nil, 5, 1, 60, 0, function(v) cfg.raidGap = v end)
     input(sR, "APLRaidMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.raidMax = tonumber(v) or 0 end)
     button(sR, "สร้างห้อง + เริ่มตอนนี้", nil, function() startRaid() end)
