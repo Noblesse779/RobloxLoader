@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.3 • 14/12"
+local VERSION = "v2.4 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -79,6 +79,7 @@ local Meta = req(Shared, "Meta")
 ---------------------------------------------------------------- ค่าตั้ง
 local cfg = {
     -- ตัวละคร / เกียร์
+    gearMode = "ข้อมูลเกม (พลังจริง)",
     teamAuto = false, gearAuto = false, gearOnce = false, gearUp = false, gearUpMax = 0,
     scrollAuto = false, scroll = { s = true, m = true, l = true }, scrollKeep = 0,
     dupeAuto = false, dupeTeamOnly = false, awakenAuto = false, awakenTeamOnly = true,
@@ -816,16 +817,44 @@ local function doBestGear()
     end
     table.sort(pool, function(a, b) return a.score > b.score end)
     local want, used = {}, {}
+    local byGame = cfg.gearMode ~= "เกรดและ %"
+    -- จำลองใส่ทั้งชุดให้ตัวนี้ (ถอดชิ้นพวกนี้ออกจากตัวอื่นด้วย เหมือนที่เกมย้ายของจริง) แล้วอ่านพลังด้วยสูตรของเกม
+    local function simPower(key, list)
+        local eq, take = {}, {}
+        for _, g in ipairs(list) do if g ~= "" then take[g] = true end end
+        for k, v in pairs(d.equip or {}) do
+            local row = {}
+            for i = 1, gearSlots() do
+                local g = v[i] or ""
+                row[i] = take[g] and "" or g
+            end
+            eq[k] = row
+        end
+        local mine = {}
+        for i = 1, gearSlots() do mine[i] = list[i] or "" end
+        eq[key] = mine
+        local clone = table.clone(d)
+        clone.equip = eq
+        return powerOf(clone, key)
+    end
+    local n = 0
     for _, key in ipairs(team) do
         want[key] = {}
         local names = {}
         for slot = 1, gearSlots() do
+            local best, bestP = nil, -math.huge
             for _, it in ipairs(pool) do
                 if not used[it.id] and not names[it.name] then
-                    want[key][slot] = it.id; used[it.id] = true; names[it.name] = true
-                    break
+                    if not byGame then best = it; break end
+                    local list = table.clone(want[key])
+                    list[slot] = it.id
+                    local p = simPower(key, list)
+                    if p > bestP then best, bestP = it, p end
+                    n += 1
+                    if n % 30 == 0 then task.wait() end
                 end
             end
+            if best then want[key][slot] = best.id; used[best.id] = true; names[best.name] = true end
         end
     end
     local changed = 0
@@ -2180,6 +2209,7 @@ buildTab("ตัวละคร", function()
     button(sT, "จัดทีมแรงสุดตอนนี้", "", function() doBestTeam(true) end)
 
     local sG = Tabs.hero:AddSection("2. เกียร์")
+    dropdown(sG, "APLGearMode", "เลือกเกียร์ตาม", "ข้อมูลเกม = เลขพลังที่เกมคำนวณจากค่าสถานะจริง • เกรดและ % = สีกรอบ > % > +เลเวล", { "ข้อมูลเกม (พลังจริง)", "เกรดและ %" }, 1, function(v) cfg.gearMode = v end)
     toggle(sG, "APLGearAuto", "▶ ใส่เกียร์ดีที่สุดให้ทีม", "ลองทุกชิ้นในกระเป๋า เลือกชิ้นที่ทำให้พลังตัวนั้นสูงสุด (ไม่แย่งของจากตัวอื่นในทีม)", false, function(v) cfg.gearAuto = v end)
     button(sG, "ใส่เกียร์ดีที่สุดตอนนี้", "", function() cfg.gearOnce = true; doBestGear(); cfg.gearOnce = false end)
     toggle(sG, "APLGearUp", "▶ อัปเกรดเกียร์ที่ทีมใส่", "ใช้ทรัพยากรของเกม อัปจนเงินไม่พอหรือถึงเลเวลที่ตั้ง", false, function(v) cfg.gearUp = v end)
