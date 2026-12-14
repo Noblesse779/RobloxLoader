@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v4.0 • 14/12"
+local VERSION = "v4.1 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -2389,9 +2389,42 @@ local function tab(title, icon)
     if not ok or not t then t = Window:AddTab({ Title = title }) end
     return t
 end
+-- จำปุ่มทุกแท็บ: APL/ui_<UserId>.json  (เซฟเฉพาะตอนรันเองบนตัวหลัก • จอจาก Roblox Manager อ่านได้แต่ไม่เซฟ)
+local UIS = { vals = {} }
+do
+    local file = "APL/ui_" .. tostring(LocalPlayer.UserId) .. ".json"
+    local canFile = typeof(readfile) == "function" and typeof(writefile) == "function" and typeof(isfile) == "function"
+    pcall(function()
+        if canFile and isfile(file) then
+            local t = HttpService:JSONDecode(readfile(file))
+            if type(t) == "table" then UIS.vals = t end
+        end
+    end)
+    local pending = false
+    function UIS.get(id, default)
+        local v = UIS.vals[id]
+        if v ~= nil and type(v) == type(default) then return v end
+        return default
+    end
+    function UIS.set(id, v)
+        if not ready then return end -- ค่าตอนสร้างหน้าต่างไม่ต้องเซฟ
+        if UIS.vals[id] == v then return end
+        UIS.vals[id] = v
+        if not canFile or env.RM_LOADER_RUNNING or pending then return end
+        pending = true
+        task.delay(1, function()
+            pending = false
+            pcall(function()
+                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("APL")) then makefolder("APL") end
+                writefile(file, HttpService:JSONEncode(UIS.vals))
+            end)
+        end)
+    end
+end
 local function toggle(sec, id, title, desc, default, fn)
     safe(title, function()
-        sec:AddToggle(id, { Title = title, Description = desc or "", Default = default }):OnChanged(function(v)
+        sec:AddToggle(id, { Title = title, Description = desc or "", Default = UIS.get(id, default) }):OnChanged(function(v)
+            UIS.set(id, v)
             fn(v, ready)
         end)
     end)
@@ -2399,21 +2432,27 @@ end
 local function dropdown(sec, id, title, desc, values, default, fn)
     local dd
     safe(title, function()
+        local sv = UIS.vals[id]
+        if type(sv) == "string" then
+            for i, v in ipairs(values) do if v == sv then default = i break end end
+        end
         dd = sec:AddDropdown(id, { Title = title, Description = desc or "", Values = values, Multi = false, Default = default })
-        dd:OnChanged(function(v) fn(v) end)
+        dd:OnChanged(function(v) if type(v) == "string" then UIS.set(id, v) end fn(v) end)
     end)
     return dd
 end
 local function slider(sec, id, title, desc, default, min, max, rounding, fn)
     safe(title, function()
-        sec:AddSlider(id, { Title = title, Description = desc or "", Default = default, Min = min, Max = max, Rounding = rounding })
-            :OnChanged(function(v) fn(v) end)
+        local d = UIS.get(id, default)
+        if type(d) ~= "number" or d < min or d > max then d = default end
+        sec:AddSlider(id, { Title = title, Description = desc or "", Default = d, Min = min, Max = max, Rounding = rounding })
+            :OnChanged(function(v) UIS.set(id, v) fn(v) end)
     end)
 end
 local function input(sec, id, title, desc, default, numeric, fn)
     safe(title, function()
-        sec:AddInput(id, { Title = title, Description = desc or "", Default = default, Numeric = numeric, Finished = true })
-            :OnChanged(function(v) fn(v) end)
+        sec:AddInput(id, { Title = title, Description = desc or "", Default = UIS.get(id, default), Numeric = numeric, Finished = true })
+            :OnChanged(function(v) UIS.set(id, v) fn(v) end)
     end)
 end
 local function button(sec, title, desc, fn)
