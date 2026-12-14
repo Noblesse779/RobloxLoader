@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.2 • 14/12"
+local VERSION = "v2.3 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -71,6 +71,7 @@ local ElemRushUI = req(Client, "ElemRushUI")
 local Crests = req(Shared, "Crests")
 local Ramen = req(Shared, "Ramen")
 local Pets = req(Shared, "Pets")
+local Equip = req(Shared, "Equip")
 local TokenShop = req(Shared, "TokenShop")
 local Guild = req(Shared, "Guild")
 local Meta = req(Shared, "Meta")
@@ -785,62 +786,70 @@ local function doBestTeam(force)
 end
 
 -- 2) เกียร์ที่ดีที่สุดให้ทีม
-local function powerWithGear(d, key, slot, gid)
-    local eq = {}
-    for k, v in pairs(d.equip or {}) do eq[k] = v end
-    local mine = table.clone(eq[key] or {})
-    for i = 1, gearSlots() do mine[i] = mine[i] or "" end
-    mine[slot] = gid or ""
-    eq[key] = mine
-    local clone = table.clone(d)
-    clone.equip = eq
-    return powerOf(clone, key)
+-- คะแนนเกียร์ (ตามที่ผู้เล่นดูในเกม): ความหายาก (สีกรอบ, gear.r) ก่อน -> % คุณภาพ (Equip.Quality = เกรด S/A/B/C/D) -> เลเวลอัปเกรด (gear.l)
+local function gearScore(g)
+    if type(g) ~= "table" then return -1 end
+    local q = 0
+    if Equip and Equip.Quality then
+        local ok, v = pcall(Equip.Quality, g)
+        q = ok and tonumber(v) or 0
+    end
+    return (tonumber(g.r) or 0) * 100000 + math.floor(q * 1000) * 10 + math.min(tonumber(g.l) or 0, 9)
+end
+local function gearName(d, gid)
+    local g = d.gear and d.gear[gid]
+    if not g then return gid end
+    local ok, n = pcall(Meta.GearName, g)
+    return ok and n or tostring(g.t)
 end
 local function doBestGear()
     local d = data()
     if not (d and type(d.gear) == "table") then stat.gear = "ยังไม่ได้ข้อมูลเกียร์"; return 0 end
-    local team = d.team or {}
-    local inTeam = {}
-    for _, k in ipairs(team) do inTeam[k] = true end
-    local changed = 0
+    local team = table.clone(d.team or {})
+    if #team == 0 then return 0 end
+    -- ตัวที่แรงสุดในทีมได้ของดีสุดก่อน
+    table.sort(team, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+    -- ของทั้งหมดที่ใช้ได้ เรียงดีสุดก่อน
+    local pool = {}
+    for gid, g in pairs(d.gear) do
+        if not (d.smithPending and d.smithPending.id == gid) then table.insert(pool, { id = gid, score = gearScore(g), name = gearName(d, gid) }) end
+    end
+    table.sort(pool, function(a, b) return a.score > b.score end)
+    local want, used = {}, {}
     for _, key in ipairs(team) do
+        want[key] = {}
+        local names = {}
         for slot = 1, gearSlots() do
-            if not alive() or not cfg.gearAuto and not cfg.gearOnce then return changed end
-            d = data()
-            local cur = (d.equip and d.equip[key] and d.equip[key][slot]) or ""
-            local bestId, bestP = cur, powerWithGear(d, key, slot, cur)
-            local n = 0
-            for gid in pairs(d.gear) do
-                if gid ~= cur then
-                    local okW, wk = pcall(Meta.Wearer, d, gid)
-                    local wearer = okW and wk or nil
-                    -- ไม่แย่งของจากตัวอื่นในทีม และไม่สลับของระหว่าง 2 ช่องของตัวเดียวกัน
-                    -- (เดิมจำลองโดยไม่ถอดจากช่องเก่า -> พลังนับซ้ำ -> เกมย้ายของแล้วช่องเก่าว่าง)
-                    if not (wearer and inTeam[wearer]) then
-                        local okS, same = pcall(Meta.SameNameSlot, d, key, gid)
-                        if not (okS and same and same ~= slot) then
-                            local p = powerWithGear(d, key, slot, gid)
-                            if p > bestP then bestP, bestId = p, gid end
-                        end
-                    end
-                    n += 1
-                    if n % 40 == 0 then task.wait() end
+            for _, it in ipairs(pool) do
+                if not used[it.id] and not names[it.name] then
+                    want[key][slot] = it.id; used[it.id] = true; names[it.name] = true
+                    break
                 end
             end
-            if bestId ~= cur and bestId ~= "" then
-                local r, err = invoke("Gear", "equip", key, slot, bestId)
-                if okOf(r) then
-                    changed += 1
-                    log(("ใส่เกียร์ใหม่ให้ %s ช่อง %d"):format(nameOf(key), slot))
-                    -- รอจนข้อมูลจากเซิร์ฟเห็นว่าใส่แล้วจริง ก่อนคิดช่องถัดไป (ไม่งั้นคิดจากข้อมูลเก่า)
-                    local t = os.clock() + 3
-                    repeat
-                        task.wait(0.2)
-                        local nd = data()
-                        local now = nd and nd.equip and nd.equip[key] and nd.equip[key][slot]
-                    until now == bestId or os.clock() > t
-                else
-                    stat.gear = "ใส่เกียร์ไม่ได้: " .. msgOf(r, err)
+        end
+    end
+    local changed = 0
+    for pass = 1, 2 do -- ใส่ซ้ำอีกรอบ เผื่อรอบแรกเกมย้ายของจากตัวอื่นในทีม
+        for _, key in ipairs(team) do
+            for slot = 1, gearSlots() do
+                if not alive() or not cfg.gearAuto and not cfg.gearOnce then return changed end
+                local gid = want[key][slot]
+                d = data()
+                local cur = d.equip and d.equip[key] and d.equip[key][slot] or ""
+                if gid and cur ~= gid then
+                    local r, err = invoke("Gear", "equip", key, slot, gid)
+                    if okOf(r) then
+                        changed += 1
+                        log(("ใส่ %s ให้ %s ช่อง %d"):format(gearName(d, gid), nameOf(key), slot))
+                        local t = os.clock() + 3
+                        repeat
+                            task.wait(0.2)
+                            local nd = data()
+                            local now = nd and nd.equip and nd.equip[key] and nd.equip[key][slot]
+                        until now == gid or os.clock() > t
+                    else
+                        stat.gear = "ใส่เกียร์ไม่ได้: " .. msgOf(r, err)
+                    end
                 end
             end
         end
