@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.2 • 14/12"
+local VERSION = "v3.3 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -94,6 +94,8 @@ local cfg = {
     -- Raid
     raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 1, raidMax = 0,
     raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 5, raidBackDelay = 0.3,
+    -- โหมดตัวหลัก: ใช้ได้เฉพาะชื่อผู้ใช้ในรายการนี้ (ตัวเล็ก)
+    mainNames = { asura_x78 = true }, mainRaid = false, mainAuto = true,
     -- Rush
     rushLoop = false, rushId = nil,
     -- Elem
@@ -1283,6 +1285,7 @@ end
 -- แผน Raid: เตรียมตัวครบ (ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ) -> ลง Raid ระดับตามพลังทีม
 --   แพ้ติดกันจนเลิก (raidLoseLimit) -> อยู่ Infinite (ปิด Story) 30 นาที แล้วลองใหม่
 local function ktRaidPlan()
+    if cfg.mainRaid then ktState.raid = "โหมดตัวหลักทำงานอยู่ (ไก่ตันไม่ยุ่งกับ Raid)"; return end
     local d = data()
     if not d then return end
     local targetsDone = true
@@ -1323,7 +1326,7 @@ local function ktApply(first)
     end
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
     local raidWant = kt.raidFarm and farming()
-    if optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
+    if not cfg.mainRaid and optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
     if kt.raidPlan then pcall(ktRaidPlan) end
 end
 local function ktStart()
@@ -1342,7 +1345,7 @@ end
 local function ktStop()
     kt.on = false
     for _, ids in pairs(KT_MAP) do for _, id in ipairs(ids) do setToggle(id, false) end end
-    setToggle("APLRaidLoop", false)
+    if not cfg.mainRaid then setToggle("APLRaidLoop", false) end
     setToggle("APLGearBreak", false)
     cfg.gearMinRarity = 1
     cfg.crestPlan = false
@@ -2407,6 +2410,48 @@ end)
 ------------------------------------------------ Raid / บอส
 buildTab("บอส / Raid", function()
     raidPara = para(Tabs.raid, "สถานะบอส")
+    local sM0 = Tabs.raid:AddSection("0. โหมดตัวหลัก (AFK ตีบอสโหดสุด)")
+    local function isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true end
+    local function mainOn()
+        cfg.mainRaid = true
+        cfg.raidCycle = true; cfg.raidAutoDiff = false; cfg.raidLoseLimit = 0
+        cfg.raidDiff = (Raid and Raid.Diffs and #Raid.Diffs) or cfg.raidDiff
+        setToggle("APLRaidAutoDiff", false)
+        setToggle("APLRaidCycle", true)
+        setToggle("APLRaidLoseLimit", 0)
+        setToggle("APLGameRaidAuto", false)
+        local d = data(); if d then d.raidAuto = false end
+        fire("Setting", "raidAuto", false)
+        setToggle("APLAfk", true)
+        setToggle("APLRaidLoop", true)
+        log(("โหมดตัวหลัก: วนบอสทุกตัว ระดับ %s"):format(tostring(Raid and Raid.Diffs and Raid.Diffs[cfg.raidDiff] and Raid.Diffs[cfg.raidDiff].name or cfg.raidDiff)))
+    end
+    toggle(sM0, "APLMainRaid", "▶ ตัวหลัก: วนบอส Raid ระดับโหดสุด", "ใช้ได้เฉพาะบัญชีในรายชื่อตัวหลัก • วนบอสทุกตัว ไม่เลิกตอนแพ้ • เปิดกันหลุด AFK", false, function(v, isReady)
+        if not v then
+            if cfg.mainRaid and isReady then cfg.mainRaid = false; setToggle("APLRaidLoop", false); log("ปิดโหมดตัวหลัก") end
+            return
+        end
+        if not isMain() then
+            cfg.mainRaid = false
+            task.defer(function() setToggle("APLMainRaid", false) end)
+            if isReady then pcall(function() Fluent:Notify({ Title = "ไม่ใช่ตัวหลัก", Content = "บัญชี " .. LocalPlayer.Name .. " ใช้โหมดนี้ไม่ได้", Duration = 6 }) end) end
+            return
+        end
+        mainOn()
+    end)
+    toggle(sM0, "APLMainAuto", "เปิดเองเมื่อรันบนตัวหลัก", "รันสคริปต์เดียวกันทุกจอได้ เฉพาะตัวหลักที่จะเปิดโหมดนี้", true, function(v) cfg.mainAuto = v end)
+    safe("ชื่อตัวหลัก", function()
+        sM0:AddInput("APLMainNames", { Title = "ชื่อผู้ใช้ตัวหลัก", Description = "ชื่อผู้ใช้ (@) หลายชื่อคั่นด้วย , หรือเว้นวรรค", Default = "Asura_X78", Finished = true })
+            :OnChanged(function(v)
+                local t = {}
+                for n in tostring(v):gmatch("[^,%s]+") do t[n:lower()] = true end
+                cfg.mainNames = t
+            end)
+    end)
+    task.delay(8, function()
+        if alive() and cfg.mainAuto and isMain() and not cfg.mainRaid then setToggle("APLMainRaid", true) end
+    end)
+
     local sR = Tabs.raid:AddSection("1. Raid")
     local raidKeys, raidNames = {}, {}
     if Raid and Raid.List then
