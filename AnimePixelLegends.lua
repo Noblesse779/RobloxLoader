@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v2.6 • 14/12"
+local VERSION = "v2.7 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -355,11 +355,20 @@ local function fightWB()
 end
 
 -- ปุ่ม BACK ในหน้าสรุป Raid ของเกม (RaidUI: ซ่อนหน้าสรุป + Func("Raid"):InvokeServer("back"))
-local function pressRaidBack()
+local function shownOnScreen(g)
+    local x = g
+    while x and x:IsA("GuiObject") do
+        if not x.Visible then return false end
+        x = x.Parent
+    end
+    return not (x and x:IsA("LayerCollector") and not x.Enabled)
+end
+local function pressRaidBack(onlyIfShown)
     if not alive() then return end
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local btn = pg and pg:FindFirstChild("RaidBack", true)
-    if btn and btn:IsA("GuiButton") and btn.Visible then
+    if onlyIfShown and not (btn and btn:IsA("GuiButton") and shownOnScreen(btn)) then return end
+    if btn and btn:IsA("GuiButton") and shownOnScreen(btn) then
         local fired = false
         if typeof(firesignal) == "function" then fired = pcall(firesignal, btn.Activated) end
         if not fired and typeof(getconnections) == "function" then
@@ -392,12 +401,14 @@ pcall(function()
             lock("Story", cfg.storyGap)
         elseif kind == "raidend" then
             stat.raidRuns += 1
-            local won = type(p) == "table" and p.win
+            -- เกมส่ง {result = "win" | ...} (RaidUI.OnEnd: p.result == "win")
+            local won = type(p) == "table" and (p.result == "win" or p.win == true)
             if won then stat.raidWin += 1; stat.raidLoseStreak = 0 else stat.raidLoseStreak = (stat.raidLoseStreak or 0) + 1 end
             log("Raid จบ " .. (won and "ชนะ" or ("แพ้ (ติดกัน %d รอบ)"):format(stat.raidLoseStreak)))
             local wasLoop = cfg.raidLoop
             -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
-            if wasLoop then task.delay(cfg.raidBackDelay, pressRaidBack) end
+            -- ปกติตัวจับปุ่ม BACK กดไปก่อนแล้ว อันนี้กันพลาด: ถ้าปุ่มยังค้างบนจอค่อยกด
+            if wasLoop then task.delay(cfg.raidBackDelay + 1.5, function() pressRaidBack(true) end) end
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
@@ -422,6 +433,31 @@ pcall(function()
 end)
 
 ---------------------------------------------------------------- ตัวจัดคิว (ทีละโหมด เมื่อว่าง)
+-- จับปุ่ม BACK หน้าสรุป Raid: เด้งขึ้นเมื่อไหร่กดทันที (ไม่ต้องรอสัญญาณจบจากเซิร์ฟที่มาช้ากว่า)
+local raidBackBtn = nil
+pcall(function()
+    LocalPlayer:WaitForChild("PlayerGui", 30).DescendantAdded:Connect(function(x)
+        if x.Name == "RaidBack" then raidBackBtn = x end
+    end)
+end)
+task.spawn(function()
+    local pressed = nil
+    while alive() do
+        if cfg.raidLoop then
+            local btn = raidBackBtn
+            if btn and btn ~= pressed and btn.Parent and btn:IsA("GuiButton") and shownOnScreen(btn) then
+                pressed = btn
+                if cfg.raidBackDelay > 0 then task.wait(cfg.raidBackDelay) end
+                pressRaidBack(true)
+                lockUntil = math.min(lockUntil, os.clock() + 0.5)
+            end
+            task.wait(0.1)
+        else
+            task.wait(0.5)
+        end
+    end
+end)
+
 -- ลำดับ: World Boss > Boss Rush > Elem Rush > Raid > Story
 local lastTry = {}
 local function tryEvery(k, secs)
