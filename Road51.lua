@@ -119,6 +119,7 @@ local cfg = {
     lobbyEvery = 120,
     partyAuto = false, partySize = 4, partyFriends = false,
     -- ในด่าน
+    promptAuto = false, promptKinds = { cash = true, scrap = true, ammo = true, heal = true, gas = true, search = true },
     lootAuto = false, lootKinds = { LootCrate = true, Crate = true, GasCan = true, Toolbox = true, Cooler = true },
     healAuto = false, healAt = 40,
     repairAuto = false, repairAt = 50,
@@ -130,8 +131,8 @@ local cfg = {
     antiAfk = false,
 }
 local stat = {
-    lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-",
-    looted = 0, healed = 0, repaired = 0, built = 0,
+    lobby = "-", party = "-", loot = "-", heal = "-", rv = "-", upgrade = "-", codes = "-", prompt = "-",
+    looted = 0, healed = 0, repaired = 0, built = 0, prompted = 0,
 }
 
 ---------------------------------------------------------------- ล็อบบี้: รับของ
@@ -297,6 +298,77 @@ local function lootStep()
     end
 end
 
+---------------------------------------------------------------- ในด่าน: เก็บของด้วยปุ่ม E (ดั้มในด่าน)
+--   Map.R51Loot.*  : Grab "$14" (เงิน) / Salvage "20 scrap" / Take "SHELLS ×4" "PISTOL ×7" "Gas Can"
+--   Supplies.*     : Take "First Aid"      R51Landmarks.*.SearchAnchor : Search
+local PROMPT_KINDS = {
+    { key = "cash", name = "เงิน ($)" },
+    { key = "scrap", name = "เศษเหล็ก (Salvage)" },
+    { key = "ammo", name = "กระสุน" },
+    { key = "heal", name = "ยา / First Aid" },
+    { key = "gas", name = "ถังน้ำมัน" },
+    { key = "search", name = "ค้นของ (Search)" },
+}
+local function promptKind(p)
+    local a, o = p.ActionText or "", p.ObjectText or ""
+    if a == "Grab" and o:find("%$") then return "cash" end
+    if a == "Salvage" then return "scrap" end
+    if a == "Search" then return "search" end
+    if a == "Take" then
+        if o:find("First Aid") or o:find("Bandage") then return "heal" end
+        if o:find("Gas") then return "gas" end
+        if o:find("×") or o:find("AMMO") or o:find("SHELLS") then return "ammo" end
+    end
+    return nil
+end
+local prompts = {}
+local function watchPrompt(p)
+    if p:IsA("ProximityPrompt") and promptKind(p) then prompts[p] = true end
+end
+task.spawn(function()
+    for _, d in ipairs(workspace:GetDescendants()) do watchPrompt(d) end
+end)
+workspace.DescendantAdded:Connect(function(d)
+    if alive() and d:IsA("ProximityPrompt") then task.defer(watchPrompt, d) end
+end)
+local function promptPos(p)
+    local a = p.Parent
+    if a and a:IsA("Attachment") then return a.WorldPosition end
+    if a and a:IsA("BasePart") then return a.Position end
+    if a and a:IsA("Model") and a.PrimaryPart then return a.PrimaryPart.Position end
+    return nil
+end
+local function pressPrompt(p)
+    if typeof(fireproximityprompt) == "function" then
+        if pcall(fireproximityprompt, p) then return end
+    end
+    pcall(function()
+        p:InputHoldBegin()
+        task.wait((p.HoldDuration or 0) + 0.1)
+        p:InputHoldEnd()
+    end)
+end
+local pressedAt = {}
+local function promptLootStep()
+    local root = hrp()
+    if not root then return end
+    for p in pairs(prompts) do
+        if not p.Parent then
+            prompts[p] = nil
+        else
+            local kind = promptKind(p)
+            local pos = p.Enabled and kind and cfg.promptKinds[kind] and promptPos(p)
+            if pos and (pos - root.Position).Magnitude <= p.MaxActivationDistance - 0.5 and os.clock() - (pressedAt[p] or 0) > 2 then
+                pressedAt[p] = os.clock()
+                pressPrompt(p)
+                stat.prompted += 1
+                stat.prompt = ("เก็บแล้ว %d ครั้ง • ล่าสุด %s %s"):format(stat.prompted, p.ActionText, p.ObjectText)
+                return
+            end
+        end
+    end
+end
+
 ---------------------------------------------------------------- ในด่าน: ใช้ยาเมื่อเลือดต่ำ
 local HEAL_KINDS = { FirstAid = true, Bandage = true }
 local function findHealTool()
@@ -402,6 +474,7 @@ task.spawn(function()
                 if cfg.partyAuto then partyStep() end
             else
                 if cfg.healAuto then healStep() end
+                if cfg.promptAuto then promptLootStep() end
                 if cfg.lootAuto then lootStep() end
                 if cfg.repairAuto then repairStep() end
                 if cfg.upgradeAuto then upgradeStep() end
@@ -460,16 +533,35 @@ task.spawn(function()
                         end
                     end
                 end
-                if cfg.espEnemy then
-                    local ents = workspace:FindFirstChild("Entities")
-                    local creatures = ents and ents:FindFirstChild("Creatures")
-                    for _, m in ipairs(creatures and creatures:GetChildren() or {}) do
-                        local p = m:IsA("Model") and (m.PrimaryPart or m:FindFirstChild("HumanoidRootPart"))
-                        if p then
-                            local dist = (p.Position - root.Position).Magnitude
+                if cfg.espLoot then
+                    for p in pairs(prompts) do
+                        local pos = p.Parent and p.Enabled and promptPos(p)
+                        local part = p.Parent
+                        if part and part:IsA("Attachment") then part = part.Parent end
+                        if pos and part and part:IsA("BasePart") then
+                            local dist = (pos - root.Position).Magnitude
                             if dist <= cfg.espDist then
-                                local hp = m:GetAttribute("Health")
-                                espTag(p, ("%s  %dm%s"):format(m:GetAttribute("DamageableType") or m.Name, dist, hp and ("  ♥" .. math.floor(hp)) or ""), Color3.fromRGB(255, 90, 90))
+                                espTag(part, ("%s %s  %dm"):format(p.ActionText, p.ObjectText, dist), Color3.fromRGB(120, 230, 140))
+                            end
+                        end
+                    end
+                end
+                if cfg.espEnemy then
+                    -- ศัตรูอยู่ในโฟลเดอร์ที่ติดแท็ก EnemyFolder (Zombies / R51Enemies / R51Cows ...)
+                    for _, folder in ipairs(CollectionService:GetTagged("EnemyFolder")) do
+                        if folder.Name ~= "SupplyHit" and folder.Name ~= "MosquitoHitboxes" then
+                            for _, m in ipairs(folder:GetChildren()) do
+                                local p = m:IsA("Model") and (m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart"))
+                                if p then
+                                    local dist = (p.Position - root.Position).Magnitude
+                                    if dist <= cfg.espDist then
+                                        local hum = m:FindFirstChildOfClass("Humanoid")
+                                        local hp = (hum and hum.Health) or m:GetAttribute("Health")
+                                        if not (hum and hum.Health <= 0) then
+                                            espTag(p, ("%s  %dm%s"):format(m:GetAttribute("EnemyKind") or m.Name, dist, hp and ("  ♥" .. math.floor(hp)) or ""), Color3.fromRGB(255, 90, 90))
+                                        end
+                                    end
+                                end
                             end
                         end
                     end
@@ -655,7 +747,16 @@ end
 ------------------------------------------------ ในด่าน
 local runPara = para(Tabs.run, "สถานะในด่าน")
 do
-    local sl = Tabs.run:AddSection("เก็บของเข้ากระเป๋า")
+    local sp = Tabs.run:AddSection("เก็บของรอบตัว (ปุ่ม E)")
+    toggle(sp, "R51Prompt", "▶ กด E เก็บของรอบตัวอัตโนมัติ", "เงิน • เศษเหล็ก • กระสุน • ยา • ถังน้ำมัน • จุดค้นของ ที่อยู่ในระยะกด", function(v) cfg.promptAuto = v end)
+    for _, k in ipairs(PROMPT_KINDS) do
+        safe("E " .. k.key, function()
+            sp:AddToggle("R51PromptKind_" .. k.key, { Title = "เก็บ " .. k.name, Default = true })
+                :OnChanged(function(v) cfg.promptKinds[k.key] = v end)
+        end)
+    end
+
+    local sl = Tabs.run:AddSection("หยิบของใส่กระเป๋า (ของชิ้นใหญ่)")
     toggle(sl, "R51Loot", "▶ เก็บของใกล้ตัวอัตโนมัติ", "หยิบของในระยะมือเอื้อมแล้วใส่กระเป๋า (ไม่แตะของที่ติดอยู่บนรถ)", function(v) cfg.lootAuto = v end)
     local kinds = {}
     for k in pairs(Grab and Grab.KINDS or {}) do table.insert(kinds, k) end
@@ -686,7 +787,7 @@ end
 ------------------------------------------------ มองเห็น
 do
     local s = Tabs.esp:AddSection("ESP")
-    toggle(s, "R51EspLoot", "มองเห็นของที่เก็บได้", "ชื่อ + ระยะ (สีเหลือง)", function(v) cfg.espLoot = v end)
+    toggle(s, "R51EspLoot", "มองเห็นของที่เก็บได้", "ของกด E (สีเขียว) • ของหยิบได้ (สีเหลือง)", function(v) cfg.espLoot = v end)
     toggle(s, "R51EspEnemy", "มองเห็นศัตรู", "ชื่อ + ระยะ + เลือด (สีแดง)", function(v) cfg.espEnemy = v end)
     slider(s, "R51EspDist", "ระยะที่แสดง", "", 250, 50, 1000, function(v) cfg.espDist = v end)
 end
@@ -700,7 +801,7 @@ do
     button(s, "คัดลอก Job ID", nil, function() if typeof(setclipboard) == "function" then setclipboard(game.JobId) end end)
     button(s, "หยุดทุกอย่าง", "ปิดทุกสวิตช์ (ไม่ปิดหน้าต่าง)", function()
         for id, o in pairs(Fluent.Options) do
-            if id:sub(1, 3) == "R51" and not id:find("LootKind") and o.Type == "Toggle" then pcall(function() o:SetValue(false) end) end
+            if id:sub(1, 3) == "R51" and not id:find("Kind_") and o.Type == "Toggle" then pcall(function() o:SetValue(false) end) end
         end
     end)
     button(s, "ปิดสคริปต์", nil, function()
@@ -727,10 +828,10 @@ task.spawn(function()
             where, tostring(LocalPlayer:GetAttribute("Commissary") or "-"), tostring(LocalPlayer:GetAttribute("R51StreakCount") or "-"),
             tostring(LocalPlayer:GetAttribute("R51SalvageBank") or 0), stat.lobby, stat.party))
         setP(codePara, stat.codes)
-        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nเก็บของ: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
-            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.loot, stat.heal, stat.rv, stat.upgrade))
-        setP(allPara, ("ตอนนี้: %s\nเก็บของ %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nปุ่มที่สร้างไม่ได้: %d"):format(
-            where, stat.looted, stat.healed, stat.repaired, stat.built, uiErrors))
+        setP(runPara, ("ตอนนี้: %s • กระเป๋า %d/%s%s\nปุ่ม E: %s\nหยิบของ: %s\nเลือด: %s\nรถ: %s\nอัปเกรด: %s"):format(
+            where, n or 0, tostring(max or "-"), full and " (เต็ม)" or "", stat.prompt, stat.loot, stat.heal, stat.rv, stat.upgrade))
+        setP(allPara, ("ตอนนี้: %s\nกด E %d • หยิบของ %d • ใช้ยา %d • ซ่อมรถ %d • อัปเกรด %d\nปุ่มที่สร้างไม่ได้: %d"):format(
+            where, stat.prompted, stat.looted, stat.healed, stat.repaired, stat.built, uiErrors))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
     end
