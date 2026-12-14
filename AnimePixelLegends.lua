@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v3.8 • 14/12"
+local VERSION = "v3.9 • 14/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -103,7 +103,7 @@ local cfg = {
     -- World Boss
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
-    sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1,
+    sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
     sumTarget = false, sumTargets = { flamemask = true, tempest = true, goddess = true, braid = true },
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
@@ -633,6 +633,24 @@ local function stopGameAuto(why)
     local st = gameAuto()
     if st and (st.on or st.armed) then pcall(UI.StopAutoSummon, why) end
 end
+-- สุ่มเบื้องหลัง (ดั้ม 14/12): UI.DoRoll ของเกม = Func("Roll"):InvokeServer(จำนวน, ตู้, nil, ตัวเด่นตู้ปกติ, tier) แล้วเปิดหน้าโชว์ผล
+-- เรียกคำสั่งเดียวกันตรงๆ = ไม่เปิดหน้าโชว์ผล / ไม่ล็อก "กำลังสุ่ม" ของเกม (เกมไม่มี event สุ่มส่งกลับมาเปิดจอ)
+-- เซิร์ฟเวอร์บังคับเว้น Defs.SummonGap (1 วิ, ครั้งละ 50 = 2 วิ) ถ้าเร็วไป = ตอบ "too fast" แล้วรอบหน้าค่อยสุ่มใหม่
+local BannerUI = req(Client, "BannerUI")
+local function SUMBG(n, banner, gems, cost)
+    local feat, tier = nil, "normal"
+    if banner == nil and BannerUI then pcall(function() feat = (BannerUI.FeaturedNow()) end) end
+    if BannerUI then pcall(function() tier = BannerUI.TierId() or "normal" end) end
+    local r, err = invoke("Roll", n, banner, nil, feat, tier)
+    if okOf(r) then
+        stat.rolls += n
+        stat.summon = ("สุ่มเบื้องหลังแล้ว %d ครั้ง • เพชรเหลือ ~%d"):format(stat.rolls, gems - cost)
+        if UI and UI.RebuildCards then task.delay(1, function() pcall(UI.RebuildCards) end) end
+        return true
+    end
+    stat.summon = "สุ่มไม่ได้: " .. tostring(type(r) == "table" and (r.msg or r.reason) or err or "?")
+    return false
+end
 local function rollOnce()
     local d = data()
     if not (d and UI and UI.DoRoll and Defs and Defs.SummonCost) then
@@ -645,6 +663,7 @@ local function rollOnce()
         stat.summon = ("เพชรไม่พอ: มี %d ใช้ %d เก็บไว้ %d"):format(gems, cost, cfg.sumKeep)
         return false
     end
+    if cfg.sumBg then return SUMBG(cfg.sumCount, cfg.sumBanner, gems, cost) end
     local ok, r = pcall(UI.DoRoll, cfg.sumCount, cfg.sumBanner)
     if ok and r then
         stat.rolls += cfg.sumCount
@@ -734,7 +753,16 @@ task.spawn(function()
                 local st = gameAuto()
                 local gems = d and tonumber(d.gems) or 0
                 local cost = d and costOf(d, cfg.sumCount) or 0
-                if st and st.on then
+                if cfg.sumBg then
+                    if st and (st.on or st.armed) then stopGameAuto("สุ่มเบื้องหลัง") end
+                    if cfg.sumMax > 0 and stat.rolls >= cfg.sumMax then
+                        sumOff(("ครบ %d ครั้ง -> หยุด"):format(cfg.sumMax))
+                    elseif gems - cost < cfg.sumKeep then
+                        sumOff(("เพชรไม่พอ: มี %d ใช้ %d เก็บไว้ %d -> หยุด"):format(gems, cost, cfg.sumKeep))
+                    else
+                        rollOnce()
+                    end
+                elseif st and st.on then
                     -- เกมกำลังสุ่มเอง: นับจำนวน + เช็คเงื่อนไขหยุด
                     stat.rolls = autoBase + (tonumber(st.n) or 0) * cfg.sumCount
                     stat.summon = ("ออโต้: สุ่มแล้ว %d ครั้ง • เพชร %d"):format(stat.rolls, gems)
@@ -752,7 +780,7 @@ task.spawn(function()
                 end
             end)
         end
-        task.wait(math.max(1, cfg.sumGap))
+        task.wait(math.max(cfg.sumBg and (cfg.sumCount == 50 and 2.2 or 1.2) or 1, cfg.sumGap))
     end
 end)
 
@@ -2698,7 +2726,11 @@ buildTab("สุ่ม", function()
     sumPara = para(Tabs.summon, "สถานะสุ่มตัว")
 
     local sA = Tabs.summon:AddSection("1. สุ่มอัตโนมัติ")
-    toggle(sA, "APLSumLoop", "▶ สุ่มตัว", "ใช้อัญเชิญอัตโนมัติของเกม (ผลโชว์แค่ 1.5 วิ ไม่ค้าง) สคริปต์คุมให้หยุดเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v, isReady)
+    toggle(sA, "APLSumBg", "สุ่มเบื้องหลัง (ไม่เปิดหน้าโชว์ผล)", "เปิด = ส่งคำสั่งสุ่มตรงไปเซิร์ฟเวอร์ จอไม่เด้ง ไม่ค้าง • ปิด = ใช้ปุ่มสุ่ม/อัญเชิญอัตโนมัติของเกม (มีหน้าโชว์ผล)", true, function(v, isReady)
+        cfg.sumBg = v
+        if v and isReady then stopGameAuto("สุ่มเบื้องหลัง") end
+    end)
+    toggle(sA, "APLSumLoop", "▶ สุ่มตัว", "สคริปต์หยุดให้เองเมื่อเพชรถึงที่เก็บไว้หรือครบจำนวน", false, function(v, isReady)
         cfg.sumLoop = v
         if v then stat.rolls = 0 elseif isReady then stopGameAuto("หยุดสุ่มออโต้") end
     end)
