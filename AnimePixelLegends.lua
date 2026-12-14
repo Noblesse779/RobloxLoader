@@ -1447,6 +1447,169 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- เทรดให้ตัวหลัก (ระหว่างบัญชีของเราเอง)
+-- ระบบเทรดของเกม (ดั้ม 14/12):  Func("Trade"):InvokeServer(...)   Event("TradeEv") -> (ชนิด, ข้อมูล)
+--   "players" -> {list = {{id, name}}}      "ask", UserId      "yes"/"no", fromId
+--   "add", "gear"|"pet"|"char", key  /  "add", "egg", key, จำนวน      "ready", true
+--   TradeEv: "request" {fromId, from} / "open"|"update" {partner, you, them, youReady, themReady} / "done" / "closed" / "failed"
+-- ฝั่งส่ง: ขอเทรดคนที่เลือก -> ใส่ของที่ติ๊กไว้ -> กดพร้อม      ฝั่งรับ: รับเฉพาะชื่อที่อนุญาต และกดพร้อมเฉพาะตอนเราไม่ได้ใส่ของ
+local TR = {
+    target = nil, targetId = nil, list = {}, -- ฝั่งส่ง
+    send = { egg = true, gear = true, pet = true, char = false },
+    autoGive = false, autoAccept = false, allow = {},
+    state = nil, session = nil, acceptedAt = {}, busy = false,
+    stat = "-", given = 0, received = 0,
+}
+function TR.players()
+    local r = invoke("Trade", "players")
+    local out = {}
+    for _, v in ipairs(type(r) == "table" and r.list or {}) do
+        table.insert(out, { id = v.id, name = tostring(v.name or v.id) })
+    end
+    if #out == 0 then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(out, { id = p.UserId, name = p.Name }) end
+        end
+    end
+    table.sort(out, function(a, b) return a.name:lower() < b.name:lower() end)
+    TR.list = out
+    return out
+end
+function TR.allowed(userId, name)
+    local p = Players:GetPlayerByUserId(tonumber(userId) or 0)
+    for n in pairs(TR.allow) do
+        if (name and n == tostring(name):lower()) or (p and (n == p.Name:lower() or n == p.DisplayName:lower())) then return true end
+    end
+    return false
+end
+-- ของที่จะส่ง ตามที่ติ๊กไว้ (ไม่เอาของที่ใส่อยู่ / ตัวในทีม / สัตว์เลี้ยงที่ใช้อยู่)
+function TR.giveList(d)
+    local out = {}
+    if TR.send.egg and Pets and Pets.Stacks then
+        for _, v in ipairs(Pets.Stacks) do
+            local ok, n = pcall(Pets.Eggs, d, v.key)
+            n = ok and tonumber(n) or 0
+            if not v.bound and n > 0 then table.insert(out, { "egg", v.key, n }) end
+        end
+    end
+    if TR.send.gear then
+        for id, g in pairs(d.gear or {}) do
+            local worn = false
+            pcall(function() worn = Meta.Wearer(d, id) and true or false end)
+            local ok, tradeable = pcall(Meta.GearTradeable, g)
+            if not worn and ok and tradeable and not (d.smithPending and d.smithPending.id == id) then table.insert(out, { "gear", id }) end
+        end
+    end
+    if TR.send.pet then
+        for i, v in pairs(d.petBag or {}) do
+            if i ~= d.petId and Pets.Def(v.k) then table.insert(out, { "pet", i }) end
+        end
+    end
+    if TR.send.char then
+        local inTeam = {}
+        for _, k in ipairs(d.team or {}) do inTeam[k] = true end
+        for k, v in pairs(d.owned or {}) do
+            local ok, t = pcall(Defs.CharTradeable, k)
+            if (tonumber(v) or 0) >= 1 and ok and t and not inTeam[k] then table.insert(out, { "char", k }) end
+        end
+    end
+    return out
+end
+local function trWait(cond, secs)
+    local t = os.clock() + secs
+    while alive() and os.clock() < t do
+        if cond() then return true end
+        task.wait(0.2)
+    end
+    return false
+end
+function TR.giveOnce()
+    if TR.busy then return end
+    local d = data()
+    if not d then TR.stat = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
+    if not TR.targetId then TR.stat = "ยังไม่ได้เลือกคนที่จะเทรดให้"; return end
+    local items = TR.giveList(d)
+    if #items == 0 then TR.stat = "ไม่มีของที่เลือกไว้ให้เทรดแล้ว"; return end
+    TR.busy = true
+    TR.state = nil
+    local r, err = invoke("Trade", "ask", TR.targetId)
+    if not okOf(r) then TR.stat = "ขอเทรดไม่ได้: " .. msgOf(r, err); TR.busy = false; return end
+    TR.stat = "ขอเทรด " .. tostring(TR.target) .. " แล้ว รออีกฝั่งกดรับ..."
+    if not trWait(function() return TR.state ~= nil end, 30) then TR.stat = "อีกฝั่งไม่กดรับภายใน 30 วิ"; TR.busy = false; return end
+    local added = 0
+    for _, it in ipairs(items) do
+        local res = invoke("Trade", "add", table.unpack(it))
+        if not okOf(res) then break end
+        added += 1
+        task.wait(0.25)
+    end
+    if added == 0 then invoke("Trade", "cancel"); TR.stat = "ใส่ของไม่ได้เลย ยกเลิกเทรด"; TR.busy = false; return end
+    task.wait(0.5)
+    invoke("Trade", "ready", true)
+    TR.stat = ("ใส่ของ %d อย่างแล้ว กดพร้อม รออีกฝั่ง..."):format(added)
+    local finished = trWait(function() return TR.state == "done" or TR.state == "closed" end, 45)
+    if TR.state == "done" then
+        TR.given += added
+        TR.stat = ("เทรดสำเร็จ %d อย่าง (รวม %d)"):format(added, TR.given)
+        log("เทรดให้ " .. tostring(TR.target) .. " " .. added .. " อย่าง")
+    elseif not finished then
+        invoke("Trade", "cancel")
+        TR.stat = "รอนานเกิน ยกเลิกเทรด"
+    else
+        TR.stat = "เทรดถูกยกเลิก"
+    end
+    TR.busy = false
+end
+task.spawn(function()
+    local remotes = RS:WaitForChild("Remotes", 30)
+    local ev = remotes and remotes:WaitForChild("TradeEv", 30)
+    if not ev then return end
+    ev.OnClientEvent:Connect(function(kind, p)
+        if not alive() then return end
+        p = type(p) == "table" and p or {}
+        if kind == "request" then
+            if TR.autoAccept and TR.allowed(p.fromId, p.from) then
+                TR.acceptedAt[p.fromId] = os.clock()
+                task.delay(0.5, function()
+                    invoke("Trade", "yes", p.fromId)
+                    TR.stat = "รับคำขอเทรดจาก " .. tostring(p.from)
+                end)
+            end
+        elseif kind == "open" or kind == "update" then
+            if kind == "open" then TR.state = "open" end
+            if TR.state ~= "done" and TR.state ~= "closed" then TR.state = kind end
+            -- ฝั่งรับ: กดพร้อมให้เอง เฉพาะเทรดที่เรากดรับจากชื่อที่อนุญาต และเราไม่ได้ใส่ของอะไรเลย
+            local recent = false
+            for _, t in pairs(TR.acceptedAt) do if os.clock() - t < 120 then recent = true end end
+            local mineEmpty = true
+            for _, v in pairs(type(p.you) == "table" and p.you or {}) do
+                if type(v) == "table" and next(v) ~= nil then mineEmpty = false end
+            end
+            if TR.autoAccept and recent and not TR.busy and mineEmpty and p.themReady and not p.youReady then
+                task.delay(0.4, function() invoke("Trade", "ready", true) end)
+                TR.stat = "อีกฝั่งพร้อมแล้ว กดพร้อมให้"
+            end
+        elseif kind == "done" then
+            if not TR.busy then
+                TR.received += 1
+                TR.stat = ("รับเทรดสำเร็จ (รวม %d ครั้ง)"):format(TR.received)
+                log("รับเทรดสำเร็จ")
+            end
+            TR.state = "done"
+            TR.acceptedAt = {}
+        elseif kind == "closed" or kind == "failed" then
+            TR.state = "closed"
+            TR.acceptedAt = {}
+        end
+    end)
+end)
+task.spawn(function()
+    while alive() do
+        if TR.autoGive and not TR.busy then pcall(TR.giveOnce) end
+        task.wait(5)
+    end
+end)
+
 ---------------------------------------------------------------- ย้ายเซิร์ฟ
 local function serverHop()
     local HttpService = game:GetService("HttpService")
@@ -1572,6 +1735,7 @@ local Tabs = {
     reward = tab("รางวัล", "gift"),
     hero = tab("ตัวละคร / เกียร์", "user"),
     extra = tab("ฟาร์มเสริม", "package"),
+    trade = tab("เทรด", "repeat"),
     misc = tab("อื่นๆ", "settings"),
     status = tab("สถานะ", "list"),
 }
@@ -1975,6 +2139,55 @@ buildTab("ฟาร์มเสริม", function()
     button(sS, "ซื้อตอนนี้", nil, function() doShop() end)
 end)
 ------------------------------------------------ อื่นๆ
+------------------------------------------------ เทรด
+buildTab("เทรด", function()
+    local tradePara = para(Tabs.trade, "สถานะเทรด")
+    task.spawn(function()
+        while alive() and not Fluent.Unloaded do
+            if tradePara then pcall(function()
+                tradePara:SetDesc(("เทรดให้: %s\n%s\nส่งไปแล้ว %d อย่าง • รับแล้ว %d ครั้ง"):format(tostring(TR.target or "-"), TR.stat, TR.given, TR.received))
+            end) end
+            task.wait(0.5)
+        end
+    end)
+
+    local sG = Tabs.trade:AddSection("ตัวรอง: เทรดของให้ตัวหลัก")
+    local names, ids = { "-" }, {}
+    local dd = dropdown(sG, "APLTradeTarget", "เทรดให้ใคร", "รายชื่อคนในเซิร์ฟนี้ (กดรีเฟรชถ้าไม่เจอ)", names, 1, function(v)
+        TR.target = ids[v] and v or nil
+        TR.targetId = ids[v]
+    end)
+    local function refresh()
+        names, ids = {}, {}
+        for _, pl in ipairs(TR.players()) do table.insert(names, pl.name); ids[pl.name] = pl.id end
+        if #names == 0 then names = { "-" } end
+        pcall(function() dd:SetValues(names) end)
+        if TR.target and ids[TR.target] then
+            pcall(function() dd:SetValue(TR.target) end)
+        else
+            TR.target, TR.targetId = nil, nil
+            pcall(function() dd:SetValue(names[1]) end)
+        end
+    end
+    button(sG, "รีเฟรชรายชื่อ", nil, refresh)
+    task.defer(refresh)
+    toggle(sG, "APLTradeEgg", "ส่งไอเทม / ไข่ / ถุง", "ของในหน้า + ITEM ของเกม", true, function(v) TR.send.egg = v end)
+    toggle(sG, "APLTradeGear", "ส่งเกียร์", "เฉพาะชิ้นที่ไม่ได้ใส่อยู่", true, function(v) TR.send.gear = v end)
+    toggle(sG, "APLTradePet", "ส่งสัตว์เลี้ยง", "ไม่ส่งตัวที่ใช้อยู่", true, function(v) TR.send.pet = v end)
+    toggle(sG, "APLTradeChar", "ส่งตัวละคร", "⚠ ไม่ส่งตัวที่อยู่ในทีม", false, function(v) TR.send.char = v end)
+    button(sG, "เทรดตอนนี้", "ขอเทรด -> ใส่ของที่ติ๊กไว้ทั้งหมด -> กดพร้อม", function() TR.giveOnce() end)
+    toggle(sG, "APLTradeAutoGive", "▶ เทรดให้อัตโนมัติ", "วนเทรดไปเรื่อยๆ ทุก 5 วิ จนกว่าของที่ติ๊กไว้จะหมด", false, function(v) TR.autoGive = v end)
+
+    local sR = Tabs.trade:AddSection("ตัวหลัก: รับเทรดอัตโนมัติ")
+    safe("ช่องชื่อที่อนุญาต", function()
+        sR:AddInput("APLTradeAllow", { Title = "ชื่อตัวรองที่อนุญาต", Description = "ใส่ชื่อผู้ใช้ หลายชื่อคั่นด้วย , หรือเว้นวรรค (คนอื่นยื่นมาจะไม่รับ)", Default = "", Finished = false })
+            :OnChanged(function(v)
+                TR.allow = {}
+                for n in tostring(v):gmatch("[^,%s]+") do TR.allow[n:lower()] = true end
+            end)
+    end)
+    toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดอัตโนมัติ", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะชื่อที่อนุญาต และเฉพาะตอนเราไม่ได้ใส่ของ", false, function(v) TR.autoAccept = v end)
+end)
 buildTab("อื่นๆ", function()
     local sM = Tabs.misc:AddSection("ตัวช่วย")
     toggle(sM, "APLAfk", "กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
@@ -1994,7 +2207,7 @@ buildTab("อื่นๆ", function()
         log("Job ID: " .. game.JobId)
     end)
     button(sM, "หยุดลูปทั้งหมด", "ปิดทุกอย่างที่วนอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTavernSend", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop" }) do
+        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTavernSend", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
