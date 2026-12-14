@@ -1335,38 +1335,69 @@ local function doCrest()
     stat.crest = ("%s สุ่ม %d ครั้ง ได้ตามเป้า %d ตัว"):format(os.date("%H:%M"), rolls, got)
 end
 
+-- ราเมง (ดั้ม 14/12): กิน 1 ครั้ง = Ramen.Duration (1 ชม.)  กินเมนูเดิมซ้ำ = บวกเวลา สูงสุด Ramen.MaxTime (5 ชม.)
+--   กินเมนูอื่นทับ = เวลาเดิมหาย -> สคริปต์ไม่ทำ    cfg.ramenMeal = nil คือเลือกเมนูเอง
+local function ramenNum(fn, d, id)
+    local ok, v = pcall(fn, d, id)
+    return ok and tonumber(v) or 0
+end
 local function doRamen()
     local d = data()
     if not (d and Ramen and Ramen.Meals) then stat.ramen = "ยังไม่ได้ข้อมูลผู้เล่น"; return end
-    local id = cfg.ramenMeal or Ramen.Meals[1].id
-    local meal = Ramen.MealById[id]
-    local out = {}
-    if cfg.ramenCook then
-        local ok, n = pcall(Ramen.MaxCook, d, id)
-        n = ok and tonumber(n) or 0
-        if n > 0 then
-            local r, err = invoke("Ramen", "cook", id, n)
-            table.insert(out, ("ทำ %s x%d: %s"):format(meal and meal.name or id, n, msgOf(r, err)))
-            task.wait(0.5)
-        end
-    end
-    if cfg.ramenEat then
-        d = data()
-        local okM, cur, left = pcall(Ramen.Meal, d)
-        if okM and cur then
-            table.insert(out, ("กำลังกิน %s เหลือ %d นาที"):format(cur.name, math.ceil((left or 0) / 60)))
+    local okM, cur, left = pcall(Ramen.Meal, d)
+    if not okM then cur, left = nil, 0 end
+    local id = cfg.ramenMeal
+    if not id then
+        if cur then
+            id = cur.id
         else
-            local okF, have = pcall(Ramen.Food, d, id)
-            if okF and (tonumber(have) or 0) > 0 then
-                local r, err = invoke("Ramen", "eat", id, false)
-                table.insert(out, ("กิน %s: %s"):format(meal and meal.name or id, msgOf(r, err)))
-            else
-                table.insert(out, "ไม่มีอาหารในกระเป๋า")
+            for i = #Ramen.Meals, 1, -1 do
+                local m = Ramen.Meals[i]
+                if ramenNum(Ramen.Food, d, m.id) > 0 or ramenNum(Ramen.MaxCook, d, m.id) > 0 then id = m.id; break end
             end
         end
     end
-    stat.ramen = os.date("%H:%M ") .. (#out > 0 and table.concat(out, " • ") or "ไม่มีอะไรต้องทำ")
+    if not id then stat.ramen = os.date("%H:%M ") .. "วัตถุดิบยังไม่พอทำเมนูไหนเลย"; return end
+    local meal = Ramen.MealById[id]
+    local name = meal and meal.name or tostring(id)
+    local out = {}
+    local n = ramenNum(Ramen.MaxCook, d, id)
+    if n > 0 then
+        local r, err = invoke("Ramen", "cook", id, n)
+        table.insert(out, ("ทำ %s x%d: %s"):format(name, n, msgOf(r, err)))
+        task.wait(0.4)
+        d = data() or d
+    end
+    local have = ramenNum(Ramen.Food, d, id)
+    local maxT, dur = tonumber(Ramen.MaxTime) or 18000, tonumber(Ramen.Duration) or 3600
+    if cur and cur.id ~= id then
+        table.insert(out, ("กำลังกิน %s อยู่ (เหลือ %d นาที) รอหมดก่อนค่อยกิน %s"):format(cur.name, math.ceil((left or 0) / 60), name))
+    elseif have <= 0 then
+        table.insert(out, ("ไม่มี %s ในกระเป๋า"):format(name))
+    elseif cur and (left or 0) > maxT - dur then
+        table.insert(out, ("เวลาเกือบเต็มแล้ว (%d นาที) มี %s เก็บไว้ %d"):format(math.ceil((left or 0) / 60), name, have))
+    else
+        local r, err = invoke("Ramen", "eat", id, false)
+        if okOf(r) then
+            local l = type(r) == "table" and tonumber(r.left) or nil
+            table.insert(out, ("กิน %s แล้ว%s"):format(name, l and (" เหลือ %d นาที"):format(math.ceil(l / 60)) or ""))
+        else
+            table.insert(out, ("กิน %s ไม่ได้: %s"):format(name, msgOf(r, err)))
+        end
+    end
+    stat.ramen = os.date("%H:%M ") .. table.concat(out, " • ")
 end
+
+-- ราเมงเช็คทุก 5 วิ (ได้วัตถุดิบเมื่อไหร่ทำ/กินทันที)
+task.spawn(function()
+    while alive() do
+        if cfg.ramenLoop then
+            local ok, e = pcall(doRamen)
+            if not ok then stat.ramen = "พัง: " .. tostring(e) end
+        end
+        task.wait(5)
+    end
+end)
 
 local function doPets()
     local d = data()
@@ -1470,7 +1501,7 @@ end
 task.spawn(function()
     local nextRun = {}
     local jobs = {
-        { "crestLoop", doCrest }, { "ramenLoop", doRamen }, { "petLoop", doPets },
+        { "crestLoop", doCrest }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
     }
     while alive() do
@@ -2147,13 +2178,13 @@ buildTab("ฟาร์มเสริม", function()
     input(sC, "APLCrestKeep", "เก็บ Crest token ไว้อย่างน้อย", nil, "0", true, function(v) cfg.crestKeep = tonumber(v) or 0 end)
 
     local sR = Tabs.extra:AddSection("3. ราเมง (อาหารบัฟ)")
-    local meals, mealIds = {}, {}
+    local meals, mealIds = { "อัตโนมัติ (เมนูที่ทำได้ / ที่กินอยู่)" }, {}
     for _, m in ipairs(Ramen and Ramen.Meals or {}) do
         local label = ("%s (%s)"):format(m.name, m.text or "")
         table.insert(meals, label); mealIds[label] = m.id
     end
     if #meals == 0 then meals = { "-" } end
-    toggle(sR, "APLRamenLoop", "▶ ทำและกินอาหาร", "ทำเท่าที่วัตถุดิบพอ แล้วกินเมื่ออาหารเดิมหมดเวลา (ไม่กินทับ)", false, function(v) cfg.ramenLoop = v end)
+    toggle(sR, "APLRamenLoop", "▶ ทำและกินอาหาร", "ได้วัตถุดิบเมื่อไหร่ทำทันที แล้วกินต่อเนื่อง (เมนูเดิมบวกเวลาได้ถึง 5 ชม. • ไม่กินทับเมนูอื่น) • เช็คทุก 5 วิ", false, function(v) cfg.ramenLoop = v end)
     dropdown(sR, "APLRamenMeal", "เมนู", nil, meals, meals[1], function(v) cfg.ramenMeal = mealIds[v] end)
 
     local sP = Tabs.extra:AddSection("4. ไข่สัตว์เลี้ยง")
