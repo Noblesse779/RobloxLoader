@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.7 • 15/12"
+local VERSION = "v7.8 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -521,6 +521,22 @@ pcall(function()
         elseif kind == "rushend" or kind == "erushend" then
             log(kind == "rushend" and "Boss Rush จบ" or "Elem Rush จบ")
             lock("พัก", cfg.elemGap)
+            -- Boss Rush แพ้ (ไม่ได้ clear) = เกมไม่ติดคูลดาวน์ -> ลูปจะลงซ้ำแพ้วนไม่จบ
+            --   แพ้ครั้งเดียว: ออกทันที (Rush "leave" = ปุ่มกากบาท) แล้วไม่ลงอีก 1 ชม.
+            if kind == "rushend" and type(p) == "table" and p.result ~= "clear" then
+                stat.rushLostAt = os.clock()
+                stat.rush = ("แพ้ Boss Rush (ผ่าน %s บอส) -> ออก ไม่ลงอีก 60 นาที"):format(tostring(p.reached or "?"))
+                log(stat.rush)
+                task.delay(1.5, function()
+                    invoke("Rush", "leave")
+                    pcall(function()
+                        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                        for _, o in ipairs(pg and pg:GetDescendants() or {}) do
+                            if o.Name == "RushResult" and o:IsA("GuiObject") then o.Visible = false end
+                        end
+                    end)
+                end)
+            end
         elseif kind:lower():find("end") and lockName == "World Boss" then
             lock("พัก", 3)
         end
@@ -568,7 +584,7 @@ task.spawn(function()
         pcall(function()
             if busyWhere() then return end
             if cfg.wbLoop and os.clock() - lastWb >= cfg.wbEvery then fightWB() return end
-            if cfg.rushLoop then
+            if cfg.rushLoop and os.clock() - (stat.rushLostAt or -1e9) > 3600 then
                 local left = rushLeft()
                 if left and left <= 0 then
                     if tryEvery("rush", 15) then startRush() return end
