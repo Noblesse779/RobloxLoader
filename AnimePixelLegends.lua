@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.5 • 15/12"
+local VERSION = "v6.6 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1532,7 +1532,7 @@ local function ktRaidPlan()
         cfg.raidAutoDiff = true; cfg.raidLoseLimit = 3
         if optVal("APLRaidLoseLimit") ~= 3 then setToggle("APLRaidLoseLimit", 3) end
         if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
-        if not optVal("APLRaidLoop") then setToggle("APLRaidLoop", true) end
+        ktState.raidReady = true
     else
         ktState.raid = "ยังเตรียมตัวไม่ครบ (" .. (targetsDone and "" or "ตัวเป้าหมาย ") .. (gearDone and "" or "เกียร์ทอง") .. ")"
     end
@@ -1560,13 +1560,19 @@ local function ktApply(first)
         end
     end
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
-    local raidWant = kt.raidFarm and farming()
-    if not cfg.mainRaid and optVal("APLRaidLoop") ~= raidWant and (first or kt.raidFarm) then setToggle("APLRaidLoop", raidWant) end
-    -- ไก่ตันพาไป Raid เมื่อไหร่ = เลือกระดับตามพลังทีมเสมอ (ตัวหลักใช้ระดับโหดสุดของโหมดตัวหลักแทน)
-    if not cfg.mainRaid and optVal("APLRaidLoop") and not optVal("APLRaidAutoDiff") then
-        cfg.raidAutoDiff = true; setToggle("APLRaidAutoDiff", true)
-    end
+    ktState.raidReady = false
     if kt.raidPlan then pcall(ktRaidPlan) end
+    -- ไก่ตันคุม Raid ทุกรอบ (ไม่ใช่แค่ครั้งแรก): ลงเฉพาะตอน (ช่วงฟาร์ม + เปิดลง Raid ตอนฟาร์ม) หรือ (แผน Raid เตรียมตัวครบ)
+    --   กันค่าเก่าที่บันทึกไว้ในเครื่อง (เช่นสมัยแชร์ค่า Raid จากตัวหลัก) พาไปลง Raid ระดับโหดตอนยังไม่พร้อม
+    if not cfg.mainRaid then
+        local raidWant = (kt.raidFarm and farming()) or ktState.raidReady == true
+        if optVal("APLRaidLoop") ~= raidWant then setToggle("APLRaidLoop", raidWant) end
+        if raidWant then
+            -- ไก่ตันพาไป Raid = เลือกระดับตามพลังทีมเสมอ • วนบอส / ระดับคงที่ของตัวหลักไม่ใช้
+            if not optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = true; setToggle("APLRaidAutoDiff", true) end
+            if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
+        end
+    end
 end
 local function ktStart()
     kt.on = true
