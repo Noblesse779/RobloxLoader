@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.3 • 15/12"
+local VERSION = "v7.4 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1068,7 +1068,7 @@ local function doBestGear()
         if not (d.smithPending and d.smithPending.id == gid) then
             -- gold = เกียร์ทอง (Legendary ขึ้นไป) ที่ตีบวกถึง +5 แล้ว -> ถ้าเปิด "ทองมาก่อน" จะใส่แทนสีม่วงเสมอ
             local gold = (tonumber(g.r) or 0) >= 4 and (tonumber(g.l) or 0) >= ((Meta and Meta.GearMaxLevel) or 5)
-            table.insert(pool, { id = gid, score = gearScore(g), name = gearName(d, gid), gold = gold })
+            table.insert(pool, { id = gid, score = gearScore(g), name = gearName(d, gid), gold = gold, top = (tonumber(g.r) or 0) >= 5 })
         end
     end
     table.sort(pool, function(a, b) return a.score > b.score end)
@@ -1105,7 +1105,8 @@ local function doBestGear()
                     local list = table.clone(want[key])
                     list[slot] = it.id
                     local p = simPower(key, list)
-                    if cfg.gearGoldFirst and it.gold then p += 1e12 end -- ทองที่ตีบวกแล้วชนะสีม่วงเสมอ
+                    -- ทองที่ตีบวกแล้ว / Mythic ขึ้นไป ชนะสีม่วงเสมอ (ระหว่างกันเองวัดด้วยพลังจริง)
+                    if cfg.gearGoldFirst and (it.gold or it.top) then p += 1e12 end
                     if p > bestP then best, bestP = it, p end
                     n += 1
                     if n % 30 == 0 then task.wait() end
@@ -2184,6 +2185,23 @@ end
 --   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
 --   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
 local X = {}
+-- ล็อกเกียร์ระดับสูงสุด (Mythic / Limited / Secret = gear.r >= 5 สีรุ้ง) ให้เอง กันโดนย่อย / ใช้เป็นวัตถุดิบ
+--   Func("Gear"):InvokeServer("lock", เกียร์, true)
+function X.gearLock()
+    local d = data()
+    if not (d and type(d.gear) == "table") then return end
+    local n = 0
+    for gid, g in pairs(d.gear) do
+        if type(g) == "table" and (tonumber(g.r) or 0) >= 5 and not g.lk then
+            if okOf(invoke("Gear", "lock", gid, true)) then
+                n += 1
+                log("ล็อกเกียร์ระดับสูงสุด: " .. tostring((pcall(Meta.GearName, g)) and Meta.GearName(g) or gid))
+                task.wait(0.3)
+            end
+        end
+    end
+    if n > 0 then stat.gearLock = ("%s ล็อกเกียร์สีรุ้ง %d ชิ้น"):format(os.date("%H:%M"), n) end
+end
 -- ตีบวกชิ้นหลักของแต่ละชนิด (ไม่ต้องใส่อยู่): เกียร์ Legendary ขึ้นไป แยกตามชนิด (g.t)
 --   ชิ้นหลัก = เกรด A ขึ้นไปที่ดีสุด (% สูง + เลเวลที่ตีไว้แล้ว)  -> +1..+5 ใช้แร่  -> +6..+10 กินชิ้นซ้ำชนิดเดียวกันเกรด B/C/D
 --   ไม่กินชิ้น A / S / X, ชิ้นที่ล็อก, ชิ้นที่มีคนใส่ (Meta.BreakDupes กรองล็อก/ใส่อยู่ให้แล้ว)
@@ -2515,7 +2533,7 @@ end)
 task.spawn(function()
     local nextRun = {}
     local jobs = {
-        { "gearStack", function() X.gearStack() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
+        { "gearLockTop", function() X.gearLock() end }, { "gearStack", function() X.gearStack() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
         { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
     }
@@ -3493,7 +3511,8 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
-    toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
+    toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", true, function(v) cfg.gearLockTop = v end)
+    toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว / สีรุ้ง ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
