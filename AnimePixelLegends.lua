@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.8 • 15/12"
+local VERSION = "v7.9 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1011,6 +1011,15 @@ local function bestTeam(d)
     if cfg.teamTargets then
         for _, it in ipairs(list) do
             if #team < size and cfg.sumTargets[it.key] then table.insert(team, it.key); inT[it.key] = true end
+        end
+    end
+    -- คู่ Team-Up ที่สั่งไว้ (Asta = antimagic / Devil Union + Yuno = windspirit / Spirit Saint): มีครบคู่ ใส่ต่อจากตัวเป้าหมายก่อน
+    if cfg.teamTargets then
+        for _, pair in ipairs(cfg.teamPairs or {}) do
+            local a, b = pair[1], pair[2]
+            if #team + 2 <= size and d.owned and d.owned[a] ~= nil and d.owned[b] ~= nil and not inT[a] and not inT[b] then
+                table.insert(team, a); table.insert(team, b); inT[a] = true; inT[b] = true
+            end
         end
     end
     -- ช่องที่เหลือ: ลองทุกชุดจากตัวที่แรงสุด 12 ตัว แล้ววัดด้วย Meta.TeamPower ของเกม
