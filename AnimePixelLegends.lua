@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.4 • 15/12"
+local VERSION = "v8.5 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1672,9 +1672,12 @@ local function ktAllDone()
     if kt.gearPlan and not ktState.gearReady then return false, "เกียร์ทองยังไม่ครบ" end
     local d = data()
     if not d then return false, "รอข้อมูล" end
+    -- ดูเฉพาะตัวที่อยู่ในทีมตอนนี้ (ตัวเป้าหมายที่ยังไม่ได้ใส่ทีม เช่นมี Masked Flame ตัวเดียว ไม่ต้องรอ) • เกรด +5 ไม่ต้องรอ
+    local special = {}
+    for k in pairs(cfg.sumTargets) do special[k] = true end
+    for _, pr in ipairs(cfg.teamPairs or {}) do for _, k in ipairs(pr) do special[k] = true end end
     local keys = {}
-    for k in pairs(cfg.sumTargets) do table.insert(keys, k) end
-    for _, pr in ipairs(cfg.teamPairs or {}) do for _, k in ipairs(pr) do table.insert(keys, k) end end
+    for _, k in ipairs(d.team or {}) do if special[k] then table.insert(keys, k) end end
     local maxLv = (Balance and Balance.AwakenedMaxLevel) or 80
     for _, k in ipairs(keys) do
         if d.owned and d.owned[k] ~= nil then
