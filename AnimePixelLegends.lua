@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.2 • 15/12"
+local VERSION = "v8.3 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1009,8 +1009,18 @@ local function bestTeam(d)
     local team, inT = {}, {}
     -- ตัวเป้าหมาย (ที่ติ๊กไว้ในแท็บสุ่ม) ที่มีแล้ว ใส่ทีมก่อนเสมอ แทนตัวที่อ่อนสุด
     if cfg.teamTargets then
+        -- ตัวเป้าหมายที่ต้องมาเป็นคู่ (Masked Flame + Tempest): ใส่เฉพาะตอนมีครบทั้งคู่ ไม่งั้นใช้ Asta/Yuno ไปก่อน
+        local inPair = {}
+        for _, pr in ipairs(cfg.targetPairs or {}) do for _, k in ipairs(pr) do inPair[k] = pr end end
         for _, it in ipairs(list) do
-            if #team < size and cfg.sumTargets[it.key] then table.insert(team, it.key); inT[it.key] = true end
+            if #team < size and cfg.sumTargets[it.key] and not inPair[it.key] then table.insert(team, it.key); inT[it.key] = true end
+        end
+        for _, pr in ipairs(cfg.targetPairs or {}) do
+            local a, b = pr[1], pr[2]
+            if #team + 2 <= size and cfg.sumTargets[a] and cfg.sumTargets[b] and d.owned and d.owned[a] ~= nil and d.owned[b] ~= nil
+                and not inT[a] and not inT[b] then
+                table.insert(team, a); table.insert(team, b); inT[a] = true; inT[b] = true
+            end
         end
     end
     -- คู่ Team-Up ที่สั่งไว้ (Asta = antimagic / Devil Union + Yuno = windspirit / Spirit Saint): มีครบคู่ ใส่ต่อจากตัวเป้าหมายก่อน
@@ -1397,8 +1407,11 @@ task.spawn(function()
                 for _, k in ipairs(d.team or {}) do inTeam[k] = true end
                 local n = 0
                 for _ in pairs(inTeam) do n += 1 end
+                local partner = {}
+                for _, pr in ipairs(cfg.targetPairs or {}) do partner[pr[1]] = pr[2]; partner[pr[2]] = pr[1] end
                 for k in pairs(cfg.sumTargets) do
-                    if d.owned and d.owned[k] ~= nil and not inTeam[k] then
+                    local pk = partner[k]
+                    if d.owned and d.owned[k] ~= nil and not inTeam[k] and (not pk or d.owned[pk] ~= nil) then
                         -- ทีมเต็มไปด้วยตัวเป้าหมายแล้วไม่ต้องสลับ
                         local full = true
                         for t in pairs(inTeam) do if not cfg.sumTargets[t] then full = false end end
