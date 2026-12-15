@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.9 • 15/12"
+local VERSION = "v7.0 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -966,9 +966,39 @@ local function bestTeam(d)
             if #team < size and cfg.sumTargets[it.key] then table.insert(team, it.key); inT[it.key] = true end
         end
     end
+    -- ช่องที่เหลือ: ลองทุกชุดจากตัวที่แรงสุด 12 ตัว แล้ววัดด้วย Meta.TeamPower ของเกม
+    --   (นับโบนัส Team-Up ด้วย เช่น Devil Union + Spirit Saint = Promise of the Wizard King จะได้อยู่คู่กัน)
+    local need = size - #team
+    local cands = {}
     for _, it in ipairs(list) do
+        if #cands >= 12 then break end
+        if not inT[it.key] then table.insert(cands, it.key) end
+    end
+    if need > 0 and Meta and Meta.TeamPower and #cands > need then
+        local clone = table.clone(d)
+        local best, bestP, cur, evals = nil, -math.huge, {}, 0
+        local function rec(start)
+            if #cur == need then
+                local t = table.clone(team)
+                for _, k in ipairs(cur) do table.insert(t, k) end
+                clone.team = t
+                local ok, p = pcall(Meta.TeamPower, clone)
+                p = ok and tonumber(p) or -1
+                if p > bestP then best, bestP = t, p end
+                evals += 1
+                if evals % 40 == 0 then task.wait() end
+                return
+            end
+            for i = start, #cands - (need - #cur) + 1 do
+                table.insert(cur, cands[i]); rec(i + 1); table.remove(cur)
+            end
+        end
+        rec(1)
+        if best then return best end
+    end
+    for _, k in ipairs(cands) do
         if #team >= size then break end
-        if not inT[it.key] then table.insert(team, it.key); inT[it.key] = true end
+        table.insert(team, k)
     end
     return team
 end
