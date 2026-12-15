@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.4 • 15/12"
+local VERSION = "v5.5 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -97,7 +97,7 @@ local cfg = {
     -- โหมดตัวหลัก: ใช้ได้เฉพาะชื่อผู้ใช้ในรายการนี้ (ตัวเล็ก)
     mainNames = { asura_x78 = true }, mainRaid = false, mainAuto = true,
     -- Rush
-    rushLoop = false, rushId = nil, rushFast = true,
+    rushLoop = false, rushId = nil, rushFast = true, autoGiveUp = true,
     -- Elem
     elemLoop = false, elemKey = nil, elemGap = 5,
     -- World Boss
@@ -405,6 +405,36 @@ local function pressRaidBack(onlyIfShown)
     invoke("Raid", "back")
     log("ส่ง Raid back แล้ว")
 end
+-- ทีมล้ม: เกมขึ้นหน้า "ทีมของคุณล้มลงแล้ว!" (Revive) ให้เลือก ฟื้นคืนชีพ (Robux) / ลองอีกครั้ง / ยอมแพ้ แล้วค้างรอ
+--   ไม่กดอะไร = ด่านไม่จบ ไม่นับว่าแพ้ -> กด "ยอมแพ้" ให้ = Func("Revive"):InvokeServer("giveup") (ไม่กดฟื้นคืนชีพเด็ดขาด)
+task.spawn(function()
+    local win, seenAt = nil, nil
+    while alive() do
+        if cfg.autoGiveUp then
+            pcall(function()
+                if not (win and win.Parent) then
+                    win = nil
+                    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                    for _, o in ipairs(pg and pg:GetDescendants() or {}) do
+                        if o.Name == "Revive" and o:IsA("TextButton") and o:GetAttribute("Window") then win = o; break end
+                    end
+                end
+                if win and win:IsA("GuiObject") and win.Visible then
+                    seenAt = seenAt or os.clock()
+                    if os.clock() - seenAt > 1.5 then
+                        seenAt = os.clock() + 3 -- กันกดซ้ำรัวๆ
+                        local r, err = invoke("Revive", "giveup")
+                        log("ทีมล้ม -> กดยอมแพ้ให้ (นับว่าแพ้): " .. msgOf(r, err))
+                        pcall(function() win.Visible = false end)
+                    end
+                else
+                    seenAt = nil
+                end
+            end)
+        end
+        task.wait(0.5)
+    end
+end)
 ---------------------------------------------------------------- ผลการสู้
 pcall(function()
     RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
@@ -3031,6 +3061,7 @@ buildTab("บอส / Raid", function()
     toggle(sR, "APLRaidLoop", "▶ เล่น Raid วน (คนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
         cfg.raidLoop = v; if v then stat.raidRuns = 0; stat.raidLoseStreak = 0 end
     end)
+    toggle(sR, "APLAutoGiveUp", "▶ ทีมล้มแล้วกดยอมแพ้ให้", "หน้า \"ทีมของคุณล้มลงแล้ว\" ค้างรอ -> กดยอมแพ้ ให้จบรอบและนับว่าแพ้ (ไม่กดฟื้นคืนชีพที่ใช้ Robux) • ใช้กับทุกโหมด", true, function(v) cfg.autoGiveUp = v end)
     toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
     slider(sR, "APLRaidPowerPct", "พลังที่ต้องมี (% ของค่าแนะนำ)", "100 = ต้องถึงค่าแนะนำพอดี • ต่ำกว่า = ลงระดับยากเร็วขึ้น", 100, 50, 200, 0, function(v) cfg.raidPowerPct = v end)
     toggle(sR, "APLRaidCycle", "วนบอสทุกตัว", "เปลี่ยนบอสทุกรอบ • เปิดแล้วจะเปิด ▶ เล่น Raid วน ให้ และปิด AUTO RAID ของเกม (ไม่งั้นเกมลงบอสเดิมซ้ำ)", false, function(v, isReady)
