@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.7 • 15/12"
+local VERSION = "v5.8 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1190,24 +1190,33 @@ end
 -- 5) อัปเกรดด้วยตัวซ้ำ
 local function doDupes()
     local d = data()
-    if not d or type(d.dupes) ~= "table" then return 0 end
+    if not d then stat.dupe = "ยังไม่ได้ข้อมูลผู้เล่น"; return 0 end
+    if type(d.dupes) ~= "table" then stat.dupe = "ไม่มีข้อมูลตัวซ้ำ (data.dupes)"; return 0 end
     -- ตัวซ้ำใช้ฟรี (ไม่เสียอะไร) -> กดให้ทุกตัวที่มีจุดแดง ไม่สนว่าอยู่ในทีมหรือไม่  (owned = เกรด 0..MaxGrade)
     local maxG = (Balance and Balance.MaxGrade) or 5
-    local n = 0
+    local n, fails, maxed, lastErr = 0, 0, 0, nil
     local keys = {}
     for key, left in pairs(d.dupes) do if (tonumber(left) or 0) > 0 then table.insert(keys, key) end end
     for _, key in ipairs(keys) do
         for _ = 1, maxG do
             if not alive() then return n end
             local nd = data() or d
-            if (tonumber(nd.dupes and nd.dupes[key]) or 0) <= 0 or (tonumber(nd.owned and nd.owned[key]) or 0) >= maxG then break end
-            local r = invoke("Level", "dupe", key)
-            if not okOf(r) then break end
+            if (tonumber(nd.dupes and nd.dupes[key]) or 0) <= 0 then break end
+            if (tonumber(nd.owned and nd.owned[key]) or 0) >= maxG then maxed += 1; break end
+            local r, err = invoke("Level", "dupe", key)
+            if not okOf(r) then
+                fails += 1
+                lastErr = ("%s: %s"):format(nameOf(key), msgOf(r, err))
+                break
+            end
             n += 1
             task.wait(0.4)
         end
     end
-    if n > 0 then stat.level = ("เพิ่มเกรดจากตัวซ้ำ %d ครั้ง %s"):format(n, os.date("%H:%M")); log(stat.level) end
+    stat.dupe = ("%s ตัวซ้ำ: มี %d ตัว • ใช้แล้ว %d ครั้ง • เกรดเต็ม %d • ใช้ไม่ได้ %d%s"):format(os.date("%H:%M"), #keys, n, maxed, fails,
+        lastErr and (" (" .. lastErr .. ")") or "")
+    if n > 0 or fails > 0 then log(stat.dupe) end
+    if n > 0 then stat.level = ("เพิ่มเกรดจากตัวซ้ำ %d ครั้ง %s"):format(n, os.date("%H:%M")) end
     return n
 end
 
@@ -3345,7 +3354,8 @@ buildTab("ตัวละคร", function()
     dropdown(sL, "APLHeroScope", "อัปตัวไหน", "ใช้กับเลเวล / เกรด / Awaken ด้านล่าง • ทุกตัว = ทีมก่อน แล้วไล่ตัวที่แรงรองลงมา", { "เฉพาะตัวในทีม", "ทุกตัว" }, 1, function(v) cfg.heroScope = v end)
     toggle(sL, "APLScrollAuto", "▶ อัปเลเวลจนตัน (ม้วน XP)", "ใช้ม้วนทุกขนาดจนเลเวลเต็มทีละตัว", false, function(v) cfg.scrollAuto = v end)
     input(sL, "APLScrollKeep", "เก็บม้วนไว้อย่างน้อย", "เหลือเท่านี้แล้วหยุดใช้", "0", true, function(v) cfg.scrollKeep = tonumber(v) or 0 end)
-    toggle(sL, "APLDupeAuto", "▶ เพิ่มเกรดด้วยตัวซ้ำ", "สุ่มได้ตัวซ้ำ = เพิ่มเกรด (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
+    toggle(sL, "APLDupeAuto", "▶ เพิ่มเกรดด้วยตัวซ้ำ", "จุดแดงบนการ์ด = มีตัวซ้ำ -> กด ใช้ +1 ให้ทุกตัว (+1 ถึง +5)", false, function(v) cfg.dupeAuto = v end)
+    button(sL, "ใช้ตัวซ้ำทั้งหมดตอนนี้", "ดูผลที่บรรทัด \"ตัวซ้ำ\" ในสถานะด้านบน", function() doDupes() end)
     toggle(sL, "APLAwakenAuto", "▶ ปลุกพลัง (Awaken) เมื่อพร้อม", "⚠ ใช้เพชรตามที่เกมกำหนด", false, function(v) cfg.awakenAuto = v end)
     slider(sL, "APLHeroEvery", "เช็คทุกกี่วินาที", "จบด่านแล้วเช็คให้ทันทีด้วย", 30, 10, 300, 0, function(v) cfg.heroEvery = v end)
     button(sL, "ทำทั้งหมดตอนนี้", "เกรด → ม้วน XP → ปลุกพลัง → ทีม → เกียร์ → อัปเกียร์ (เฉพาะที่เปิดไว้)", function()
@@ -3579,8 +3589,9 @@ task.spawn(function()
             where, gems, nd, stat.storyRuns, stat.raidRuns, stat.rolls, stat.claims, stat.tavernGot, uiErrors,
             canSaveHere() and "✅ " or "❌ ", select(2, canSaveHere()) .. (stat.savedAt and (" • ล่าสุด " .. stat.savedAt) or "")
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
-        setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
-            stat.hero, stat.gear, stat.level, stat.secret, stat.secretSeen, stat.secretFought))
+        setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
+            stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
+            tostring(stat.gearStack or "-"), stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
             kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
