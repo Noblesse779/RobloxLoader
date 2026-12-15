@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.3 • 15/12"
+local VERSION = "v5.4 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1147,14 +1147,20 @@ end
 local function doDupes()
     local d = data()
     if not d or type(d.dupes) ~= "table" then return 0 end
+    -- ตัวซ้ำใช้ฟรี (ไม่เสียอะไร) -> กดให้ทุกตัวที่มีจุดแดง ไม่สนว่าอยู่ในทีมหรือไม่  (owned = เกรด 0..MaxGrade)
     local maxG = (Balance and Balance.MaxGrade) or 5
-    local pick = {}
-    for _, k in ipairs(heroKeys(d)) do pick[k] = true end
     local n = 0
-    for key, left in pairs(d.dupes) do
-        if (tonumber(left) or 0) > 0 and (tonumber(d.owned and d.owned[key]) or 0) < maxG and pick[key] then
+    local keys = {}
+    for key, left in pairs(d.dupes) do if (tonumber(left) or 0) > 0 then table.insert(keys, key) end end
+    for _, key in ipairs(keys) do
+        for _ = 1, maxG do
+            if not alive() then return n end
+            local nd = data() or d
+            if (tonumber(nd.dupes and nd.dupes[key]) or 0) <= 0 or (tonumber(nd.owned and nd.owned[key]) or 0) >= maxG then break end
             local r = invoke("Level", "dupe", key)
-            if okOf(r) then n += 1; task.wait(0.4) end
+            if not okOf(r) then break end
+            n += 1
+            task.wait(0.4)
         end
     end
     if n > 0 then stat.level = ("เพิ่มเกรดจากตัวซ้ำ %d ครั้ง %s"):format(n, os.date("%H:%M")); log(stat.level) end
@@ -1180,15 +1186,22 @@ end
 -- ตัวจัดการ (ทุก 30 วิ หรือหลังจบด่าน)
 local heroKick = false
 task.spawn(function()
-    local nextRun = 0
+    local nextRun, nextFree = 0, 0
     while alive() do
-        if (os.clock() >= nextRun or heroKick) and not busyWhere() then
-            heroKick = false
-            nextRun = os.clock() + cfg.heroEvery
+        -- เกรด / ม้วน XP / Awaken ไม่ต้องรอว่าง (ไก่ตันสู้แทบตลอด ถ้ารอว่างจะไม่ได้ทำเลย)
+        if os.clock() >= nextFree then
+            nextFree = os.clock() + cfg.heroEvery
             pcall(function()
                 if cfg.dupeAuto then doDupes() end
                 if cfg.scrollAuto then doScrolls() end
                 if cfg.awakenAuto then doAwaken() end
+            end)
+        end
+        -- จัดทีม / เกียร์ ทำตอนไม่ได้สู้ (หรือรอเกิน 3 รอบก็ทำเลย)
+        if (os.clock() >= nextRun or heroKick) and (not busyWhere() or os.clock() >= nextRun + cfg.heroEvery * 3) then
+            heroKick = false
+            nextRun = os.clock() + cfg.heroEvery
+            pcall(function()
                 if cfg.teamAuto then doBestTeam(false) end
                 if cfg.gearAuto then doBestGear() end
                 if cfg.gearUp then doGearUpgrade() end
