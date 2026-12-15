@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.9 • 15/12"
+local VERSION = "v8.0 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1352,7 +1352,9 @@ local function doAwaken(onlyTargets)
     local keys = heroKeys(d)
     local n = 0
     for _, key in ipairs(keys) do
-        if not onlyTargets or cfg.sumTargets[key] then
+        local pairKey = false
+        for _, pr in ipairs(cfg.teamPairs or {}) do if pr[1] == key or pr[2] == key then pairKey = true end end
+        if not onlyTargets or cfg.sumTargets[key] or pairKey then
             local ok, can = pcall(Defs.CanAwaken, d, key)
             if ok and can then
                 local r, err = invoke("Evolve", key)
@@ -1679,10 +1681,25 @@ local function ktApply(first)
     if kt.raidPlan then pcall(ktRaidPlan) end
     -- ไก่ตันคุม Raid ทุกรอบ (ไม่ใช่แค่ครั้งแรก): ลงเฉพาะตอน (ช่วงฟาร์ม + เปิดลง Raid ตอนฟาร์ม) หรือ (แผน Raid เตรียมตัวครบ)
     --   กันค่าเก่าที่บันทึกไว้ในเครื่อง (เช่นสมัยแชร์ค่า Raid จากตัวหลัก) พาไปลง Raid ระดับโหดตอนยังไม่พร้อม
+    -- ล่าเหรียญปลุกพลัง: ตัวเป้าหมาย / คู่ Team-Up ต้องใช้เหรียญจากบอส Raid (เช่น Asta/Yuno = TWIN DEVILS)
+    --   -> ทีมแรงสุด (ไม่บังคับตัวเป้าหมาย) ตีบอสนั้นระดับต่ำสุด จนได้เหรียญ • แพ้ 3 รอบ -> พักเรื่องนี้ 30 นาที
+    ktState.medalBoss, ktState.medalKey = nil, nil
+    if kt.hero and not cfg.mainRaid and ktState.medalCheck and os.clock() - (ktState.medalPauseAt or -1e9) > 1800 then
+        local ok, b, k = pcall(ktState.medalCheck)
+        if ok and b then ktState.medalBoss, ktState.medalKey = b, k end
+    end
+    if ktState.medalBoss then cfg.teamTargets = false end
     if not cfg.mainRaid then
-        local raidWant = (kt.raidFarm and farming()) or ktState.raidReady == true
+        local raidWant = (kt.raidFarm and farming()) or ktState.raidReady == true or ktState.medalBoss ~= nil
         if optVal("APLRaidLoop") ~= raidWant then setToggle("APLRaidLoop", raidWant) end
-        if raidWant then
+        if ktState.medalBoss then
+            ktState.raid = ("ล่าเหรียญปลุกพลังให้ %s: ตีบอส %s ระดับต่ำสุด ด้วยทีมแรงสุด"):format(nameOf(ktState.medalKey), tostring(ktState.medalBoss))
+            if optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = false; setToggle("APLRaidAutoDiff", false) end
+            if optVal("APLRaidCycle") then cfg.raidCycle = false; setToggle("APLRaidCycle", false) end
+            cfg.raidDiff = 1
+            cfg.raidBoss = ktState.medalBoss
+            if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
+        elseif raidWant then
             if ktState.raidStage == "lowest" then
                 -- ระดับต่ำสุด วนบอสทุกตัว แพ้ 1 รอบ = เลิกไป Story
                 if optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = false; setToggle("APLRaidAutoDiff", false) end
@@ -1700,6 +1717,12 @@ local function ktApply(first)
 end
 -- แพ้ครบในโหมดเลือกตามพลัง -> ลดไประดับต่ำสุด (คืน true = ไม่ต้องเลิก Raid)
 stat.raidLoseHook = function()
+    -- ล่าเหรียญแพ้ 3 รอบ: พักล่าเหรียญ 30 นาที (กลับไปแผน Raid / Story ปกติ)
+    if kt.on and ktState.medalBoss then
+        ktState.medalPauseAt = os.clock()
+        log("ไก่ตัน: ล่าเหรียญปลุกพลังแพ้ 3 รอบ -> พักเรื่องนี้ 30 นาที")
+        return true
+    end
     if not (kt.on and kt.raidPlan and not cfg.mainRaid) then return false end
     if ktState.raidStage == "lowest" then ktState.raidStage = nil; return false end -- แพ้ระดับต่ำสุด = เลิก ไป Story
     ktState.raidStage = "lowest"
@@ -2246,6 +2269,38 @@ end
 --   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
 --   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
 local X = {}
+-- เหรียญปลุกพลัง (ดั้ม 14/12): Defs.AwakenReq(ตัว).medal = จำนวนที่ต้องใช้ • data.medals[ตัว] = ที่มี
+--   ตัว Mythic ทั่วไป: คราฟต์ด้วยแร่ Defs.MedalCraftCost (650) = Func("Evolve"):InvokeServer(ตัว, "craftmedal")
+--   ตัวที่ผูกกับบอส Raid: Raid.MedalBoss(ตัว) -> ตีบอสนั้นชนะ = ได้เหรียญแน่นอน (MedalChance 1)
+function X.medalCheck()
+    local d = data()
+    if not (d and Defs and Defs.AwakenReq) then return nil end
+    local keys = {}
+    for k in pairs(cfg.sumTargets) do table.insert(keys, k) end
+    for _, pair in ipairs(cfg.teamPairs or {}) do for _, k in ipairs(pair) do table.insert(keys, k) end end
+    for _, key in ipairs(keys) do
+        if d.owned and d.owned[key] ~= nil and not (d.evo and d.evo[key]) then
+            local okR, req = pcall(Defs.AwakenReq, key)
+            local need = okR and type(req) == "table" and tonumber(req.medal) or 0
+            if need > 0 and (tonumber(d.medals and d.medals[key]) or 0) < need then
+                local okC, cost = pcall(Defs.MedalCraftCost, key)
+                cost = okC and tonumber(cost) or nil
+                if cost then
+                    if (tonumber(d.ore) or 0) >= cost then
+                        local r, err = invoke("Evolve", key, "craftmedal")
+                        log(("คราฟต์เหรียญปลุกพลัง %s (%d แร่): %s"):format(nameOf(key), cost, msgOf(r, err)))
+                        task.wait(0.5)
+                    end
+                else
+                    local okB, boss = pcall(function() return Raid.MedalBoss(key) end)
+                    if okB and boss then return boss, key end
+                end
+            end
+        end
+    end
+    return nil
+end
+ktState.medalCheck = function() return X.medalCheck() end
 -- ล็อกเกียร์ระดับสูงสุด (Mythic / Limited / Secret = gear.r >= 5 สีรุ้ง) ให้เอง กันโดนย่อย / ใช้เป็นวัตถุดิบ
 --   Func("Gear"):InvokeServer("lock", เกียร์, true)
 function X.gearLock()
