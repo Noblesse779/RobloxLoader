@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.0 • 15/12"
+local VERSION = "v8.1 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1630,7 +1630,8 @@ local function ktRaidPlan()
     if not d then return end
     -- ของครบ = เกียร์ทองครบทุกช่องของทีม -> ไปลอง Raid เลย (ไม่ต้องรอตัวเป้าหมายครบ 5 ดาว)
     local targetsDone = true
-    local gearDone = not kt.gearPlan or ktState.gearReady == true
+    -- Raid ไว้หลังสุด: ของครบทุกอย่างก่อน (เกียร์ทอง + ตัวเป้าหมาย/Asta/Yuno Awaken เลเวล 80)
+    local gearDone = ktState.allDone == true
     local now = os.clock()
     if (stat.raidGaveUpAt or 0) > 0 and now - stat.raidGaveUpAt < 1800 then
         -- แพ้ Raid ระดับต่ำสุดแล้ว -> เลิก Raid ไปเล่น Story (ด่านที่ผ่านได้) 30 นาที แล้วกลับมาลองตามพลังใหม่
@@ -1649,11 +1650,36 @@ local function ktRaidPlan()
         if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
         ktState.raidReady = true
     else
-        ktState.raid = "ยังเตรียมตัวไม่ครบ (" .. (targetsDone and "" or "ตัวเป้าหมาย ") .. (gearDone and "" or "เกียร์ทอง") .. ")"
+        ktState.raid = "ยังไม่ลง Raid / Boss Rush: " .. tostring(ktState.allWhy or "ของยังไม่ครบ")
     end
+end
+-- ของครบทุกอย่างแล้วหรือยัง (ค่อยไป Boss Rush / Raid ทีหลังสุด):
+--   เกียร์ทองครบ + ตัวเป้าหมายที่มี และคู่ Asta/Yuno ที่มี ต้อง Awaken แล้ว และเลเวลตัน (80)
+local function ktAllDone()
+    if kt.gearPlan and not ktState.gearReady then return false, "เกียร์ทองยังไม่ครบ" end
+    local d = data()
+    if not d then return false, "รอข้อมูล" end
+    local keys = {}
+    for k in pairs(cfg.sumTargets) do table.insert(keys, k) end
+    for _, pr in ipairs(cfg.teamPairs or {}) do for _, k in ipairs(pr) do table.insert(keys, k) end end
+    local maxLv = (Balance and Balance.AwakenedMaxLevel) or 80
+    for _, k in ipairs(keys) do
+        if d.owned and d.owned[k] ~= nil then
+            if not (d.evo and d.evo[k]) then return false, nameOf(k) .. " ยังไม่ Awaken" end
+            local lv = 0
+            pcall(function() lv = tonumber(Defs.LevelOf(d, k)) or 0 end)
+            if lv < maxLv then return false, ("%s เลเวล %d/%d"):format(nameOf(k), lv, maxLv) end
+        end
+    end
+    return true, "ของครบแล้ว"
 end
 local function ktApply(first)
     if kt.gearPlan then pcall(ktGearPlan) end
+    do
+        local ok, done, why = pcall(ktAllDone)
+        ktState.allDone = ok and done == true
+        ktState.allWhy = ok and why or "?"
+    end
     -- ไก่ตันเลือกด่านเอง: ปิด AUTO ของเกมในหน้าผล (REPEAT = เล่นด่านเดิมซ้ำ / NEXT = แพ้แล้วไป Infinite)
     if kt.story or kt.gearPlan then
         local d = data()
@@ -1673,7 +1699,9 @@ local function ktApply(first)
             if id == "APLGearUp" and kt.gearPlan then want = optVal(id) end
             if id == "APLStoryLoop" and ktState.infinite then want = false end
             if id == "APLSumLoop" then want = want and ktCanSummon() end
-            if optVal(id) ~= want and (first or want) then setToggle(id, want) end
+            -- Boss Rush ไว้หลังสุด: ลงเมื่อของครบทุกอย่างแล้วเท่านั้น
+            if id == "APLRushLoop" then want = want and ktState.allDone == true end
+            if optVal(id) ~= want and (first or want or id == "APLRushLoop") then setToggle(id, want) end
         end
     end
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
