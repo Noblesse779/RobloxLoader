@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.6 • 15/12"
+local VERSION = "v6.7 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1512,12 +1512,9 @@ local function ktRaidPlan()
     if cfg.mainRaid then ktState.raid = "โหมดตัวหลักทำงานอยู่ (ไก่ตันไม่ยุ่งกับ Raid)"; return end
     local d = data()
     if not d then return end
+    -- ของครบ = เกียร์ทองครบทุกช่องของทีม -> ไปลอง Raid เลย (ไม่ต้องรอตัวเป้าหมายครบ 5 ดาว)
     local targetsDone = true
-    if cfg.sumTarget then
-        -- nil = ครบแล้ว หรือ ตู้ของตัวที่เหลือยังไม่เปิด (สุ่มต่อไม่ได้อยู่ดี) -> ไม่ต้องรอ ลง Raid ได้เลย
-        targetsDone = SUMT.pick(d) == nil
-    end
-    local gearDone = not kt.gearPlan or (ktState.gear or ""):find("ตีบวก") ~= nil
+    local gearDone = not kt.gearPlan or ktState.gearReady == true
     local now = os.clock()
     if (stat.raidGaveUpAt or 0) > 0 and now - stat.raidGaveUpAt < 1800 then
         ktState.raid = ("แพ้ Raid ติดกัน -> อยู่ Infinite อีก %d นาที"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
@@ -3013,7 +3010,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
     sub("APLKtPets", "pets", "สัตว์เลี้ยง: ขาย Epic ลงไป + ฟักไข่ + รวมตัวซ้ำ", "ขายก่อนให้ช่องว่าง แล้วฟักไข่ แล้วใส่ตัวดีสุด (ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny)")
     sub("APLKtCrest", "crest", "สุ่ม Crest ให้ทีม", "ทุกตัวในทีมได้ Epic ก่อน (ตัวแรงสุดก่อน) token เหลือ -> ตัวแรงสุดหา Mythic • ทำเบื้องหลัง ไม่ต้องเปิดหน้า Crest")
-    sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ -> Raid ระดับตามพลังทีม • แพ้ติด 3 รอบ -> อยู่ Infinite 30 นาที")
+    sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "เกียร์ทองครบทุกช่อง -> Raid ระดับตามพลังทีม • แพ้ติด 3 รอบ -> อยู่ Infinite 30 นาที แล้วลองใหม่")
     sub("APLKtGear", "gearPlan", "แผนเกียร์ทอง", "เกียร์ทีมยังไม่ใช่ Legendary ครบ -> ฟาร์ม Story ไม่ตีบวก • ครบแล้ว -> ตีบวกเฉพาะเกียร์ทองถึง +10 (กินชิ้นซ้ำเกรดต่ำกว่า A)")
 
     local sC = Tabs.kaitun:AddSection("3. ตั้งค่าไก่ตัน")
