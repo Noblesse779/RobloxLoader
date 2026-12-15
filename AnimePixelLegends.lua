@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.1 • 15/12"
+local VERSION = "v8.2 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1715,6 +1715,19 @@ local function ktApply(first)
     if kt.hero and not cfg.mainRaid and ktState.medalCheck and os.clock() - (ktState.medalPauseAt or -1e9) > 1800 then
         local ok, b, k = pcall(ktState.medalCheck)
         if ok and b then ktState.medalBoss, ktState.medalKey = b, k end
+    end
+    -- ลงล่าเหรียญแค่ 1 รอบ: จบรอบแล้ว (ชนะ = ได้เหรียญ / แพ้) -> เลิก ไปเล่น Story หาของ 30 นาที ค่อยลองใหม่ถ้ายังขาด
+    if ktState.medalBoss then
+        ktState.medalRuns = ktState.medalRuns or stat.raidRuns
+        if stat.raidRuns > ktState.medalRuns then
+            ktState.medalPauseAt = os.clock()
+            ktState.medalRuns = nil
+            ktState.medalBoss, ktState.medalKey = nil, nil
+            log("ไก่ตัน: ล่าเหรียญจบ 1 รอบ -> กลับไปเล่น Story (ถ้ายังขาดเหรียญ ลองใหม่ใน 30 นาที)")
+            task.delay(3, function() invoke("Raid", "leave") end)
+        end
+    else
+        ktState.medalRuns = nil
     end
     if ktState.medalBoss then cfg.teamTargets = false end
     if not cfg.mainRaid then
