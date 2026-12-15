@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.5 • 15/12"
+local VERSION = "v5.7 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -189,8 +189,22 @@ local function check(mod, fn)
     end
     return false
 end
+-- หน้าผล Story (STAGE CLEAR / DEFEATED) ค้างรอ ~20 วิ ก่อนกลับ Infinite: ถือว่าจบด่านแล้ว เริ่มด่านต่อไปได้เลย
+--   (ปุ่ม NEXT STAGE ของเกม = Func("Story"):InvokeServer("start", ด่าน, ระดับ) แบบเดียวกับสคริปต์)
+local SRES = { scan = 0 }
+function SRES.open()
+    if not (SRES.win and SRES.win.Parent) and os.clock() - SRES.scan > 3 then
+        SRES.scan = os.clock()
+        SRES.win = nil
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        for _, o in ipairs(pg and pg:GetDescendants() or {}) do
+            if o.Name == "StoryResult" and o:IsA("GuiObject") then SRES.win = o; break end
+        end
+    end
+    return SRES.win ~= nil and SRES.win.Visible == true
+end
 local function busyWhere()
-    if check(StoryUI, "InStory") then return "Story" end
+    if check(StoryUI, "InStory") and not SRES.open() then return "Story" end
     if check(RaidUI, "InRaid") then return "Raid" end
     if check(BossRushUI, "InRush") then return "Boss Rush" end
     if check(ElemRushUI, "InFight") then return "Elem Rush" end
@@ -1390,7 +1404,7 @@ end)
 
 local KT_MAP = {
     story = { "APLStoryLoop" }, summon = { "APLSumLoop", "APLTapReveal" },
-    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto" },
+    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLGearStack" },
     awaken = { "APLAwakenAuto" }, claim = { "APLClaimLoop" }, tavern = { "APLTavernLoop" },
     secret = { "APLSecretAuto" }, rush = { "APLRushLoop" }, elem = { "APLElemLoop" }, wb = { "APLWbLoop" },
     afk = { "APLAfk" },
@@ -2028,6 +2042,51 @@ end
 --   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
 --   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
 local X = {}
+-- ตีบวกชิ้นหลักของแต่ละชนิด (ไม่ต้องใส่อยู่): เกียร์ Legendary ขึ้นไป แยกตามชนิด (g.t)
+--   ชิ้นหลัก = เกรด A ขึ้นไปที่ดีสุด (% สูง + เลเวลที่ตีไว้แล้ว)  -> +1..+5 ใช้แร่  -> +6..+10 กินชิ้นซ้ำชนิดเดียวกันเกรด B/C/D
+--   ไม่กินชิ้น A / S / X, ชิ้นที่ล็อก, ชิ้นที่มีคนใส่ (Meta.BreakDupes กรองล็อก/ใส่อยู่ให้แล้ว)
+function X.gearStack()
+    local d = data()
+    if not (d and type(d.gear) == "table" and Meta and Meta.BreakDupes and Meta.BreakStep) then stat.gearStack = "ยังไม่ได้ข้อมูลเกียร์"; return end
+    local function q(g) local v = 0; pcall(function() v = Equip.Quality(g) end); return tonumber(v) or 0 end
+    local best = {}
+    for gid, g in pairs(d.gear) do
+        if type(g) == "table" and (tonumber(g.r) or 0) >= 4 and q(g) >= 0.7 then
+            local sc = q(g) * 100 + (tonumber(g.l) or 0) * 3
+            if not best[g.t] or sc > best[g.t].s then best[g.t] = { id = gid, s = sc } end
+        end
+    end
+    local ups, eats = 0, 0
+    local cap = (Meta and Meta.GearMaxLevel) or 5
+    for _, b in pairs(best) do
+        local gid = b.id
+        for _ = 1, cap do
+            if not (alive() and cfg.gearStack) then return end
+            local g = (data() or d).gear[gid]
+            if not g or (tonumber(g.l) or 0) >= cap then break end
+            if not okOf(invoke("Gear", "upgrade", gid)) then break end
+            ups += 1
+            task.wait(0.3)
+        end
+        for _ = 1, 5 do
+            if not (alive() and cfg.gearStack) then return end
+            d = data() or d
+            local g = d.gear[gid]
+            if not (g and Meta.BreakStep(g)) then break end
+            local pick
+            for _, cid in ipairs(Meta.BreakDupes(d, gid)) do
+                local c = d.gear[cid]
+                if c and q(c) < 0.7 and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0) then pick = cid; break end
+            end
+            if not pick then break end
+            if not okOf(invoke("Gear", "limit", gid, { pick })) then break end
+            eats += 1
+            task.wait(0.6)
+        end
+    end
+    stat.gearStack = ("%s ตีบวกชิ้นหลัก: ใช้แร่ %d ครั้ง • กินชิ้นซ้ำ %d ชิ้น"):format(os.date("%H:%M"), ups, eats)
+    if ups + eats > 0 then log(stat.gearStack) end
+end
 -- ขายสัตว์เลี้ยง (ดั้ม 14/12): Func("Pet"):InvokeServer("sellmany", {ไอดี...})  ระดับ Pets.Defs[k].rarity: 1 Rare, 2 Epic, 3 Legendary, 4 Mythic ...
 --   ขายเฉพาะ Epic ลงไป • ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny
 function X.petSell()
@@ -2303,7 +2362,7 @@ end)
 task.spawn(function()
     local nextRun = {}
     local jobs = {
-        { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
+        { "gearStack", function() X.gearStack() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
         { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
     }
@@ -3279,6 +3338,7 @@ buildTab("ตัวละคร", function()
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
+    toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของชนิดนั้น +1..+5 ด้วยแร่ แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
