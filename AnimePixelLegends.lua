@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.5 • 15/12"
+local VERSION = "v8.6 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -130,10 +130,18 @@ local stat = {
 }
 
 ---------------------------------------------------------------- เรียกเซิร์ฟ
+-- เรียกเซิร์ฟเวอร์ แบบมีเวลาจำกัด 20 วิ: ถ้าเซิร์ฟไม่ตอบ (InvokeServer ค้าง) ลูปของสคริปต์จะไม่ค้างตายตามไปด้วย
 local function invoke(name, ...)
     if not Net then return nil, "โหลด Net ไม่ได้" end
     local args = table.pack(...)
-    local ok, r = pcall(function() return Net.Func(name):InvokeServer(table.unpack(args, 1, args.n)) end)
+    local done, ok, r = false, false, nil
+    task.spawn(function()
+        ok, r = pcall(function() return Net.Func(name):InvokeServer(table.unpack(args, 1, args.n)) end)
+        done = true
+    end)
+    local t = os.clock() + 20
+    while not done and os.clock() < t do task.wait(0.05) end
+    if not done then return nil, "เซิร์ฟไม่ตอบ (เกิน 20 วิ): " .. tostring(name) end
     if not ok then return nil, tostring(r) end
     return r
 end
@@ -1381,10 +1389,10 @@ end
 
 -- ตัวจัดการ (ทุก 30 วิ หรือหลังจบด่าน)
 local heroKick = false
+-- เกรด / ม้วน XP / Awaken: ลูปแยกของตัวเอง (ไม่โดนจัดทีม/เกียร์ที่ช้าถ่วง)
 task.spawn(function()
-    local nextRun, nextFree = 0, 0
+    local nextFree = 0
     while alive() do
-        -- เกรด / ม้วน XP / Awaken ไม่ต้องรอว่าง (ไก่ตันสู้แทบตลอด ถ้ารอว่างจะไม่ได้ทำเลย)
         if os.clock() >= nextFree then
             nextFree = os.clock() + cfg.heroEvery
             -- ตัวเป้าหมาย: เกรด -> ม้วน XP ถึง 60 -> Awaken (10,000 เพชร) -> ม้วน XP ต่อถึง 80
@@ -1396,7 +1404,14 @@ task.spawn(function()
                 if aw > 0 and cfg.scrollAuto then doScrolls() end
             end)
             if not ok then stat.heroErr = tostring(e); log("อัปตัวพัง: " .. tostring(e)) end
+            stat.upAt = os.date("%H:%M:%S")
         end
+        task.wait(1)
+    end
+end)
+task.spawn(function()
+    local nextRun = 0
+    while alive() do
         -- มีตัวเป้าหมายที่ยังไม่อยู่ในทีม -> จัดทีมทันที ไม่รอรอบ 30 วิ
         if cfg.teamAuto and cfg.teamTargets and not heroKick and os.clock() - (stat.kickAt or 0) > 10 then
             stat.kickAt = os.clock()
@@ -2484,7 +2499,8 @@ function X.salvage()
         local r = tonumber(g.r) or 0
         local free = not worn and not g.lk and not (d.smithPending and d.smithPending.id == gid)
         -- Common / Rare (ต่ำกว่า Epic): ย่อยทิ้งหมดทุกเกรด (S / X ด้วย) เปลืองช่อง • เก็บไว้แค่ที่ใส่อยู่ / ล็อก
-        if (cfg.salvageCommon and free and r <= 2)
+        -- Epic (สีม่วง): ของทองดีกว่าแล้ว ย่อยหมดทุกเกรด เก็บแค่ที่ใส่อยู่ / ล็อก (กันกระเป๋าเต็ม)
+        if (cfg.salvageCommon and free and r <= 2) or (cfg.salvageEpic and free and r == 3)
             or (free and not keepType[g.t] and r < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7)
             and q < 0.999) then -- Epic ขึ้นไป: เกรด X (100%) ไม่ย่อยเด็ดขาด
             table.insert(ids, gid)
@@ -3764,6 +3780,7 @@ buildTab("ฟาร์มเสริม", function()
 
     local sV = Tabs.extra:AddSection("7. ย่อยเกียร์ขยะ")
     toggle(sV, "APLSalvage", "▶ ย่อยเกียร์ขยะ", "ไม่ย่อยชิ้นที่ล็อก / มีคนใส่ / ชนิดเดียวกับที่ทีมใส่ (เก็บไว้ตีบวก +10)", false, function(v) cfg.salvageLoop = v end)
+    toggle(sV, "APLSalvageEpic", "ย่อย Epic (สีม่วง) ทิ้งหมดทุกเกรด", "เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก • กระเป๋าจะไม่เต็ม (ทองเก็บไว้หมด)", true, function(v) cfg.salvageEpic = v end)
     toggle(sV, "APLSalvageCommon", "ย่อย Common / Rare ทิ้งหมดทุกเกรด", "ต่ำกว่า Epic ย่อยหมด แม้เกรด S / X (เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก) • Epic ขึ้นไปใช้กฎด้านล่าง", true, function(v) cfg.salvageCommon = v end)
     dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
         cfg.salvageBelow = ({ Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 })[v] or 4
@@ -3944,7 +3961,7 @@ task.spawn(function()
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
-            tostring(stat.gearStack or "-") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
+            tostring(stat.gearStack or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
                 .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
             stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
