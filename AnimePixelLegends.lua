@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.2 • 15/12"
+local VERSION = "v6.3 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -980,18 +980,21 @@ local function doBestTeam(force)
     if not d then stat.hero = "ยังไม่ได้ข้อมูลผู้เล่น"; return false end
     local team = bestTeam(d)
     if #team == 0 then return false end
+    local tg = {}
+    for k in pairs(cfg.sumTargets) do if d.owned and d.owned[k] ~= nil then table.insert(tg, nameOf(k)) end end
+    local tinfo = cfg.teamTargets and (" • ตัวเป้าหมายที่มี: " .. (#tg > 0 and table.concat(tg, ", ") or "ยังไม่มี")) or " • (ไม่ได้เปิด ใส่ตัวเป้าหมายในทีมก่อน)"
     if sameSet(team, d.team or {}) then
-        stat.hero = "ทีมแรงสุดอยู่แล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")"
+        stat.hero = "ทีมตรงแล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")" .. tinfo
         return false
     end
     -- เปลี่ยนตอนสู้ได้ (เกมจะเริ่ม wave นั้นใหม่) • ทีมเดิมไม่ส่งซ้ำภายใน 2 นาที กัน wave เริ่มใหม่รัวๆ
     local sig = table.concat(team, ",")
-    if stat.teamSig == sig and os.clock() - (stat.teamAt or 0) < 120 then return false end
+    if not force and stat.teamSig == sig and os.clock() - (stat.teamAt or 0) < 120 then return false end
     stat.teamSig, stat.teamAt = sig, os.clock()
     fire("SetTeam", team)
     local names = {}
     for i, k in ipairs(team) do names[i] = nameOf(k) end
-    stat.hero = "จัดทีมใหม่: " .. table.concat(names, ", ")
+    stat.hero = "จัดทีมใหม่: " .. table.concat(names, ", ") .. tinfo
     log(stat.hero)
     return true
 end
