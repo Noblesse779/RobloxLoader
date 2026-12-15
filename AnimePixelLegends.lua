@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.6 • 15/12"
+local VERSION = "v7.7 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -803,12 +803,21 @@ function SUMT.pick(d)
             if live and b.id then liveFor[k] = liveFor[k] or b end
         end
     end
+    -- ตัว Mythic เด่นของตู้ปกติ (Defs.FeaturedPool) เปลี่ยนทุก 20 นาที: สุ่มตู้ปกติเฉพาะตอนตัวเป้าหมายเป็นตัวเด่นอยู่
+    local pool, featNow = {}, nil
+    for _, k in ipairs(Defs and Defs.FeaturedPool and Defs.FeaturedPool.keys or {}) do pool[k] = true end
+    pcall(function() featNow = (BannerUI.FeaturedNow()) end)
     local left, wait, std = {}, {}, false
     for key, on in pairs(cfg.sumTargets) do
         if on and Defs.Chars and Defs.Chars[key] and not SUMT.done(d, key) then
             local nm = tostring(Defs.Chars[key].name or key)
             if liveFor[key] then
                 return liveFor[key].id, ("สุ่มตู้ %s เพื่อ %s"):format(tostring(liveFor[key].name or liveFor[key].id), nm)
+            elseif pool[key] and featNow == key then
+                return false, ("%s เป็นตัวเด่นตู้ปกติตอนนี้ -> สุ่มตู้ปกติ"):format(nm)
+            elseif pool[key] then
+                local cur = featNow and Defs.Chars[featNow] and Defs.Chars[featNow].name or tostring(featNow)
+                table.insert(wait, ("%s (ตัวเด่นตอนนี้: %s)"):format(nm, tostring(cur)))
             elseif onlyBanner[key] then
                 table.insert(wait, nm)
             else
@@ -817,7 +826,7 @@ function SUMT.pick(d)
         end
     end
     if std then return false, "สุ่มตู้ปกติเพื่อ " .. table.concat(left, ", ") end
-    if #wait > 0 then return nil, "รอตู้ของ " .. table.concat(wait, ", ") .. " เปิด" end
+    if #wait > 0 then return nil, "รอตู้ / รอขึ้นตัวเด่นของ " .. table.concat(wait, ", ") end
     return nil, "ได้ตัวเป้าหมายครบ 5 ดาวแล้ว"
 end
 
@@ -827,6 +836,8 @@ task.spawn(function()
             pcall(function()
                 local d = data()
                 if cfg.sumTarget and d then
+                    -- สุ่มตัวเป้าหมาย = ครั้งละ 50 เสมอ
+                    if cfg.sumCount ~= 50 then cfg.sumCount = 50; setToggle("APLSumCount", "50") end
                     local want, why = SUMT.pick(d)
                     if want == nil then
                         stat.summon = why
@@ -1627,6 +1638,8 @@ local function ktApply(first)
     end
     cfg.crestPlan = kt.crest == true
     if kt.hero then cfg.teamTargets = true end
+    -- ไก่ตันสุ่มตัวละคร = สุ่มเฉพาะตัวเป้าหมาย (ตอนตู้ของมันเปิด / มันเป็นตัวเด่นตู้ปกติ) ไม่สุ่มมั่ว
+    if kt.summon and not optVal("APLSumTarget") then cfg.sumTarget = true; setToggle("APLSumTarget", true) end
     for _, k in ipairs(KT_ORDER) do
         for _, id in ipairs(KT_MAP[k]) do
             local want = kt[k] == true
