@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.0 • 15/12"
+local VERSION = "v7.1 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1212,7 +1212,13 @@ end
 -- ตัวที่จะอัป: ทีมก่อน ถ้าเลือก "ทุกตัว" ต่อด้วยตัวอื่นที่มี เรียงพลังสูงก่อน
 local function heroKeys(d)
     local keys, seen = {}, {}
-    for _, k in ipairs(d.team or {}) do keys[#keys + 1] = k; seen[k] = true end
+    -- ตัวเป้าหมายที่มีแล้ว ปั้นก่อน (เลเวล / Awaken) แล้วค่อยตัวอื่นในทีม
+    if cfg.teamTargets then
+        for k in pairs(cfg.sumTargets) do
+            if d.owned and d.owned[k] ~= nil and not seen[k] then keys[#keys + 1] = k; seen[k] = true end
+        end
+    end
+    for _, k in ipairs(d.team or {}) do if not seen[k] then keys[#keys + 1] = k; seen[k] = true end end
     if cfg.heroScope == "ทุกตัว" then
         local rest = {}
         for k, v in pairs(d.owned or {}) do if v and not seen[k] then rest[#rest + 1] = k end end
@@ -1235,8 +1241,8 @@ local function doScrolls()
                 local have = tonumber(data().scrolls[sid]) or 0
                 if have <= cfg.scrollKeep then break end
                 local n = math.min(have - cfg.scrollKeep, 10)
-                local r = invoke("Level", "scroll", key, sid, n)
-                if not okOf(r) then break end
+                local r, err = invoke("Level", "scroll", key, sid, n)
+                if not okOf(r) then stat.scrollMsg = ("%s: %s"):format(nameOf(key), msgOf(r, err)); break end
                 used += n
                 task.wait(0.3)
             end
@@ -1280,16 +1286,22 @@ local function doDupes()
 end
 
 -- 6) ปลุกพลัง (Awaken) เมื่อพร้อม
-local function doAwaken()
+local function doAwaken(onlyTargets)
     local d = data()
     if not (d and Defs and Defs.CanAwaken) then return 0 end
     local keys = heroKeys(d)
     local n = 0
     for _, key in ipairs(keys) do
-        local ok, can = pcall(Defs.CanAwaken, d, key)
-        if ok and can then
-            local r = invoke("Evolve", key)
-            if okOf(r) then n += 1; log("ปลุกพลัง " .. nameOf(key)); task.wait(0.5) end
+        if not onlyTargets or cfg.sumTargets[key] then
+            local ok, can = pcall(Defs.CanAwaken, d, key)
+            if ok and can then
+                local r, err = invoke("Evolve", key)
+                if okOf(r) then
+                    n += 1; log("ปลุกพลัง (Awaken) " .. nameOf(key)); task.wait(0.5)
+                else
+                    stat.awakenMsg = ("%s: %s"):format(nameOf(key), msgOf(r, err))
+                end
+            end
         end
     end
     return n
@@ -1303,11 +1315,15 @@ task.spawn(function()
         -- เกรด / ม้วน XP / Awaken ไม่ต้องรอว่าง (ไก่ตันสู้แทบตลอด ถ้ารอว่างจะไม่ได้ทำเลย)
         if os.clock() >= nextFree then
             nextFree = os.clock() + cfg.heroEvery
-            pcall(function()
+            -- ตัวเป้าหมาย: เกรด -> ม้วน XP ถึง 60 -> Awaken (10,000 เพชร) -> ม้วน XP ต่อถึง 80
+            local ok, e = pcall(function()
                 if cfg.dupeAuto then doDupes() end
                 if cfg.scrollAuto then doScrolls() end
-                if cfg.awakenAuto then doAwaken() end
+                local aw = 0
+                if cfg.awakenAuto then aw = doAwaken() elseif cfg.teamTargets then aw = doAwaken(true) end
+                if aw > 0 and cfg.scrollAuto then doScrolls() end
             end)
+            if not ok then stat.heroErr = tostring(e); log("อัปตัวพัง: " .. tostring(e)) end
         end
         -- มีตัวเป้าหมายที่ยังไม่อยู่ในทีม -> จัดทีมทันที ไม่รอรอบ 30 วิ
         if cfg.teamAuto and cfg.teamTargets and not heroKick and os.clock() - (stat.kickAt or 0) > 10 then
@@ -3714,7 +3730,9 @@ task.spawn(function()
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
-            tostring(stat.gearStack or "-"), stat.secret, stat.secretSeen, stat.secretFought))
+            tostring(stat.gearStack or "-") .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
+                .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
+            stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
             kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
