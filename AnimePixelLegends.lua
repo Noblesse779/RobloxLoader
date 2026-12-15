@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.6 • 15/12"
+local VERSION = "v8.7 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1311,7 +1311,7 @@ local function doScrolls()
     -- อัปจนตัน: ใช้ซ้ำกับตัวเดิมจนเกมไม่ให้ใช้แล้ว (เลเวลเต็ม) ค่อยไปตัวถัดไป
     for _, key in ipairs(heroKeys(d)) do
         for _, sid in ipairs({ "l", "m", "s" }) do
-            for _ = 1, 30 do
+            for _ = 1, 300 do -- ใช้รัวจนเลเวลตัน / ม้วนหมด (เดิม 30 ครั้งต่อรอบ ช้า)
                 if not alive() then return used end
                 local have = tonumber(data().scrolls[sid]) or 0
                 if have <= cfg.scrollKeep then break end
@@ -1319,7 +1319,7 @@ local function doScrolls()
                 local r, err = invoke("Level", "scroll", key, sid, n)
                 if not okOf(r) then stat.scrollMsg = ("%s: %s"):format(nameOf(key), msgOf(r, err)); break end
                 used += n
-                task.wait(0.3)
+                task.wait(0.1)
             end
         end
     end
@@ -1353,7 +1353,7 @@ local function doDupes()
                 break
             end
             n += 1
-            task.wait(0.4)
+            task.wait(0.15)
         end
     end
     stat.dupe = ("%s ตัวซ้ำ: มี %d ตัว • ใช้แล้ว %d ครั้ง • เกรดเต็ม %d • ใช้ไม่ได้ %d%s"):format(os.date("%H:%M"), #keys, n, maxed, fails,
@@ -1396,15 +1396,18 @@ task.spawn(function()
         if os.clock() >= nextFree then
             nextFree = os.clock() + cfg.heroEvery
             -- ตัวเป้าหมาย: เกรด -> ม้วน XP ถึง 60 -> Awaken (10,000 เพชร) -> ม้วน XP ต่อถึง 80
+            local didSomething = false
             local ok, e = pcall(function()
-                if cfg.dupeAuto then doDupes() end
-                if cfg.scrollAuto then doScrolls() end
+                if cfg.dupeAuto and doDupes() > 0 then didSomething = true end
+                if cfg.scrollAuto and doScrolls() > 0 then didSomething = true end
                 local aw = 0
                 if cfg.awakenAuto then aw = doAwaken() elseif cfg.teamTargets then aw = doAwaken(true) end
                 if aw > 0 and cfg.scrollAuto then doScrolls() end
             end)
             if not ok then stat.heroErr = tostring(e); log("อัปตัวพัง: " .. tostring(e)) end
             stat.upAt = os.date("%H:%M:%S")
+            -- รอบนี้ยังอัปได้อยู่ -> รอบถัดไปทำต่อเลยใน 3 วิ ไม่ต้องรอ 30 วิ
+            if didSomething then nextFree = os.clock() + 3 end
         end
         task.wait(1)
     end
