@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.7 • 15/12"
+local VERSION = "v6.8 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1392,6 +1392,10 @@ if SHARE.isMain() then
 else
     for k, v in pairs(SHARE.read(SHARE.kt) or {}) do
         if k ~= "on" and k ~= "autoStart" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v; SHARE.usedKt = true end
+    end
+    -- ไอดีรองต้องทำครบเสมอ: หัวข้อหลักของไก่ตันเปิดตลอด ไม่ตามตัวหลัก (ตัวหลักแรงแล้วมักปิดพวกนี้ไว้)
+    for _, k in ipairs({ "story", "summon", "hero", "claim", "tavern", "secret", "rush", "wb", "afk", "crest", "pets", "gearPlan", "raidPlan" }) do
+        kt[k] = true
     end
 end
 -- ทุกจอบันทึก (รวมจอจาก Roblox Manager) แยกไฟล์ตาม UserId จึงไม่ทับกัน
