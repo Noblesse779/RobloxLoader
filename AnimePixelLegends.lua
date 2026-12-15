@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.1 • 15/12"
+local VERSION = "v6.2 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -104,7 +104,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
-    sumTarget = false, sumTargets = { flamemask = true, tempest = true, goddess = true, braid = true },
+    sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -984,8 +984,11 @@ local function doBestTeam(force)
         stat.hero = "ทีมแรงสุดอยู่แล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")"
         return false
     end
+    -- เปลี่ยนตอนสู้ได้ (เกมจะเริ่ม wave นั้นใหม่) • ทีมเดิมไม่ส่งซ้ำภายใน 2 นาที กัน wave เริ่มใหม่รัวๆ
+    local sig = table.concat(team, ",")
+    if stat.teamSig == sig and os.clock() - (stat.teamAt or 0) < 120 then return false end
+    stat.teamSig, stat.teamAt = sig, os.clock()
     fire("SetTeam", team)
-    d.team = table.clone(team)
     local names = {}
     for i, k in ipairs(team) do names[i] = nameOf(k) end
     stat.hero = "จัดทีมใหม่: " .. table.concat(names, ", ")
@@ -1864,7 +1867,8 @@ local function doCrest()
         local team = table.clone(d.team or {})
         table.sort(team, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
         -- ตัวเป้าหมายที่อยู่ในทีม: หา Legendary (3) ให้ก่อน
-        for _, k in ipairs(team) do if cfg.sumTargets[k] then table.insert(plan, { k, 3 }) end end
+        -- ตัวเป้าหมายที่มีแล้ว (ในทีมหรือไม่ก็ตาม): หา Legendary (3) ให้ก่อน
+        for k in pairs(cfg.sumTargets) do if d.owned and d.owned[k] ~= nil then table.insert(plan, { k, 3 }) end end
         for _, k in ipairs(team) do table.insert(plan, { k, 2 }) end
         for _, k in ipairs(team) do table.insert(plan, { k, 4 }) end
     else
