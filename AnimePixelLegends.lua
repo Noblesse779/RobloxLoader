@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.1 • 15/12"
+local VERSION = "v7.2 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, teamTargets = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1513,7 +1513,7 @@ end)
 
 local KT_MAP = {
     story = { "APLStoryLoop" }, summon = { "APLSumLoop", "APLTapReveal" },
-    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLGearStack" },
+    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLGearStack", "APLSalvage" },
     awaken = { "APLAwakenAuto" }, claim = { "APLClaimLoop" }, tavern = { "APLTavernLoop" },
     secret = { "APLSecretAuto" }, rush = { "APLRushLoop" }, elem = { "APLElemLoop" }, wb = { "APLWbLoop" },
     afk = { "APLAfk" },
@@ -2272,9 +2272,12 @@ function X.salvage()
         pcall(function() worn = Meta.Wearer(d, gid) and true or false end)
         local q = 0
         pcall(function() q = Equip.Quality(g) end)
-        if not worn and not g.lk and not keepType[g.t] and not (d.smithPending and d.smithPending.id == gid)
-            and (tonumber(g.r) or 0) < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7)
-            and q < 0.999 then -- เกรด X (100%) ไม่ย่อยเด็ดขาด ไม่ว่าจะตั้งอะไร
+        local r = tonumber(g.r) or 0
+        local free = not worn and not g.lk and not (d.smithPending and d.smithPending.id == gid)
+        -- Common / Rare (ต่ำกว่า Epic): ย่อยทิ้งหมดทุกเกรด (S / X ด้วย) เปลืองช่อง • เก็บไว้แค่ที่ใส่อยู่ / ล็อก
+        if (cfg.salvageCommon and free and r <= 2)
+            or (free and not keepType[g.t] and r < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7)
+            and q < 0.999) then -- Epic ขึ้นไป: เกรด X (100%) ไม่ย่อยเด็ดขาด
             table.insert(ids, gid)
             if #ids >= 50 then break end
         end
@@ -3551,6 +3554,7 @@ buildTab("ฟาร์มเสริม", function()
 
     local sV = Tabs.extra:AddSection("7. ย่อยเกียร์ขยะ")
     toggle(sV, "APLSalvage", "▶ ย่อยเกียร์ขยะ", "ไม่ย่อยชิ้นที่ล็อก / มีคนใส่ / ชนิดเดียวกับที่ทีมใส่ (เก็บไว้ตีบวก +10)", false, function(v) cfg.salvageLoop = v end)
+    toggle(sV, "APLSalvageCommon", "ย่อย Common / Rare ทิ้งหมดทุกเกรด", "ต่ำกว่า Epic ย่อยหมด แม้เกรด S / X (เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก) • Epic ขึ้นไปใช้กฎด้านล่าง", true, function(v) cfg.salvageCommon = v end)
     dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
         cfg.salvageBelow = ({ Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 })[v] or 4
     end)
