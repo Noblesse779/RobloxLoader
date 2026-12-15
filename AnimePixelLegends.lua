@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.3 • 15/12"
+local VERSION = "v8.4 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1746,6 +1746,19 @@ local function ktApply(first)
     if not cfg.mainRaid then
         local raidWant = (kt.raidFarm and farming()) or ktState.raidReady == true or ktState.medalBoss ~= nil
         if optVal("APLRaidLoop") ~= raidWant then setToggle("APLRaidLoop", raidWant) end
+        -- AUTO RAID ของเกม (ลงซ้ำเองหลังจบ) ปิดเสมอ ให้สคริปต์คุมว่าจะลงหรือไม่
+        local d0 = data()
+        if d0 and d0.raidAuto ~= false then
+            d0.raidAuto = false
+            fire("Setting", "raidAuto", false)
+            log("ไก่ตัน: ปิด AUTO RAID ของเกม (สคริปต์คุมเอง)")
+        end
+        -- ไม่ได้อยากลง Raid แต่ยังค้างอยู่ในห้อง (เช่น AUTO RAID ของเกมพาเข้า) -> ออก
+        if not raidWant and check(RaidUI, "InRaid") and os.clock() - (ktState.raidLeaveAt or 0) > 15 then
+            ktState.raidLeaveAt = os.clock()
+            invoke("Raid", "leave")
+            log("ไก่ตัน: ยังไม่ถึงเวลาลง Raid -> ออกจาก Raid")
+        end
         if ktState.medalBoss then
             ktState.raid = ("ล่าเหรียญปลุกพลังให้ %s: ตีบอส %s ระดับต่ำสุด ด้วยทีมแรงสุด"):format(nameOf(ktState.medalKey), tostring(ktState.medalBoss))
             if optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = false; setToggle("APLRaidAutoDiff", false) end
@@ -1762,7 +1775,8 @@ local function ktApply(first)
                 if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
                 if (cfg.raidLoseLimit or 0) ~= 1 then cfg.raidLoseLimit = 1; setToggle("APLRaidLoseLimit", 1) end
             else
-                -- เลือกระดับตามพลังทีม แพ้ติด 3 รอบ -> ลดไประดับต่ำสุด
+                -- ของครบแล้ว: วนบอสทุกตัวสลับไปมา เลือกระดับตามพลังทีม แพ้ติด 3 รอบ -> ลดไประดับต่ำสุด
+                if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
                 if not optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = true; setToggle("APLRaidAutoDiff", true) end
                 if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
             end
