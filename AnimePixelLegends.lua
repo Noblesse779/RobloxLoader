@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.0 • 15/12"
+local VERSION = "v6.1 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -984,7 +984,6 @@ local function doBestTeam(force)
         stat.hero = "ทีมแรงสุดอยู่แล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")"
         return false
     end
-    if not force and busyWhere() then return false end -- กำลังสู้ด่านอยู่ ไว้ค่อยเปลี่ยน
     fire("SetTeam", team)
     d.team = table.clone(team)
     local names = {}
@@ -1265,8 +1264,8 @@ task.spawn(function()
                 if cfg.awakenAuto then doAwaken() end
             end)
         end
-        -- จัดทีม / เกียร์ ทำตอนไม่ได้สู้ (หรือรอเกิน 3 รอบก็ทำเลย)
-        if (os.clock() >= nextRun or heroKick) and (not busyWhere() or os.clock() >= nextRun + cfg.heroEvery * 3) then
+        -- จัดทีม / เกียร์ ทำได้ตอนสู้อยู่ด้วย (ไก่ตันสู้แทบตลอด รอว่างจะไม่ได้ทำ)
+        if os.clock() >= nextRun or heroKick then
             heroKick = false
             nextRun = os.clock() + cfg.heroEvery
             pcall(function()
@@ -3364,7 +3363,7 @@ end)
 buildTab("ตัวละคร", function()
     heroPara = para(Tabs.hero, "สถานะตัวละคร")
     local sT = Tabs.hero:AddSection("1. ทีม")
-    toggle(sT, "APLTeamAuto", "▶ จัดทีมแรงสุด", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนตอนว่างเท่านั้น ไม่ขัดด่าน)", false, function(v) cfg.teamAuto = v end)
+    toggle(sT, "APLTeamAuto", "▶ จัดทีมแรงสุด", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนได้ตอนสู้อยู่ ไม่ต้องรอ)", false, function(v) cfg.teamAuto = v end)
     toggle(sT, "APLTeamTargets", "ใส่ตัวเป้าหมายในทีมก่อน", "ตัวที่ติ๊กไว้ใน แท็บสุ่ม > ตัวที่อยากได้ ถ้ามีแล้วใส่ทีมแทนตัวที่อ่อนสุด (+ สุ่ม Crest Legendary ให้) • ไก่ตันเปิดให้เอง", false, function(v) cfg.teamTargets = v end)
     button(sT, "จัดทีมแรงสุดตอนนี้", "", function() doBestTeam(true) end)
 
