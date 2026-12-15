@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.3 • 15/12"
+local VERSION = "v6.4 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1268,6 +1268,27 @@ task.spawn(function()
                 if cfg.dupeAuto then doDupes() end
                 if cfg.scrollAuto then doScrolls() end
                 if cfg.awakenAuto then doAwaken() end
+            end)
+        end
+        -- มีตัวเป้าหมายที่ยังไม่อยู่ในทีม -> จัดทีมทันที ไม่รอรอบ 30 วิ
+        if cfg.teamAuto and cfg.teamTargets and not heroKick and os.clock() - (stat.kickAt or 0) > 10 then
+            stat.kickAt = os.clock()
+            pcall(function()
+                local d = data()
+                if not d then return end
+                local inTeam = {}
+                for _, k in ipairs(d.team or {}) do inTeam[k] = true end
+                local n = 0
+                for _ in pairs(inTeam) do n += 1 end
+                for k in pairs(cfg.sumTargets) do
+                    if d.owned and d.owned[k] ~= nil and not inTeam[k] then
+                        -- ทีมเต็มไปด้วยตัวเป้าหมายแล้วไม่ต้องสลับ
+                        local full = true
+                        for t in pairs(inTeam) do if not cfg.sumTargets[t] then full = false end end
+                        if not (full and n >= ((Defs and Defs.TeamSize) or 4)) then heroKick = true end
+                        break
+                    end
+                end
             end)
         end
         -- จัดทีม / เกียร์ ทำได้ตอนสู้อยู่ด้วย (ไก่ตันสู้แทบตลอด รอว่างจะไม่ได้ทำ)
