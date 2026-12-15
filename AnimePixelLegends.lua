@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.8 • 15/12"
+local VERSION = "v5.9 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1011,7 +1011,11 @@ local function doBestGear()
     -- ของทั้งหมดที่ใช้ได้ เรียงดีสุดก่อน
     local pool = {}
     for gid, g in pairs(d.gear) do
-        if not (d.smithPending and d.smithPending.id == gid) then table.insert(pool, { id = gid, score = gearScore(g), name = gearName(d, gid) }) end
+        if not (d.smithPending and d.smithPending.id == gid) then
+            -- gold = เกียร์ทอง (Legendary ขึ้นไป) ที่ตีบวกถึง +5 แล้ว -> ถ้าเปิด "ทองมาก่อน" จะใส่แทนสีม่วงเสมอ
+            local gold = (tonumber(g.r) or 0) >= 4 and (tonumber(g.l) or 0) >= ((Meta and Meta.GearMaxLevel) or 5)
+            table.insert(pool, { id = gid, score = gearScore(g), name = gearName(d, gid), gold = gold })
+        end
     end
     table.sort(pool, function(a, b) return a.score > b.score end)
     local want, used = {}, {}
@@ -1047,6 +1051,7 @@ local function doBestGear()
                     local list = table.clone(want[key])
                     list[slot] = it.id
                     local p = simPower(key, list)
+                    if cfg.gearGoldFirst and it.gold then p += 1e12 end -- ทองที่ตีบวกแล้วชนะสีม่วงเสมอ
                     if p > bestP then best, bestP = it, p end
                     n += 1
                     if n % 30 == 0 then task.wait() end
@@ -1446,6 +1451,8 @@ local function ktGearPlan()
     end
     local ready = total > 0 and gold >= total
     ktState.gearReady = ready
+    cfg.gearGoldFirst = true
+    if not optVal("APLGearStack") then setToggle("APLGearStack", true) end
     ktState.gear = ("เกียร์ทอง %d/%d ช่อง%s"):format(gold, total, ready and " • ตีบวกถึง +10" or " • ฟาร์ม Story หาเกียร์ทอง")
     cfg.gearMinRarity = 4
     if ready then
@@ -2058,16 +2065,24 @@ function X.gearStack()
     local d = data()
     if not (d and type(d.gear) == "table" and Meta and Meta.BreakDupes and Meta.BreakStep) then stat.gearStack = "ยังไม่ได้ข้อมูลเกียร์"; return end
     local function q(g) local v = 0; pcall(function() v = Equip.Quality(g) end); return tonumber(v) or 0 end
-    local best = {}
+    -- แต่ละชนิดเอาชิ้นดีสุดได้หลายชิ้น (เท่าจำนวนตัวในทีม) ทุกตัวในทีมจะได้ใส่ทองที่ตีบวกแล้ว
+    local per = math.max(1, #(d.team or {}))
+    local byType = {}
     for gid, g in pairs(d.gear) do
         if type(g) == "table" and (tonumber(g.r) or 0) >= 4 and q(g) >= 0.7 then
-            local sc = q(g) * 100 + (tonumber(g.l) or 0) * 3
-            if not best[g.t] or sc > best[g.t].s then best[g.t] = { id = gid, s = sc } end
+            byType[g.t] = byType[g.t] or {}
+            table.insert(byType[g.t], { id = gid, s = q(g) * 100 + (tonumber(g.l) or 0) * 3 })
         end
     end
+    local mains = {}
+    for _, list in pairs(byType) do
+        table.sort(list, function(a, b) return a.s > b.s end)
+        for i = 1, math.min(per, #list) do table.insert(mains, list[i]) end
+    end
+    table.sort(mains, function(a, b) return a.s > b.s end)
     local ups, eats = 0, 0
     local cap = (Meta and Meta.GearMaxLevel) or 5
-    for _, b in pairs(best) do
+    for _, b in ipairs(mains) do
         local gid = b.id
         for _ = 1, cap do
             if not (alive() and cfg.gearStack) then return end
@@ -3347,7 +3362,8 @@ buildTab("ตัวละคร", function()
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
-    toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของชนิดนั้น +1..+5 ด้วยแร่ แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
+    toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
+    toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
