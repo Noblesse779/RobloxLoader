@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.5 • 15/12"
+local VERSION = "v7.6 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1270,6 +1270,9 @@ local function doScrolls()
         end
     end
     if used > 0 then stat.level = ("ใช้ม้วน XP %d ม้วน %s"):format(used, os.date("%H:%M")); log(stat.level) end
+    local sc = data() and data().scrolls or {}
+    stat.scrollInfo = ("%s ม้วน XP เหลือ: L %s • M %s • S %s (เก็บไว้ %d) • รอบนี้ใช้ %d"):format(os.date("%H:%M"),
+        tostring(sc.l or 0), tostring(sc.m or 0), tostring(sc.s or 0), cfg.scrollKeep, used)
     return used
 end
 
@@ -3777,7 +3780,7 @@ task.spawn(function()
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
-            tostring(stat.gearStack or "-") .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
+            tostring(stat.gearStack or "-") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
                 .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
             stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
