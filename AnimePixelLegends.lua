@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.4 • 15/12"
+local VERSION = "v7.5 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -447,6 +447,26 @@ task.spawn(function()
             end)
         end
         task.wait(0.5)
+    end
+end)
+-- หน้า "WELCOME BACK!" (รางวัลตอนออฟไลน์) ขึ้นทุกครั้งที่เข้าเกม -> กด COLLECT ให้ = Func("Claim"):InvokeServer("offline") แล้วปิดหน้า
+task.spawn(function()
+    local done = false
+    for _ = 1, 600 do -- เช็ค 10 นาทีแรกหลังรันสคริปต์ (หน้านี้ขึ้นตอนเข้าเกมเท่านั้น)
+        if not alive() or done then break end
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            for _, o in ipairs(pg and pg:GetDescendants() or {}) do
+                if o.Name == "Offline" and o:IsA("TextButton") and o:GetAttribute("Window") and o.Visible then
+                    local r, err = invoke("Claim", "offline")
+                    log("WELCOME BACK -> กด COLLECT ให้: " .. msgOf(r, err))
+                    pcall(function() o:Destroy() end)
+                    done = true
+                    break
+                end
+            end
+        end)
+        task.wait(1)
     end
 end)
 ---------------------------------------------------------------- ผลการสู้
