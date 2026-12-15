@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.2 • 14/12"
+local VERSION = "v5.3 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -113,7 +113,7 @@ local cfg = {
     -- ฟาร์มเสริม
     crestLoop = false, crestRarity = 3, crestTeamOnly = true, crestKeep = 0, crestPlan = false,
     ramenLoop = false, ramenMeal = nil, ramenCook = true, ramenEat = true,
-    petLoop = false, petBeast = false,
+    petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
     salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
@@ -1226,7 +1226,7 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local kt = {
-    on = false, autoStart = false, altKaitun = true,
+    on = false, autoStart = false, altKaitun = true, pets = true,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
     crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
@@ -1298,9 +1298,18 @@ local function farming() return os.clock() < ktState.farmUntil end
 
 -- เลือกด่าน Story ให้เอง (แทนที่โหมดในแท็บ Story ตอนไก่ตันเปิด)
 storyOverride = function(d)
-    if not (kt.on and kt.story and Story and Story.Continue) then return nil end
+    if not (kt.on and (kt.story or kt.gearPlan) and Story and Story.Continue) then return nil end
     local ok, dd, n = pcall(Story.Continue, d)
     if not (ok and n) then return nil end
+    ktState.sweepCur = nil
+    -- ยังหาเกียร์ทองไม่ครบ: ไล่ด่าน 1 -> 2 -> 3 ... ชนะไปเรื่อยๆ แพ้เมื่อไหร่กลับไปเริ่มด่าน 1 ใหม่ (ทุกด่านมีโอกาสดรอปเกียร์)
+    if kt.gearPlan and not ktState.gearReady then
+        if ktState.sweepDiff ~= dd then ktState.sweepDiff = dd; ktState.sweep = 1 end
+        local sN = math.clamp(ktState.sweep or 1, 1, n)
+        ktState.sweepCur = sN
+        ktState.doing = ("ไล่ด่าน %s %s (ถึงได้ %s) • แพ้แล้วเริ่ม 1 ใหม่ • หาเกียร์ทอง"):format(diffName(dd), stageCode(sN), stageCode(n))
+        return sN, dd
+    end
     if farming() and n > 1 and starsOf(d, dd, n - 1) > 0 then
         ktState.doing = ("ฟาร์ม %s %s (อีก %d นาที แล้วกลับไปดัน)"):format(diffName(dd), stageCode(n - 1),
             math.ceil((ktState.farmUntil - os.clock()) / 60))
@@ -1313,6 +1322,13 @@ end
 pcall(function()
     RS.Remotes:WaitForChild("Battle").OnClientEvent:Connect(function(kind, p)
         if not (alive() and kt.on) or kind ~= "storyend" or type(p) ~= "table" then return end
+        if ktState.sweepCur then
+            if p.win then ktState.wins += 1; ktState.pushed += 1 else ktState.loses += 1 end
+            local nx = p.win and ktState.sweepCur + 1 or 1
+            if Story and Story.Count and nx > Story.Count then nx = 1 end
+            ktState.sweep = nx
+            return
+        end
         if p.win then
             ktState.wins += 1
             if not farming() then ktState.loseStreak = 0; ktState.pushed += 1 end
@@ -1337,7 +1353,8 @@ local KT_MAP = {
     afk = { "APLAfk" },
 }
 KT_MAP.crest = { "APLCrestLoop" }
-local KT_ORDER = { "afk", "claim", "tavern", "secret", "hero", "awaken", "crest", "summon", "rush", "elem", "wb", "story" }
+KT_MAP.pets = { "APLPetSell", "APLPetLoop", "APLPetBest" }
+local KT_ORDER = { "afk", "claim", "tavern", "secret", "hero", "awaken", "crest", "pets", "summon", "rush", "elem", "wb", "story" }
 local function optVal(id)
     local ok, v = pcall(function() return env.APLFluent.Options[id].Value end)
     return ok and v
@@ -1362,6 +1379,7 @@ local function ktGearPlan()
         end
     end
     local ready = total > 0 and gold >= total
+    ktState.gearReady = ready
     ktState.gear = ("เกียร์ทอง %d/%d ช่อง%s"):format(gold, total, ready and " • ตีบวกถึง +10" or " • ฟาร์ม Story หาเกียร์ทอง")
     cfg.gearMinRarity = 4
     if ready then
@@ -1407,6 +1425,15 @@ local function ktRaidPlan()
 end
 local function ktApply(first)
     if kt.gearPlan then pcall(ktGearPlan) end
+    -- ไก่ตันเลือกด่านเอง: ปิด AUTO ของเกมในหน้าผล (REPEAT = เล่นด่านเดิมซ้ำ / NEXT = แพ้แล้วไป Infinite)
+    if kt.story or kt.gearPlan then
+        local d = data()
+        if d and d.storyAuto ~= false then
+            d.storyAuto = false
+            fire("Setting", "storyAuto", false)
+            log("ไก่ตัน: ปิด AUTO REPEAT/NEXT ของเกม ให้สคริปต์เลือกด่านเอง")
+        end
+    end
     cfg.crestPlan = kt.crest == true
     for _, k in ipairs(KT_ORDER) do
         for _, id in ipairs(KT_MAP[k]) do
@@ -1958,6 +1985,29 @@ end
 --   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
 --   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
 local X = {}
+-- ขายสัตว์เลี้ยง (ดั้ม 14/12): Func("Pet"):InvokeServer("sellmany", {ไอดี...})  ระดับ Pets.Defs[k].rarity: 1 Rare, 2 Epic, 3 Legendary, 4 Mythic ...
+--   ขายเฉพาะ Epic ลงไป • ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny
+function X.petSell()
+    local d = data()
+    if not (d and type(d.petBag) == "table" and Pets and Pets.Defs) then stat.petSell = "ยังไม่ได้ข้อมูลสัตว์เลี้ยง"; return end
+    local ids = {}
+    for id, v in pairs(d.petBag) do
+        local def = type(v) == "table" and Pets.Defs[v.k]
+        local rar = def and tonumber(def.rarity) or 99
+        if rar <= 2 and id ~= d.petId and not v.lk and v.sh == nil then
+            table.insert(ids, id)
+            if #ids >= 50 then break end
+        end
+    end
+    if #ids == 0 then stat.petSell = os.date("%H:%M ") .. "ไม่มี Epic ลงไปให้ขาย"; return end
+    local r, err = invoke("Pet", "sellmany", ids)
+    if type(r) == "table" and (r.ok or r.sold) then
+        stat.petSell = ("%s ขาย %s ตัว +%s เพชร"):format(os.date("%H:%M"), tostring(r.sold or #ids), tostring(r.gems or 0))
+        log("ขายสัตว์เลี้ยง: " .. stat.petSell)
+    else
+        stat.petSell = "ขายไม่ได้: " .. msgOf(r, err)
+    end
+end
 function X.salvage()
     local d = data()
     if not (d and type(d.gear) == "table") then stat.salvage = "ยังไม่ได้ข้อมูลเกียร์"; return end
@@ -2210,7 +2260,7 @@ end)
 task.spawn(function()
     local nextRun = {}
     local jobs = {
-        { "crestLoop", doCrest }, { "petLoop", doPets },
+        { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
         { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
     }
@@ -2784,6 +2834,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtElem", "elem", "Elem Rush", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน")
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
+    sub("APLKtPets", "pets", "สัตว์เลี้ยง: ขาย Epic ลงไป + ฟักไข่ + รวมตัวซ้ำ", "ขายก่อนให้ช่องว่าง แล้วฟักไข่ แล้วใส่ตัวดีสุด (ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny)")
     sub("APLKtCrest", "crest", "สุ่ม Crest ให้ทีม", "ทุกตัวในทีมได้ Epic ก่อน (ตัวแรงสุดก่อน) token เหลือ -> ตัวแรงสุดหา Mythic • ทำเบื้องหลัง ไม่ต้องเปิดหน้า Crest")
     sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ -> Raid ระดับตามพลังทีม • แพ้ติด 3 รอบ -> อยู่ Infinite 30 นาที")
     sub("APLKtGear", "gearPlan", "แผนเกียร์ทอง", "เกียร์ทีมยังไม่ใช่ Legendary ครบ -> ฟาร์ม Story ไม่ตีบวก • ครบแล้ว -> ตีบวกเฉพาะเกียร์ทองถึง +10 (กินชิ้นซ้ำเกรดต่ำกว่า A)")
@@ -3237,6 +3288,7 @@ buildTab("ฟาร์มเสริม", function()
     local sP = Tabs.extra:AddSection("4. ไข่สัตว์เลี้ยง")
     toggle(sP, "APLPetLoop", "▶ ฟักไข่", "ฟักทีละไม่เกิน 10 ฟองเท่าที่ช่องเก็บยังว่าง", false, function(v) cfg.petLoop = v end)
     toggle(sP, "APLPetBeast", "ฟักไข่บีสต์ด้วย", "ไข่จาก Boss Rush", false, function(v) cfg.petBeast = v end)
+    toggle(sP, "APLPetSell", "▶ ขายสัตว์เลี้ยง Epic ลงไป", "ขาย Rare / Epic ทิ้งให้ช่องว่าง (ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny) • Legendary ขึ้นไปเก็บไว้", false, function(v) cfg.petSell = v end)
     toggle(sP, "APLPetBest", "▶ ใส่สัตว์เลี้ยงดีสุด + รวมตัวซ้ำ", "รวมตัวซ้ำเพิ่มดาวให้ตัวที่ดีสุด • ตัวตีบวก: ต่ำกว่า A (Legendary ใช้ A ได้) • ไม่ใช้ Mythic ขึ้นไป / Shiny / มีดาว / ล็อก • แล้วใส่ตัวที่ดีที่สุด", false, function(v) cfg.petBest = v end)
 
     local sG = Tabs.extra:AddSection("5. กิลด์")
@@ -3430,8 +3482,8 @@ task.spawn(function()
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
             gems, stat.rolls, stat.secretFought))
-        setP(extraPara, ("Crest token: %d\nCrest: %s\nราเมง: %s\nไข่: %s\nสัตว์เลี้ยง: %s\nกิลด์: %s\nบอสกิลด์: %s\nร้าน: %s\nย่อยเกียร์: %s\nDiscord: %s"):format(
-            d and tonumber(d.crestTokens) or 0, stat.crest, stat.ramen, stat.pet, tostring(stat.petBest or "-"), stat.guild,
+        setP(extraPara, ("Crest token: %d\nCrest: %s\nราเมง: %s\nไข่: %s\nขายสัตว์เลี้ยง: %s\nสัตว์เลี้ยง: %s\nกิลด์: %s\nบอสกิลด์: %s\nร้าน: %s\nย่อยเกียร์: %s\nDiscord: %s"):format(
+            d and tonumber(d.crestTokens) or 0, stat.crest, stat.ramen, stat.pet, tostring(stat.petSell or "-"), tostring(stat.petBest or "-"), stat.guild,
             tostring(stat.guildBoss or "-"), stat.shop, tostring(stat.salvage or "-"), tostring(stat.webhook or "-")))
         setP(logPara, #logs > 0 and table.concat(logs, "\n") or "-")
         task.wait(0.5)
