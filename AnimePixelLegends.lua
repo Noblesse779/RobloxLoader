@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v5.9 • 15/12"
+local VERSION = "v6.0 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, teamTargets = false, salvageLoop = false, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -954,8 +954,18 @@ local function bestTeam(d)
         list[#list + 1] = { key = key, p = powerOf(d, key) }
     end
     table.sort(list, function(a, b) return a.p > b.p end)
-    local team = {}
-    for i = 1, math.min((Defs and Defs.TeamSize) or 4, #list) do team[i] = list[i].key end
+    local size = (Defs and Defs.TeamSize) or 4
+    local team, inT = {}, {}
+    -- ตัวเป้าหมาย (ที่ติ๊กไว้ในแท็บสุ่ม) ที่มีแล้ว ใส่ทีมก่อนเสมอ แทนตัวที่อ่อนสุด
+    if cfg.teamTargets then
+        for _, it in ipairs(list) do
+            if #team < size and cfg.sumTargets[it.key] then table.insert(team, it.key); inT[it.key] = true end
+        end
+    end
+    for _, it in ipairs(list) do
+        if #team >= size then break end
+        if not inT[it.key] then table.insert(team, it.key); inT[it.key] = true end
+    end
     return team
 end
 local function doBestTeam(force)
@@ -1508,6 +1518,7 @@ local function ktApply(first)
         end
     end
     cfg.crestPlan = kt.crest == true
+    if kt.hero then cfg.teamTargets = true end
     for _, k in ipairs(KT_ORDER) do
         for _, id in ipairs(KT_MAP[k]) do
             local want = kt[k] == true
@@ -1853,6 +1864,8 @@ local function doCrest()
     if cfg.crestPlan then
         local team = table.clone(d.team or {})
         table.sort(team, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+        -- ตัวเป้าหมายที่อยู่ในทีม: หา Legendary (3) ให้ก่อน
+        for _, k in ipairs(team) do if cfg.sumTargets[k] then table.insert(plan, { k, 3 }) end end
         for _, k in ipairs(team) do table.insert(plan, { k, 2 }) end
         for _, k in ipairs(team) do table.insert(plan, { k, 4 }) end
     else
@@ -3352,6 +3365,7 @@ buildTab("ตัวละคร", function()
     heroPara = para(Tabs.hero, "สถานะตัวละคร")
     local sT = Tabs.hero:AddSection("1. ทีม")
     toggle(sT, "APLTeamAuto", "▶ จัดทีมแรงสุด", "คำนวณพลังแบบเดียวกับเกม เลือก 4 ตัวที่แรงที่สุด (เปลี่ยนตอนว่างเท่านั้น ไม่ขัดด่าน)", false, function(v) cfg.teamAuto = v end)
+    toggle(sT, "APLTeamTargets", "ใส่ตัวเป้าหมายในทีมก่อน", "ตัวที่ติ๊กไว้ใน แท็บสุ่ม > ตัวที่อยากได้ ถ้ามีแล้วใส่ทีมแทนตัวที่อ่อนสุด (+ สุ่ม Crest Legendary ให้) • ไก่ตันเปิดให้เอง", false, function(v) cfg.teamTargets = v end)
     button(sT, "จัดทีมแรงสุดตอนนี้", "", function() doBestTeam(true) end)
 
     local sG = Tabs.hero:AddSection("2. เกียร์")
