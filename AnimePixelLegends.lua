@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v6.4 • 15/12"
+local VERSION = "v6.5 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1022,7 +1022,12 @@ local function doBestGear()
     local team = table.clone(d.team or {})
     if #team == 0 then return 0 end
     -- ตัวที่แรงสุดในทีมได้ของดีสุดก่อน
-    table.sort(team, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+    -- ตัวเป้าหมายได้เลือกเกียร์ก่อน (ทองที่ตีบวกแล้ว) แล้วค่อยตัวที่แรงสุด
+    table.sort(team, function(a, b)
+        local ta, tb = cfg.teamTargets and cfg.sumTargets[a] and 1 or 0, cfg.teamTargets and cfg.sumTargets[b] and 1 or 0
+        if ta ~= tb then return ta > tb end
+        return powerOf(d, a) > powerOf(d, b)
+    end)
     -- ของทั้งหมดที่ใช้ได้ เรียงดีสุดก่อน
     local pool = {}
     for gid, g in pairs(d.gear) do
