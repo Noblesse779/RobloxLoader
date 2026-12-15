@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v7.2 • 15/12"
+local VERSION = "v7.3 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1977,6 +1977,10 @@ local function doCrest()
         for k in pairs(cfg.sumTargets) do if d.owned and d.owned[k] ~= nil then table.insert(plan, { k, 3 }) end end
         for _, k in ipairs(team) do table.insert(plan, { k, 2 }) end
         for _, k in ipairs(team) do table.insert(plan, { k, 4 }) end
+        -- token ยังเหลือ: ไล่หาระดับสูงสุด (Secret) ให้ทีม ตัวแรงสุดก่อน • ใช้ "ROLL UNTIL" แบบฟรี (สุ่มทีละครั้ง นับ pity ไปด้วย)
+        --   (ไม่ใช้ INSTANT CREST ROLL เพราะเป็น gamepass)
+        local top = #(Crests.Rarities or {})
+        if top > 4 then for _, k in ipairs(team) do table.insert(plan, { k, top }) end end
     else
         for _, k in ipairs(crestTargets(d)) do table.insert(plan, { k, cfg.crestRarity }) end
     end
