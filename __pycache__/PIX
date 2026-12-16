@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.9 • เกียร์ A +10"
+local VERSION = "v8.10 • MAX SPEED + เกียร์ A +10"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -186,6 +186,46 @@ local function serverNow()
         if ok and t then return t end
     end
     return os.time()
+end
+
+-- Use the game's entitlement-aware setting, never alter battle clocks or reported wins.
+local Turbo = {enabled=true,nextCheck=0,requested=nil,previous=nil,status="รอข้อมูลความเร็ว"}
+function Turbo.maximum(d)
+    if not (d and Defs and type(Defs.MaxSpeed)=="function") then return nil end
+    local ok,n=pcall(Defs.MaxSpeed,d)
+    n=ok and tonumber(n) or nil
+    local cap=tonumber(Defs.Speeds)
+    if not n or not cap or n~=n or cap~=cap or n<1 or cap<1 then return nil end
+    return math.floor(math.min(n,cap))
+end
+function Turbo.set(on)
+    Turbo.enabled=on==true
+    if Turbo.enabled then
+        if not Turbo.previous then
+            Turbo.previous={storyGap=cfg.storyGap,raidGap=cfg.raidGap,raidBackDelay=cfg.raidBackDelay}
+        end
+        cfg.storyGap=.25; cfg.raidGap=.25; cfg.raidBackDelay=0
+        Turbo.nextCheck=0
+    else
+        if Turbo.previous then
+            for k,v in pairs(Turbo.previous) do cfg[k]=v end
+            Turbo.previous=nil
+        end
+        Turbo.status="ปิดการคุมความเร็ว · ค่าความเร็วในเกมคงค่าล่าสุด"
+    end
+end
+function Turbo.step()
+    if not (Turbo.enabled and alive()) then return end
+    local d=data(); local target=Turbo.maximum(d)
+    if not target then Turbo.status="รอข้อมูลสิทธิ์ความเร็วจากเกม"; return end
+    local now=os.clock()
+    local current=tonumber(d.speed)
+    if current~=target and now>=Turbo.nextCheck then
+        fire("Setting","speed",target)
+        Turbo.requested=target; Turbo.nextCheck=now+15
+    end
+    Turbo.status="สูงสุดของบัญชี ×"..target.." · ค่าตั้งเกม ×"..tostring(current or "?")
+    if current~=target then Turbo.status=Turbo.status.." · รอเกมตอบรับ" end
 end
 
 -- กำลังอยู่ในโหมดไหน (Infinite = ว่าง)
@@ -597,7 +637,7 @@ task.spawn(function()
         pcall(function()
             if busyWhere() then return end
             if cfg.ktRaidPriority and cfg.raidLoop then
-                if tryEvery("raid", math.max(2,cfg.raidGap)) then startRaid() end
+                if tryEvery("raid", math.max(Turbo.enabled and .75 or 2,cfg.raidGap)) then startRaid() end
                 return
             end
             if cfg.wbLoop and os.clock() - lastWb >= cfg.wbEvery then fightWB() return end
@@ -610,10 +650,10 @@ task.spawn(function()
                 end
             end
             if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
-            if cfg.raidLoop and not raidResting() and tryEvery("raid", 2) then if startRaid() then return end end
-            if cfg.storyLoop and tryEvery("story", math.max(3, cfg.storyGap)) then startStory() end
+            if cfg.raidLoop and not raidResting() and tryEvery("raid", Turbo.enabled and .75 or 2) then if startRaid() then return end end
+            if cfg.storyLoop and tryEvery("story", math.max(Turbo.enabled and .75 or 3, cfg.storyGap)) then startStory() end
         end)
-        task.wait(cfg.raidLoop and 0.25 or 1)
+        task.wait((Turbo.enabled or cfg.raidLoop) and 0.25 or 1)
     end
 end)
 
@@ -3808,6 +3848,15 @@ buildTab("เทรด", function()
     toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดจากตัวรอง", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะตอนเราไม่ได้ใส่ของ (ไม่มีทางเสียของ) • ไม่ใส่ชื่อ = รับทุกคน", false, function(v) TR.autoAccept = v end)
 end)
 buildTab("ตั้งค่า", function()
+    local speedSection=Tabs.misc:AddSection("ความเร็วสูงสุด")
+    toggle(speedSection, "APLTurbo", "▶ เร่งสูงสุดที่บัญชีรองรับ", "ปกติ ×2 / มี Speed Pass ×3 ตามข้อมูลเกม · ลดเวลารอหน้าผลและระหว่างรอบ · ไม่ซื้อพาส", true, function(v) Turbo.set(v) end)
+    local speedStatus=para(Tabs.misc,"สถานะความเร็ว")
+    task.spawn(function()
+        while alive() and not Fluent.Unloaded do
+            if speedStatus then pcall(function() speedStatus:SetDesc(Turbo.status) end) end
+            task.wait(1)
+        end
+    end)
     local sM = Tabs.misc:AddSection("1. เซิร์ฟเวอร์ / กันหลุด")
     toggle(sM, "APLAfk", "▶ กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
@@ -3847,7 +3896,7 @@ buildTab("ตั้งค่า", function()
 
     local sX = Tabs.misc:AddSection("3. สคริปต์")
     button(sX, "หยุดทุกอย่าง", "ปิดทุกสวิตช์ ▶ ที่เปิดอยู่ (ไม่ปิดหน้าต่าง)", function()
-        for _, id in ipairs({ "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLGearBreak", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept", "APLSalvage", "APLPetBest", "APLGuildBoss" }) do
+        for _, id in ipairs({ "APLTurbo", "APLKaitun", "APLStoryLoop", "APLRaidLoop", "APLRushLoop", "APLElemLoop", "APLWbLoop", "APLSumLoop", "APLClaimLoop", "APLTavernLoop", "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLAwakenAuto", "APLSecretAuto", "APLGearBreak", "APLCrestLoop", "APLRamenLoop", "APLPetLoop", "APLGuildLoop", "APLShopLoop", "APLTradeAutoGive", "APLTradeAutoAccept", "APLSalvage", "APLPetBest", "APLGuildBoss" }) do
             pcall(function() Fluent.Options[id]:SetValue(false) end)
         end
     end)
@@ -3873,6 +3922,14 @@ do
     end
 end
 ready = true
+Turbo.set(true)
+task.spawn(function()
+    while alive() and not Fluent.Unloaded do
+        local ok,err=pcall(Turbo.step)
+        if not ok then Turbo.status="ตั้งความเร็วไม่ได้: "..tostring(err) end
+        task.wait(1)
+    end
+end)
 pcall(function() Window:SelectTab(1) end)
 if kt.autoStart or (kt.altKaitun and not SHARE.isMain()) then
     task.delay(3, function() if alive() and not kt.on then setToggle("APLKaitun", true) end end)
