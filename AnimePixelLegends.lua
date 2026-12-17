@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.6 • 17/12"
+local VERSION = "v9.7 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -104,7 +104,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
-    sumAuto = true, sumLock = false, sumPick = nil, sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
+    sumAuto = true, sumMinStars = 7, sumLock = false, sumPick = nil, sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -826,12 +826,21 @@ function SUMT.done(d, key)
     return have >= ((Defs and Defs.MaxStars) or 5)
 end
 -- สแกนตู้จากเกมเอง (ไม่ต้องใส่ชื่อตู้ใหม่ทีละอัน): ตู้ไหนเปิดอยู่ ตัวเด่นของตู้นั้น = ตัวเป้าหมายอัตโนมัติ
+-- ดาวของตัวละคร = ระดับ + 2 (Legendary 3 = 5★ • Mythic 4 = 6★ • Secret 5 = 7★ ...)
+function SUMT.stars(k)
+    local c = Defs and Defs.Chars and Defs.Chars[k]
+    return (tonumber(c and c.rarity) or 0) + 2
+end
 function SUMT.liveFeatured()
     local set, now = {}, serverNow()
     for _, b in ipairs(Defs and Defs.Banners or {}) do
         local live = false
         pcall(function() live = Defs.BannerLive(b, now) == true end)
-        if live then for _, k in ipairs(b.featured or {}) do set[k] = true end end
+        if live then
+            for _, k in ipairs(b.featured or {}) do
+                if SUMT.stars(k) >= (cfg.sumMinStars or 7) then set[k] = true end
+            end
+        end
     end
     return set
 end
@@ -3794,7 +3803,7 @@ buildTab("สุ่ม", function()
     local function refreshBanners(quiet)
         local names, ids, liveN = {}, {}, 0
         local featured = ""
-        pcall(function() local f = BannerUI.FeaturedNow(); if f then featured = " • ตัวเด่น: " .. charName(f) end end)
+        pcall(function() local f = BannerUI.FeaturedNow(); if f then featured = (" • %d★"):format(SUMT.stars(f)) end end)
         table.insert(names, "🟢 ตู้ปกติ (Standard)" .. featured); table.insert(ids, false)
         pcall(function()
             local now = serverNow()
@@ -3802,9 +3811,10 @@ buildTab("สุ่ม", function()
                 if b.id then
                     local live = false
                     pcall(function() live = Defs.BannerLive(b, now) == true end)
-                    local who = {}
-                    for _, k in ipairs(b.featured or {}) do table.insert(who, charName(k)) end
-                    table.insert(names, ("%s %s (%s)"):format(live and "🟢" or "⚪", tostring(b.name or b.id), table.concat(who, " / ")))
+                    -- แสดงแค่ชื่อแท็บตู้ + ดาวสูงสุดของตัวเด่น (ไม่ใส่ชื่อตัวละคร)
+                    local st = 0
+                    for _, k in ipairs(b.featured or {}) do st = math.max(st, SUMT.stars(k)) end
+                    table.insert(names, ("%s %s • %d★"):format(live and "🟢" or "⚪", tostring(b.name or b.id), st))
                     table.insert(ids, b.id)
                     if live then liveN += 1 end
                 end
@@ -3839,7 +3849,10 @@ buildTab("สุ่ม", function()
     end)
 
     local sT = Tabs.summon:AddSection("3. สุ่มตัวเป้าหมาย")
-    toggle(sT, "APLSumAuto", "สแกนตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "ตู้พิเศษไหนเปิดอยู่ ตัวเด่นของตู้นั้น = ตัวเป้าหมายด้วย • ตู้ที่มี 2 ตัว = คู่ Team-Up ใส่ทีมเมื่อมีครบคู่ (ไอดีรอง)", true, function(v) cfg.sumAuto = v end)
+    toggle(sT, "APLSumAuto", "สแกนแท็บตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "สแกนทุกแท็บตู้ด้านบนหน้าสุ่ม • ตู้ที่เปิดอยู่ + ตัวเด่นดาวถึงที่ตั้ง = สุ่มตู้นั้นให้ • ตู้ที่มี 2 ตัว = คู่ Team-Up (ไอดีรอง)", true, function(v) cfg.sumAuto = v end)
+    dropdown(sT, "APLSumMinStars", "สแกนเฉพาะตู้ที่ตัวเด่น ... ดาวขึ้นไป", "7★ = Secret ขึ้นไป • 6★ = Mythic ขึ้นไป", { "5★", "6★", "7★", "8★" }, 3, function(v)
+        cfg.sumMinStars = tonumber(tostring(v):match("%d+")) or 7
+    end)
     toggle(sT, "APLSumTarget", "สุ่มเฉพาะตัวที่อยากได้", "ใช้กับ ▶ สุ่มตัว: เลือกตู้ให้เอง (ตัวที่ขึ้นหน้าตู้พิเศษ -> ตู้นั้น / ไม่มี -> ตู้ปกติ) ได้ครบ 5 ดาวทุกตัวแล้วหยุด", false, function(v) cfg.sumTarget = v end)
     safe("ตัวที่อยากได้", function()
         local names, keyOf, default = {}, {}, {}
