@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.13 • 17/12"
+local VERSION = "v9.14 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -336,7 +336,12 @@ local function startRaid()
     end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
     -- ยังค้างหน้าผล Story (ถือว่ายังอยู่ใน Story) -> เซิร์ฟไม่ให้สร้างห้อง Raid แล้วสคริปต์ไปเริ่ม Story ต่อ = ไม่ได้ลง Raid เลย
-    if check(StoryUI, "InStory") then invoke("Story", "leave"); task.wait(0.6) end
+    -- เกมให้ตีบอส Raid ได้จากหน้า Infinite เท่านั้น: ออกจาก Story (รวมหน้าผล) / ห้อง Raid เก่า ให้หมดก่อน แล้วรอจนกลับหน้า Infinite จริง
+    if check(StoryUI, "InStory") or (SRES and SRES.open and SRES.open()) then invoke("Story", "leave") end
+    if not cfg.raidCycle then invoke("Raid", "leave") end
+    local tw = os.clock() + 4
+    while os.clock() < tw and (check(StoryUI, "InStory") or check(RaidUI, "InRaid")) do task.wait(0.2) end
+    task.wait(0.3)
     local diff = raidPickDiff()
     local r, err = invoke("Raid", "create", diff, boss)
     if not okOf(r) then
