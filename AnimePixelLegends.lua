@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.9 • 17/12"
+local VERSION = "v9.0 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -104,7 +104,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
-    sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
+    sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, smithCraft = false, reforgeLoop = false, oreKeep = 1000, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" }, { "sawtooth", "crimsonhound" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1491,7 +1491,7 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local kt = {
-    on = false, autoStart = false, altKaitun = true, pets = true,
+    on = false, autoStart = false, altKaitun = true, pets = true, infPush = true,
     story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
     secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
     crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
@@ -1616,7 +1616,7 @@ end)
 
 local KT_MAP = {
     story = { "APLStoryLoop" }, summon = { "APLSumLoop", "APLTapReveal" },
-    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLGearStack", "APLSalvage" },
+    hero = { "APLTeamAuto", "APLGearAuto", "APLGearUp", "APLScrollAuto", "APLDupeAuto", "APLGearStack", "APLSalvage", "APLSmithCraft", "APLReforge" },
     awaken = { "APLAwakenAuto" }, claim = { "APLClaimLoop" }, tavern = { "APLTavernLoop" },
     secret = { "APLSecretAuto" }, rush = { "APLRushLoop" }, elem = { "APLElemLoop" }, wb = { "APLWbLoop" },
     afk = { "APLAfk" },
@@ -1712,8 +1712,42 @@ local function ktAllDone()
     if empty > 0 then return false, ("เกียร์ในทีมยังว่าง %d ช่อง"):format(empty) end
     return true, "ใส่เกียร์ครบทุกช่องแล้ว"
 end
+-- ดัน Infinite (รางวัลออฟไลน์คิดจาก best wave): ทุก 2 ชม. ถ้าทีมแรงขึ้น >= 5% จากรอบที่แล้ว
+--   -> หยุด Story / Raid ปล่อยทีมสู้ Infinite • wave ไม่ขึ้น 3 นาที / wave ตก (แพ้) / ครบ 60 นาที = จบรอบ
+function ktState.infPush()
+    if not kt.infPush or cfg.mainRaid then ktState.pushing = false; return end
+    local d = data()
+    if not d then return end
+    local now = os.clock()
+    local wave, best = tonumber(d.wave) or 0, tonumber(d.best) or 0
+    local power = 0
+    pcall(function() power = tonumber(Meta.TeamPower(d)) or 0 end)
+    if not ktState.pushing then
+        local due = now - (ktState.pushLast or -1e9) > 7200
+        local stronger = power >= (ktState.pushPower or 0) * 1.05
+        if due and stronger then
+            ktState.pushing = true
+            ktState.pushStart, ktState.pushWave, ktState.pushWaveAt, ktState.pushBest0 = now, wave, now, best
+            log(("ไก่ตัน: ดัน Infinite (best wave %d, พลัง %d)"):format(best, power))
+            if check(StoryUI, "InStory") then invoke("Story", "leave") end
+            if check(RaidUI, "InRaid") then invoke("Raid", "leave") end
+        end
+        return
+    end
+    if wave > (ktState.pushWave or 0) then ktState.pushWave, ktState.pushWaveAt = wave, now end
+    local stuck = now - (ktState.pushWaveAt or now) > 180
+    local fell = wave + 1 < (ktState.pushWave or 0)
+    if stuck or fell or now - (ktState.pushStart or now) > 3600 then
+        ktState.pushing = false
+        ktState.pushLast, ktState.pushPower = now, power
+        log(("ไก่ตัน: ดัน Infinite จบ • best wave %d -> %d"):format(ktState.pushBest0 or 0, best))
+    else
+        ktState.doing = ("ดัน Infinite: wave %d (best %d)"):format(wave, best)
+    end
+end
 local function ktApply(first)
     if kt.gearPlan then pcall(ktGearPlan) end
+    pcall(ktState.infPush)
     do
         local ok, done, why = pcall(ktAllDone)
         ktState.allDone = ok and done == true
@@ -1736,10 +1770,10 @@ local function ktApply(first)
         for _, id in ipairs(KT_MAP[k]) do
             local want = kt[k] == true
             if id == "APLGearUp" and kt.gearPlan then want = optVal(id) end
-            if id == "APLStoryLoop" and ktState.infinite then want = false end
+            if id == "APLStoryLoop" and (ktState.infinite or ktState.pushing) then want = false end
             if id == "APLSumLoop" then want = want and ktCanSummon() end
             -- Boss Rush ไว้หลังสุด: ลงเมื่อของครบทุกอย่างแล้วเท่านั้น
-            if id == "APLRushLoop" then want = want and ktState.allDone == true end
+            if id == "APLRushLoop" then want = want and ktState.allDone == true and not ktState.pushing end
             if optVal(id) ~= want and (first or want or id == "APLRushLoop") then setToggle(id, want) end
         end
     end
@@ -1770,7 +1804,7 @@ local function ktApply(first)
     end
     if ktState.medalBoss then cfg.teamTargets = false end
     if not cfg.mainRaid then
-        local raidWant = (kt.raidFarm and farming()) or ktState.raidReady == true or ktState.medalBoss ~= nil
+        local raidWant = ((kt.raidFarm and farming()) or ktState.raidReady == true or ktState.medalBoss ~= nil) and not ktState.pushing
         if optVal("APLRaidLoop") ~= raidWant then setToggle("APLRaidLoop", raidWant) end
         -- AUTO RAID ของเกม (ลงซ้ำเองหลังจบ) ปิดเสมอ ให้สคริปต์คุมว่าจะลงหรือไม่
         local d0 = data()
@@ -2369,6 +2403,85 @@ end
 --   สัตว์เลี้ยง : Func("Pet"):InvokeServer("equip", ตัว) / ("fuse", ตัวที่เก็บ, ตัวที่ใช้รวม)  (Pets.Fodder เลือกตัวที่แย่สุดให้)
 --   บอสกิลด์   : view.boss {tries, dead, claim} -> Guild("bossstart") / ("bossclaim") / ("bossquit")
 local X = {}
+-- ตีเหล็ก (ดั้ม 14/12): ทุกอย่างผ่าน Func("Gear")
+--   คราฟต์: ("craft", ชิ้น) ใช้เศษแผนที่ Meta.CraftFrags[ระดับ] (Legendary = 150) ของแผนที่นั้น • Equip.ByMap[แผนที่][4] = ชิ้นทองของแผนที่
+--           ต้องผ่านแผนที่นั้นแล้ว (Meta.MapReached) • Mythic คราฟต์ไม่ได้ • ชิ้นบอสคราฟต์ไม่ได้
+--   Reforge: ("reforge", เกียร์) ใช้แร่ Meta.ReforgeOre[ระดับ] (ทอง = 50) สุ่มค่า % ใหม่ -> data.smithPending.s -> ("take") / ("keep")
+function X.smithCraft()
+    local d = data()
+    if not (d and Meta and Meta.CraftCostOf and Meta.Frags and Meta.MapReached and Equip and Equip.ByMap and Equip.MapOrder) then
+        stat.smith = "ยังไม่ได้ข้อมูลตีเหล็ก"; return
+    end
+    local owned = {}
+    for _, g in pairs(d.gear or {}) do if type(g) == "table" and g.t then owned[g.t] = (owned[g.t] or 0) + 1 end end
+    local made = 0
+    for _, map in ipairs(Equip.MapOrder) do
+        local okR, reached = pcall(Meta.MapReached, d, map)
+        local list = okR and reached and Equip.ByMap[map] and Equip.ByMap[map][4]
+        if type(list) == "table" and #list > 0 then
+            for _ = 1, 10 do
+                if not (alive() and cfg.smithCraft) then return end
+                d = data() or d
+                -- ชิ้นที่มีน้อยสุดก่อน (ทีมจะได้ทองหลายแบบ)
+                local pick
+                for _, key in ipairs(list) do if not pick or (owned[key] or 0) < (owned[pick] or 0) then pick = key end end
+                local okC, cost = pcall(Meta.CraftCostOf, pick)
+                local okF, have = pcall(Meta.Frags, d, map)
+                if not (okC and type(cost) == "table" and okF and (tonumber(have) or 0) >= (tonumber(cost.frags) or math.huge)) then break end
+                local r, err = invoke("Gear", "craft", pick)
+                if not okOf(r) then stat.smith = "คราฟต์ไม่ได้: " .. msgOf(r, err); break end
+                made += 1
+                owned[pick] = (owned[pick] or 0) + 1
+                task.wait(0.5)
+            end
+        end
+    end
+    if made > 0 then stat.smith = ("%s คราฟต์เกียร์ทอง %d ชิ้น"):format(os.date("%H:%M"), made); log(stat.smith) end
+end
+function X.reforge()
+    local d = data()
+    if not (d and type(d.gear) == "table" and Meta and Meta.ReforgeCostOf) then return end
+    local function q(g) local v = 0; pcall(function() v = Equip.Quality(g) end); return tonumber(v) or 0 end
+    -- ค้างผลจากรอบก่อน: ตัดสินใจก่อน
+    local function decide()
+        local dd = data() or d
+        local pend = dd.smithPending
+        if type(pend) ~= "table" or not pend.id then return end
+        local g = dd.gear[pend.id]
+        if not g then invoke("Gear", "keep"); return end
+        local newQ = q({ t = g.t, r = g.r, l = g.l, s = pend.s })
+        local better = newQ > q(g)
+        invoke("Gear", better and "take" or "keep")
+        return better, newQ
+    end
+    decide()
+    -- เกียร์ทองที่ทีมใส่อยู่ % ยังไม่ถึง S (90%) -> Reforge ด้วยแร่ (เก็บแร่ไว้ตามที่ตั้ง)
+    local worn = {}
+    for _, key in ipairs(d.team or {}) do
+        for _, gid in ipairs(d.equip and d.equip[key] or {}) do if gid ~= "" then worn[gid] = true end end
+    end
+    local n, up = 0, 0
+    for gid in pairs(worn) do
+        for _ = 1, 15 do
+            if not (alive() and cfg.reforgeLoop) then return end
+            d = data() or d
+            local g = d.gear[gid]
+            if not (g and (tonumber(g.r) or 0) >= 4 and q(g) < 0.9) then break end
+            local okC, cost = pcall(Meta.ReforgeCostOf, g)
+            local need = okC and type(cost) == "table" and tonumber(cost.ore) or 50
+            if (tonumber(d.ore) or 0) - need < cfg.oreKeep then stat.smith = ("แร่เหลือ %d (เก็บไว้ %d) -> หยุด Reforge"):format(tonumber(d.ore) or 0, cfg.oreKeep); return end
+            local r, err = invoke("Gear", "reforge", gid)
+            if not okOf(r) then stat.smith = "Reforge ไม่ได้: " .. msgOf(r, err); break end
+            n += 1
+            local t = os.clock() + 3
+            repeat task.wait(0.2) until (data() and data().smithPending) or os.clock() > t
+            local better = decide()
+            if better then up += 1 end
+            task.wait(0.3)
+        end
+    end
+    if n > 0 then stat.smith = ("%s Reforge %d ครั้ง • % ดีขึ้น %d ครั้ง"):format(os.date("%H:%M"), n, up); log(stat.smith) end
+end
 -- เหรียญปลุกพลัง (ดั้ม 14/12): Defs.AwakenReq(ตัว).medal = จำนวนที่ต้องใช้ • data.medals[ตัว] = ที่มี
 --   ตัว Mythic ทั่วไป: คราฟต์ด้วยแร่ Defs.MedalCraftCost (650) = Func("Evolve"):InvokeServer(ตัว, "craftmedal")
 --   ตัวที่ผูกกับบอส Raid: Raid.MedalBoss(ตัว) -> ตีบอสนั้นชนะ = ได้เหรียญแน่นอน (MedalChance 1)
@@ -2750,6 +2863,7 @@ end)
 task.spawn(function()
     local nextRun = {}
     local jobs = {
+        { "smithCraft", function() X.smithCraft() end }, { "reforgeLoop", function() X.reforge() end },
         { "gearLockTop", function() X.gearLock() end }, { "gearStack", function() X.gearStack() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
         { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
@@ -3324,6 +3438,7 @@ buildTab("ไก่ตัน", function()
     sub("APLKtElem", "elem", "Elem Rush", "ต้องจัดทีมธาตุให้ตรงในเกมก่อน")
     sub("APLKtWb", "wb", "World Boss ตามรอบ", "")
     sub("APLKtAfk", "afk", "กันหลุด AFK", "")
+    sub("APLKtInfPush", "infPush", "ดัน Infinite ทุก 2 ชม. (เพิ่มเพชรตอนออฟไลน์)", "ทีมแรงขึ้น 5% -> หยุด Story/Raid ปล่อยสู้ Infinite จน wave ไม่ขึ้น 3 นาที (สูงสุด 60 นาที)")
     sub("APLKtPets", "pets", "สัตว์เลี้ยง: ขาย Epic ลงไป + ฟักไข่ + รวมตัวซ้ำ", "ขายก่อนให้ช่องว่าง แล้วฟักไข่ แล้วใส่ตัวดีสุด (ไม่ขายตัวที่ใส่อยู่ / ล็อก / Shiny)")
     sub("APLKtCrest", "crest", "สุ่ม Crest ให้ทีม", "ทุกตัวในทีมได้ Epic ก่อน (ตัวแรงสุดก่อน) token เหลือ -> ตัวแรงสุดหา Mythic • ทำเบื้องหลัง ไม่ต้องเปิดหน้า Crest")
     sub("APLKtRaidPlan", "raidPlan", "ลง Raid เมื่อเตรียมตัวครบ", "เกียร์ทองครบ -> Raid ตามพลังทีม • แพ้ติด 3 -> ระดับต่ำสุดวนบอส • แพ้ระดับต่ำสุด -> เล่น Story 30 นาทีแล้วลองใหม่")
@@ -3728,6 +3843,9 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
+    toggle(sG, "APLSmithCraft", "▶ คราฟต์เกียร์ทองจากเศษแผนที่", "เศษแผนที่ครบ 150 -> คราฟต์ชิ้นทองของแผนที่นั้น (ชิ้นที่มีน้อยสุดก่อน) • เฉพาะแผนที่ที่ผ่านแล้ว", false, function(v) cfg.smithCraft = v end)
+    toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองที่ใส่อยู่ด้วยแร่ (หา S)", "สุ่ม % ใหม่จนถึง 90% (S) • ได้ดีกว่าถึงเปลี่ยน ไม่ดีกว่าเก็บของเดิม • ทอง 50 แร่ / ครั้ง", false, function(v) cfg.reforgeLoop = v end)
+    input(sG, "APLOreKeep", "เก็บแร่ไว้อย่างน้อย", "แร่เหลือเท่านี้แล้วหยุด Reforge", "1000", true, function(v) cfg.oreKeep = tonumber(v) or 1000 end)
     toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", true, function(v) cfg.gearLockTop = v end)
     toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว / สีรุ้ง ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
@@ -3975,7 +4093,7 @@ task.spawn(function()
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
-            tostring(stat.gearStack or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
+            tostring(stat.gearStack or "-") .. "\nตีเหล็ก: " .. tostring(stat.smith or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
                 .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
             stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
