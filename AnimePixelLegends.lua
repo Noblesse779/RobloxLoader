@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.0 • 17/12"
+local VERSION = "v9.1 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3218,7 +3218,7 @@ do
                 table.insert(tabs, wt)
                 local T = container(wt)
                 function T:AddSection(title)
-                    local ok, sec = pcall(function() return wt:Section({ Title = title, TextSize = 20 }) end)
+                    local ok, sec = pcall(function() return wt:Section({ Title = title, TextSize = 20, Opened = true }) end)
                     if ok and type(sec) == "table" and sec.Toggle then return container(sec) end
                     return T
                 end
