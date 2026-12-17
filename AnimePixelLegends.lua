@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.4 • 17/12"
+local VERSION = "v9.5 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -104,7 +104,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
-    sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
+    sumAuto = true, sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -825,6 +825,34 @@ function SUMT.done(d, key)
     local have = (tonumber(d.owned and d.owned[key]) or 0) + (tonumber(d.dupes and d.dupes[key]) or 0)
     return have >= ((Defs and Defs.MaxStars) or 5)
 end
+-- สแกนตู้จากเกมเอง (ไม่ต้องใส่ชื่อตู้ใหม่ทีละอัน): ตู้ไหนเปิดอยู่ ตัวเด่นของตู้นั้น = ตัวเป้าหมายอัตโนมัติ
+function SUMT.liveFeatured()
+    local set, now = {}, serverNow()
+    for _, b in ipairs(Defs and Defs.Banners or {}) do
+        local live = false
+        pcall(function() live = Defs.BannerLive(b, now) == true end)
+        if live then for _, k in ipairs(b.featured or {}) do set[k] = true end end
+    end
+    return set
+end
+-- ตู้ที่มีตัวเด่น 2 ตัว = คู่ Team-Up (เช่น Masked Flame + Tempest, Sawtooth + Crimson, Asta + Yuno) สแกนจากทุกตู้ในเกม
+function SUMT.bannerPairs()
+    local out, seen = {}, {}
+    for _, b in ipairs(Defs and Defs.Banners or {}) do
+        local f = b.featured or {}
+        if #f == 2 then
+            local id = f[1] < f[2] and (f[1] .. "|" .. f[2]) or (f[2] .. "|" .. f[1])
+            if not seen[id] then seen[id] = true; table.insert(out, { f[1], f[2] }) end
+        end
+    end
+    return out
+end
+function SUMT.targets()
+    local t = {}
+    for k, on in pairs(cfg.sumTargets) do if on then t[k] = true end end
+    if cfg.sumAuto then for k in pairs(SUMT.liveFeatured()) do t[k] = true end end
+    return t
+end
 -- คืนค่า: ตู้ที่ควรสุ่ม (id / false = ตู้ปกติ) หรือ nil ถ้าไม่มีอะไรให้สุ่ม, ข้อความสถานะ
 function SUMT.pick(d)
     local now = serverNow()
@@ -842,7 +870,7 @@ function SUMT.pick(d)
     for _, k in ipairs(Defs and Defs.FeaturedPool and Defs.FeaturedPool.keys or {}) do pool[k] = true end
     pcall(function() featNow = (BannerUI.FeaturedNow()) end)
     local left, wait, std = {}, {}, false
-    for key, on in pairs(cfg.sumTargets) do
+    for key, on in pairs(SUMT.targets()) do
         if on and Defs.Chars and Defs.Chars[key] and not SUMT.done(d, key) then
             local nm = tostring(Defs.Chars[key].name or key)
             if liveFor[key] then
@@ -1038,6 +1066,15 @@ local function bestTeam(d)
             if #team + 2 <= size and cfg.sumTargets[a] and cfg.sumTargets[b] and d.owned and d.owned[a] ~= nil and d.owned[b] ~= nil
                 and not inT[a] and not inT[b] then
                 table.insert(team, a); table.insert(team, b); inT[a] = true; inT[b] = true
+            end
+        end
+        -- คู่จากตู้ที่สแกนเจอ (ตู้ใหม่ในอนาคตด้วย): มีครบคู่ก็ใส่ต่อ
+        if cfg.sumAuto then
+            for _, pr in ipairs(SUMT.bannerPairs()) do
+                local a, b = pr[1], pr[2]
+                if #team + 2 <= size and d.owned and d.owned[a] ~= nil and d.owned[b] ~= nil and not inT[a] and not inT[b] then
+                    table.insert(team, a); table.insert(team, b); inT[a] = true; inT[b] = true
+                end
             end
         end
     end
@@ -3786,6 +3823,7 @@ buildTab("สุ่ม", function()
     end)
 
     local sT = Tabs.summon:AddSection("3. สุ่มตัวเป้าหมาย")
+    toggle(sT, "APLSumAuto", "สแกนตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "ตู้พิเศษไหนเปิดอยู่ ตัวเด่นของตู้นั้น = ตัวเป้าหมายด้วย • ตู้ที่มี 2 ตัว = คู่ Team-Up ใส่ทีมเมื่อมีครบคู่ (ไอดีรอง)", true, function(v) cfg.sumAuto = v end)
     toggle(sT, "APLSumTarget", "สุ่มเฉพาะตัวที่อยากได้", "ใช้กับ ▶ สุ่มตัว: เลือกตู้ให้เอง (ตัวที่ขึ้นหน้าตู้พิเศษ -> ตู้นั้น / ไม่มี -> ตู้ปกติ) ได้ครบ 5 ดาวทุกตัวแล้วหยุด", false, function(v) cfg.sumTarget = v end)
     safe("ตัวที่อยากได้", function()
         local names, keyOf, default = {}, {}, {}
