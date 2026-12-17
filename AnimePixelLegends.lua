@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.7 • 17/12"
+local VERSION = "v9.8 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1068,6 +1068,10 @@ end
 
 -- 1) ทีมที่แรงที่สุด
 local function bestTeam(d)
+    -- วัดพลังแบบ "ไม่ใส่เกียร์" ทุกตัว: ไม่งั้นตัวที่ใส่เกียร์อยู่ชนะตลอด (เกียร์ถูกย้ายไปตัวอื่น -> ตัวเก่งจริงพลังตก -> ไม่ได้กลับเข้าทีม)
+    --   เลือกทีมจากพลังตัวเปล่า แล้วค่อยให้ระบบใส่เกียร์ย้ายเกียร์ดีสุดไปให้ทีมใหม่
+    local d = table.clone(d)
+    d.equip = {}
     local list = {}
     for key in pairs(d.owned or {}) do
         list[#list + 1] = { key = key, p = powerOf(d, key) }
