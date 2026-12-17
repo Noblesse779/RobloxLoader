@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.3 • 17/12"
+local VERSION = "v9.4 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3733,28 +3733,56 @@ buildTab("สุ่ม", function()
 
     -- แบนเนอร์: สร้างรายการทีหลัง (กันหน้าแท็บค้างตอนอ่านข้อมูลแบนเนอร์)
     local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
-    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์", "เฉพาะแบนเนอร์ที่เปิดอยู่ตอนนี้", bannerNames, 1, function(v)
+    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้) • รีเฟรชเองทุก 5 นาที", bannerNames, 1, function(v)
         cfg.sumBanner = bannerIds[indexIn(bannerNames, v)] or nil
     end)
-    task.spawn(function()
-        local names, ids = { "แบนเนอร์ปกติ (Standard)" }, { false }
+    -- รายชื่อตู้: ทุกตู้ใน Defs.Banners + สถานะเปิด/ปิด + ตัวเด่นของตู้ (ตู้ใหม่ที่เพิ่งเปิดหลังรันสคริปต์ก็ขึ้น)
+    local function charName(k) return tostring(Defs and Defs.Chars and Defs.Chars[k] and Defs.Chars[k].name or k) end
+    local function refreshBanners(quiet)
+        local names, ids, liveN = {}, {}, 0
+        local featured = ""
+        pcall(function() local f = BannerUI.FeaturedNow(); if f then featured = " • ตัวเด่น: " .. charName(f) end end)
+        table.insert(names, "🟢 ตู้ปกติ (Standard)" .. featured); table.insert(ids, false)
         pcall(function()
             local now = serverNow()
             for _, b in ipairs(Defs and Defs.Banners or {}) do
-                local live = false
-                pcall(function() live = Defs.BannerLive(b, now) == true end)
-                if live and b.id then
-                    table.insert(names, tostring(b.name or b.id))
+                if b.id then
+                    local live = false
+                    pcall(function() live = Defs.BannerLive(b, now) == true end)
+                    local who = {}
+                    for _, k in ipairs(b.featured or {}) do table.insert(who, charName(k)) end
+                    table.insert(names, ("%s %s (%s)"):format(live and "🟢" or "⚪", tostring(b.name or b.id), table.concat(who, " / ")))
                     table.insert(ids, b.id)
+                    if live then liveN += 1 end
                 end
             end
         end)
-        if #names > 1 and bannerDD then
-            bannerNames, bannerIds = names, ids
-            pcall(function() bannerDD:SetValues(names) end)
-            pcall(function() bannerDD:SetValue(names[1]) end)
+        -- เปิดอยู่ขึ้นก่อน
+        local order = {}
+        for i = 1, #names do order[i] = i end
+        table.sort(order, function(a, b)
+            local la, lb = names[a]:sub(1, 4) == "🟢", names[b]:sub(1, 4) == "🟢"
+            if la ~= lb then return la end
+            return a < b
+        end)
+        local n2, i2 = {}, {}
+        for _, i in ipairs(order) do table.insert(n2, names[i]); table.insert(i2, ids[i]) end
+        bannerNames, bannerIds = n2, i2
+        local keep = cfg.sumBanner or false
+        pcall(function() bannerDD:SetValues(n2) end)
+        for i, id in ipairs(i2) do
+            if id == keep then pcall(function() bannerDD:SetValue(n2[i]) end); break end
         end
-        log(("แบนเนอร์ที่เปิดอยู่: %d"):format(#names - 1))
+        if not quiet then log(("รายชื่อตู้: เปิดอยู่ %d ตู้ จากทั้งหมด %d ตู้"):format(liveN, #n2 - 1)) end
+    end
+    button(sSu, "รีเฟรชรายชื่อตู้", "ตู้ใหม่ / ตู้ที่เพิ่งเปิด จะขึ้นในช่อง แบนเนอร์ (ตู้)", function() refreshBanners(false) end)
+    task.spawn(function()
+        task.wait(2)
+        refreshBanners(false)
+        while alive() do
+            task.wait(300)
+            refreshBanners(true)
+        end
     end)
 
     local sT = Tabs.summon:AddSection("3. สุ่มตัวเป้าหมาย")
