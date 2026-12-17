@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.11 • 17/12"
+local VERSION = "v9.12 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1078,11 +1078,13 @@ local function bestTeam(d)
     --   เลือกทีมจากพลังตัวเปล่า แล้วค่อยให้ระบบใส่เกียร์ย้ายเกียร์ดีสุดไปให้ทีมใหม่
     local d = table.clone(d)
     d.equip = {}
+    -- ดาว (ระดับ + 2) มาก่อน: ตัวดาวเยอะ = โหดกว่า • ดาวเท่ากันค่อยดูพลังตัวเปล่า
+    local function starsOfKey(k) local c = Defs and Defs.Chars and Defs.Chars[k]; return (tonumber(c and c.rarity) or 0) + 2 end
     local list = {}
     for key in pairs(d.owned or {}) do
-        list[#list + 1] = { key = key, p = powerOf(d, key) }
+        list[#list + 1] = { key = key, p = powerOf(d, key), st = starsOfKey(key) }
     end
-    table.sort(list, function(a, b) return a.p > b.p end)
+    table.sort(list, function(a, b) if a.st ~= b.st then return a.st > b.st end return a.p > b.p end)
     local size = (Defs and Defs.TeamSize) or 4
     local team, inT = {}, {}
     -- ตัวเป้าหมาย (ที่ติ๊กไว้ในแท็บสุ่ม) ที่มีแล้ว ใส่ทีมก่อนเสมอ แทนตัวที่อ่อนสุด
@@ -1129,7 +1131,8 @@ local function bestTeam(d)
     end
     if need > 0 and Meta and Meta.TeamPower and #cands > need then
         local clone = table.clone(d)
-        local best, bestP, cur, evals = nil, -math.huge, {}, 0
+        local best, bestS, bestR, bestP, cur, evals = nil, -1, -1, -math.huge, {}, 0
+        local function cls(k) local c = Defs and Defs.Chars and Defs.Chars[k]; return c and c.class end
         local function rec(start)
             if #cur == need then
                 local t = table.clone(team)
@@ -1137,7 +1140,18 @@ local function bestTeam(d)
                 clone.team = t
                 local ok, p = pcall(Meta.TeamPower, clone)
                 p = ok and tonumber(p) or -1
-                if p > bestP then best, bestP = t, p end
+                -- เทียบ 1) ดาวรวม 2) ครบบทบาท (มีแทงค์ / มีฮีลหรือซัพพอร์ต) 3) พลังทีมตามสูตรเกม
+                local st, hasTank, hasHeal = 0, false, false
+                for _, k in ipairs(t) do
+                    st += starsOfKey(k)
+                    local c = cls(k)
+                    if c == "tank" then hasTank = true end
+                    if c == "healer" or c == "support" then hasHeal = true end
+                end
+                local role = (hasTank and 1 or 0) + (hasHeal and 1 or 0)
+                if st > bestS or (st == bestS and (role > bestR or (role == bestR and p > bestP))) then
+                    best, bestS, bestR, bestP = t, st, role, p
+                end
                 evals += 1
                 if evals % 40 == 0 then task.wait() end
                 return
@@ -1167,10 +1181,25 @@ local function doBestTeam(force)
     if not d then stat.hero = "ยังไม่ได้ข้อมูลผู้เล่น"; return false end
     local team = bestTeam(d)
     if #team == 0 then return false end
+    -- จัดตำแหน่ง: ช่อง 1-2 = แถวหลัง (ยิงไกล / ฮีล / ซัพพอร์ต) • ช่อง 3-4 = แถวหน้า (แทงค์ / ตัวตี)
+    do
+        local function cls(k) local c = Defs and Defs.Chars and Defs.Chars[k]; return c and c.class end
+        local back, front = {}, {}
+        for _, k in ipairs(team) do
+            local c = cls(k)
+            if c == "tank" or c == "fighter" then table.insert(front, k) else table.insert(back, k) end
+        end
+        while #back > 2 do table.insert(front, table.remove(back)) end
+        while #front > 2 and #back < 2 do table.insert(back, table.remove(front)) end
+        local ordered = {}
+        for _, k in ipairs(back) do table.insert(ordered, k) end
+        for _, k in ipairs(front) do table.insert(ordered, k) end
+        if #ordered == #team then team = ordered end
+    end
     local tg = {}
     for k in pairs(cfg.sumTargets) do if d.owned and d.owned[k] ~= nil then table.insert(tg, nameOf(k)) end end
     local tinfo = cfg.teamTargets and (" • ตัวเป้าหมายที่มี: " .. (#tg > 0 and table.concat(tg, ", ") or "ยังไม่มี")) or " • (ไม่ได้เปิด ใส่ตัวเป้าหมายในทีมก่อน)"
-    if sameSet(team, d.team or {}) then
+    if sameSet(team, d.team or {}) and (table.concat(team, ",") == table.concat(d.team or {}, ",") or stat.teamOrderAt and os.clock() - stat.teamOrderAt < 600) then
         stat.hero = "ทีมตรงแล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")" .. tinfo
         return false
     end
@@ -1178,6 +1207,7 @@ local function doBestTeam(force)
     local sig = table.concat(team, ",")
     if not force and stat.teamSig == sig and os.clock() - (stat.teamAt or 0) < 120 then return false end
     stat.teamSig, stat.teamAt = sig, os.clock()
+    if sameSet(team, d.team or {}) then stat.teamOrderAt = os.clock() end -- แค่สลับตำแหน่ง ทำไม่เกินทุก 10 นาที
     fire("SetTeam", team)
     local names = {}
     for i, k in ipairs(team) do names[i] = nameOf(k) end
