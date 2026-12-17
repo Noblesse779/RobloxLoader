@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.8 • 15/12"
+local VERSION = "v8.9 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -180,7 +180,16 @@ local function data()
     end
     return captured
 end
+-- เวลาเซิร์ฟเวอร์: Shared.ServerClock.Now() (ตัวเดียวกับที่หน้าตู้สุ่มใช้) • ไม่มีค่อยใช้ Defs.ServerNow / เวลาเครื่อง
 local function serverNow()
+    if stat._clock == nil then
+        stat._clock = false
+        pcall(function() stat._clock = require(Shared:WaitForChild("ServerClock", 5)) end)
+    end
+    if stat._clock and stat._clock.Now then
+        local ok, t = pcall(stat._clock.Now)
+        if ok and tonumber(t) then return tonumber(t) end
+    end
     if Defs and Defs.ServerNow then
         local ok, t = pcall(Defs.ServerNow)
         if ok and t then return t end

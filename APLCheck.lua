@@ -19,7 +19,8 @@ end
 local NEED = {
     { "Net", "Shared", { "Event", "Func" } },
     { "Story", "Shared", { "Chapters", "Continue", "Count", "Diffs", "Prog", "Stage", "Unlocked" } },
-    { "Defs", "Shared", { "AwakenReq", "BannerLive", "Banners", "CanAwaken", "CharTradeable", "Chars", "FeaturedPool", "Form", "LevelOf", "MaxSpeed", "MaxStars", "MedalCraftCost", "ServerNow", "Speeds", "SummonCost", "SummonGap", "TeamSize" } },
+    { "Defs", "Shared", { "AwakenReq", "BannerLive", "Banners", "CanAwaken", "CharTradeable", "Chars", "FeaturedPool", "Form", "LevelOf", "MaxSpeed", "MaxStars", "MedalCraftCost", "Speeds", "SummonCost", "SummonGap", "TeamSize" } },
+    { "ServerClock", "Shared", { "Now" } },
     { "BossRush", "Shared", { "RestLeft", "Rushes" } },
     { "Raid", "Shared", { "Bosses", "Diffs", "List", "MedalBoss" } },
     { "ElemRush", "Shared", { "Bosses", "List" } },
