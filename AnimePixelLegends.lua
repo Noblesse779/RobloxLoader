@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.14 • 17/12"
+local VERSION = "v9.15 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3388,7 +3388,10 @@ do
                 local T = container(wt)
                 function T:AddSection(title)
                     local ok, sec = pcall(function() return wt:Section({ Title = title, TextSize = 20, Opened = true }) end)
-                    if ok and type(sec) == "table" and sec.Toggle then return container(sec) end
+                    if ok and type(sec) == "table" and sec.Toggle then
+                        task.delay(0.5, function() pcall(function() if sec.Open and not sec.Opened then sec:Open() end end) end)
+                        return container(sec)
+                    end
                     return T
                 end
                 return T
@@ -3860,7 +3863,11 @@ end)
 buildTab("สุ่ม", function()
     sumPara = para(Tabs.summon, "สถานะสุ่มตัว")
 
+    -- สร้างหัวข้อครบทุกอันก่อน: ส่วนไหนพัง/ค้าง หัวข้ออื่นยังขึ้นครบ
     local sA = Tabs.summon:AddSection("1. สุ่มอัตโนมัติ")
+    local sSu = Tabs.summon:AddSection("2. ตั้งค่าการสุ่ม")
+    local sBan = Tabs.summon:AddSection("3. เลือกตู้ (แบนเนอร์)")
+    local sT = Tabs.summon:AddSection("4. สุ่มตัวเป้าหมาย")
     toggle(sA, "APLSumBg", "สุ่มเบื้องหลัง (ไม่เปิดหน้าโชว์ผล)", "เปิด = ส่งคำสั่งสุ่มตรงไปเซิร์ฟเวอร์ จอไม่เด้ง ไม่ค้าง • ปิด = ใช้ปุ่มสุ่ม/อัญเชิญอัตโนมัติของเกม (มีหน้าโชว์ผล)", true, function(v, isReady)
         cfg.sumBg = v
         if v and isReady then stopGameAuto("สุ่มเบื้องหลัง") end
@@ -3874,7 +3881,6 @@ buildTab("สุ่ม", function()
     button(sA, "เกม: หยุดอัญเชิญอัตโนมัติ", "ถ้าเกมยังสุ่มต่อเอง กดอันนี้", function() sumOff("หยุดแล้ว") end)
     button(sA, "สุ่มครั้งเดียวตอนนี้", "ตามแบนเนอร์/จำนวนด้านล่าง", function() rollOnce() end)
 
-    local sSu = Tabs.summon:AddSection("2. ตั้งค่าการสุ่ม")
     dropdown(sSu, "APLSumCount", "สุ่มครั้งละ", "", { "1", "10", "50" }, 2, function(v) cfg.sumCount = tonumber(v) or 10 end)
     input(sSu, "APLSumKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือเท่านี้แล้วหยุด", "0", true, function(v) cfg.sumKeep = tonumber(v) or 0 end)
     input(sSu, "APLSumMax", "สุ่มรวมไม่เกิน (ครั้ง)", "0 = จนกว่าเพชรจะถึงที่เก็บไว้", "0", true, function(v) cfg.sumMax = tonumber(v) or 0 end)
@@ -3889,6 +3895,7 @@ buildTab("สุ่ม", function()
     -- แบนเนอร์: สร้างรายการทีหลัง (กันหน้าแท็บค้างตอนอ่านข้อมูลแบนเนอร์)
     -- รายชื่อตู้: ทุกตู้ใน Defs.Banners (= แท็บตู้ด้านบนหน้าสุ่ม) + สถานะเปิด/ปิด + ดาวตัวเด่น
     --   สร้างรายชื่อครบตั้งแต่ตอนสร้างช่อง (ตัว WindUI บางเวอร์ชันเปลี่ยนรายการทีหลังไม่ได้)
+    task.spawn(function() local okB, eB = pcall(function()
     local function scanBanners()
         local names, ids, liveN = {}, {}, 0
         local featured = ""
@@ -3916,12 +3923,12 @@ buildTab("สุ่ม", function()
     local bannerNames, bannerIds = scanBanners()
     local stdIdx = 1
     for i, id in ipairs(bannerIds) do if id == false then stdIdx = i end end
-    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกแท็บตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้)", bannerNames, stdIdx, function(v)
+    local bannerDD = dropdown(sBan, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกแท็บตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้)", bannerNames, stdIdx, function(v)
         local id = bannerIds[indexIn(bannerNames, v)] or nil
         cfg.sumBanner = id
         cfg.sumPick = id
     end)
-    toggle(sSu, "APLSumLock", "🔒 ล็อกตู้: สุ่มเฉพาะตู้ที่เลือก", "เปิด = สุ่มแต่ตู้ในช่องด้านบน ระบบตัวเป้าหมาย / ไก่ตันจะไม่เปลี่ยนตู้ให้ • ตู้ปิดอยู่ = รอ", false, function(v) cfg.sumLock = v end)
+    toggle(sBan, "APLSumLock", "🔒 ล็อกตู้: สุ่มเฉพาะตู้ที่เลือก", "เปิด = สุ่มแต่ตู้ในช่องด้านบน ระบบตัวเป้าหมาย / ไก่ตันจะไม่เปลี่ยนตู้ให้ • ตู้ปิดอยู่ = รอ", false, function(v) cfg.sumLock = v end)
     local function refreshBanners(quiet)
         local n2, i2, liveN = scanBanners()
         bannerNames, bannerIds = n2, i2
@@ -3932,7 +3939,7 @@ buildTab("สุ่ม", function()
         end
         if not quiet then log(("รายชื่อตู้: เปิดอยู่ %d ตู้ จากทั้งหมด %d ตู้"):format(liveN, #n2 - 1)) end
     end
-    button(sSu, "รีเฟรชรายชื่อตู้", "ตู้ใหม่ / ตู้ที่เพิ่งเปิด จะขึ้นในช่อง แบนเนอร์ (ตู้)", function() refreshBanners(false) end)
+    button(sBan, "รีเฟรชรายชื่อตู้", "ตู้ใหม่ / ตู้ที่เพิ่งเปิด จะขึ้นในช่อง แบนเนอร์ (ตู้)", function() refreshBanners(false) end)
     task.spawn(function()
         task.wait(2)
         refreshBanners(false)
@@ -3941,8 +3948,8 @@ buildTab("สุ่ม", function()
             refreshBanners(true)
         end
     end)
+    end) if not okB then log("สร้างช่องเลือกตู้ไม่ได้: " .. tostring(eB)) end end)
 
-    local sT = Tabs.summon:AddSection("3. สุ่มตัวเป้าหมาย")
     toggle(sT, "APLSumAuto", "สแกนแท็บตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "สแกนทุกแท็บตู้ด้านบนหน้าสุ่ม • ตู้ที่เปิดอยู่ + ตัวเด่นดาวถึงที่ตั้ง = สุ่มตู้นั้นให้ • ตู้ที่มี 2 ตัว = คู่ Team-Up (ไอดีรอง)", true, function(v) cfg.sumAuto = v end)
     dropdown(sT, "APLSumMinStars", "สแกนเฉพาะตู้ที่ตัวเด่น ... ดาวขึ้นไป", "7★ = Secret ขึ้นไป • 6★ = Mythic ขึ้นไป", { "5★", "6★", "7★", "8★" }, 3, function(v)
         cfg.sumMinStars = tonumber(tostring(v):match("%d+")) or 7
