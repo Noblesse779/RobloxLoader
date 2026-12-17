@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.2 • 17/12"
+local VERSION = "v9.3 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -116,7 +116,7 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, smithCraft = false, reforgeLoop = false, oreKeep = 1000, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" }, { "sawtooth", "crimsonhound" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, gearEatA = true, smithCraft = false, reforgeLoop = false, oreKeep = 1000, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" }, { "sawtooth", "crimsonhound" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
     extraEvery = 60,
     -- อื่นๆ
     antiAfk = false,
@@ -1277,7 +1277,7 @@ local function doGearBreak()
                     local cq = 0
                     pcall(function() cq = Equip.Quality(c) end)
                     -- เกรด A = Quality >= 0.7 (Equip.Grades)  ->  "ต่ำกว่า A" คือ B / C / D
-                    local okA = not cfg.gearBreakBelowA or cq < 0.7
+                    local okA = not cfg.gearBreakBelowA or cq < (cfg.gearEatA and 0.9 or 0.7)
                     local okWorse = not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))
                     if c and okA and okWorse and cq < 0.999 then pick = cid; break end -- เกรด X ไม่เอาไปกินเด็ดขาด
                 end
@@ -2553,7 +2553,11 @@ function X.gearStack()
     local mains = {}
     for _, list in pairs(byType) do
         table.sort(list, function(a, b) return a.s > b.s end)
-        for i = 1, math.min(per, #list) do table.insert(mains, list[i]) end
+        -- ชิ้นหลัก = ชิ้นดีสุดของชนิดนั้น + ชิ้น S/X อื่นๆ (เท่าจำนวนตัวในทีม) • ชิ้น A ที่ไม่ใช่ชิ้นดีสุด = เอาไปเป็นวัตถุดิบตีบวก
+        for i = 1, math.min(per, #list) do
+            local g = d.gear[list[i].id]
+            if i == 1 or not cfg.gearEatA or (g and q(g) >= 0.9) then table.insert(mains, list[i]) end
+        end
     end
     table.sort(mains, function(a, b) return a.s > b.s end)
     local ups, eats = 0, 0
@@ -2576,7 +2580,10 @@ function X.gearStack()
             local pick
             for _, cid in ipairs(Meta.BreakDupes(d, gid)) do
                 local c = d.gear[cid]
-                if c and q(c) < 0.7 and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0) then pick = cid; break end
+                -- วัตถุดิบ: ต่ำกว่า A (B/C/D) • เปิด "กินชิ้น A" = เกรด A ด้วย (เก็บแค่ S / X) • ไม่กินชิ้นดีกว่าชิ้นหลัก
+                local cq = q(c)
+                local lim = cfg.gearEatA and 0.9 or 0.7
+                if c and cq < lim and cq <= q(g) and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0) then pick = cid; break end
             end
             if not pick then break end
             if not okOf(invoke("Gear", "limit", gid, { pick })) then break end
@@ -3850,6 +3857,7 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองที่ใส่อยู่ด้วยแร่ (หา S)", "สุ่ม % ใหม่จนถึง 90% (S) • ได้ดีกว่าถึงเปลี่ยน ไม่ดีกว่าเก็บของเดิม • ทอง 50 แร่ / ครั้ง", false, function(v) cfg.reforgeLoop = v end)
     input(sG, "APLOreKeep", "เก็บแร่ไว้อย่างน้อย", "แร่เหลือเท่านี้แล้วหยุด Reforge", "1000", true, function(v) cfg.oreKeep = tonumber(v) or 1000 end)
     toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", true, function(v) cfg.gearLockTop = v end)
+    toggle(sG, "APLGearEatA", "ใช้ชิ้นทองเกรด A เป็นวัตถุดิบตีบวกด้วย", "เก็บแค่ S / X • ชิ้น A เอาไปตีบวกชิ้นดีสุดของชนิดเดียวกันให้ถึง +10 (ไม่ตีบวกชิ้น A แยก)", true, function(v) cfg.gearEatA = v end)
     toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว / สีรุ้ง ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
