@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v8.7 • 15/12"
+local VERSION = "v8.8 • 15/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -501,7 +501,8 @@ pcall(function()
             stat.raidRuns += 1
             -- เกมส่ง {result = "win" | ...} (RaidUI.OnEnd: p.result == "win")
             local won = type(p) == "table" and (p.result == "win" or p.win == true)
-            if won then stat.raidWin += 1; stat.raidLoseStreak = 0 else stat.raidLoseStreak = (stat.raidLoseStreak or 0) + 1 end
+            if won then stat.raidWin += 1; stat.raidLoseStreak = 0; stat.raidWinStreak = (stat.raidWinStreak or 0) + 1
+            else stat.raidLoseStreak = (stat.raidLoseStreak or 0) + 1; stat.raidWinStreak = 0 end
             log("Raid จบ " .. (won and "ชนะ" or ("แพ้ (ติดกัน %d รอบ)"):format(stat.raidLoseStreak)))
             local wasLoop = cfg.raidLoop
             -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
@@ -1666,7 +1667,7 @@ local function ktRaidPlan()
     local now = os.clock()
     if (stat.raidGaveUpAt or 0) > 0 and now - stat.raidGaveUpAt < 1800 then
         -- แพ้ Raid ระดับต่ำสุดแล้ว -> เลิก Raid ไปเล่น Story (ด่านที่ผ่านได้) 30 นาที แล้วกลับมาลองตามพลังใหม่
-        ktState.raid = ("แพ้ Raid ระดับต่ำสุด -> เล่น Story อีก %d นาที แล้วลอง Raid ใหม่"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
+        ktState.raid = ("แพ้ Raid ระดับต่ำสุด 3 รอบ -> เล่น Story อีก %d นาที แล้วลอง Raid ใหม่"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
         ktState.infinite = false
         ktState.raidStage = nil
         if optVal("APLRaidLoop") then setToggle("APLRaidLoop", false) end
@@ -1674,8 +1675,8 @@ local function ktRaidPlan()
     end
     ktState.infinite = false
     if targetsDone and gearDone then
-        ktState.raid = ktState.raidStage == "lowest" and "แพ้ระดับตามพลัง 3 รอบ -> ลง Raid ระดับต่ำสุด วนบอสทุกตัว (แพ้ = ไป Story)"
-            or "เตรียมตัวครบ -> ลง Raid ระดับตามพลังทีม (แพ้ติด 3 รอบ -> ลดไประดับต่ำสุด)"
+        ktState.raid = ktState.raidStage == "power" and "ลง Raid ตามพลังทีม วนบอสทุกตัว (แพ้ติด 3 -> กลับระดับต่ำสุด)"
+            or "ลง Raid ระดับต่ำสุด วนบอสทุกตัว (ชนะติด 3 -> ตามพลัง • แพ้ติด 3 -> ไป Story 30 นาที)"
         cfg.raidAutoDiff = true; cfg.raidLoseLimit = 3
         if optVal("APLRaidLoseLimit") ~= 3 then setToggle("APLRaidLoseLimit", 3) end
         if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
@@ -1686,26 +1687,21 @@ local function ktRaidPlan()
 end
 -- ของครบทุกอย่างแล้วหรือยัง (ค่อยไป Boss Rush / Raid ทีหลังสุด):
 --   เกียร์ทองครบ + ตัวเป้าหมายที่มี และคู่ Asta/Yuno ที่มี ต้อง Awaken แล้ว และเลเวลตัน (80)
+-- พร้อมลอง Raid / Boss Rush: ทุกตัวในทีมใส่เกียร์ครบทุกช่อง (สีอะไรก็ได้ ม่วงก็ได้) -> ลองเลย Raid จะให้เกียร์ทองเอง
 local function ktAllDone()
-    if kt.gearPlan and not ktState.gearReady then return false, "เกียร์ทองยังไม่ครบ" end
     local d = data()
     if not d then return false, "รอข้อมูล" end
-    -- ดูเฉพาะตัวที่อยู่ในทีมตอนนี้ (ตัวเป้าหมายที่ยังไม่ได้ใส่ทีม เช่นมี Masked Flame ตัวเดียว ไม่ต้องรอ) • เกรด +5 ไม่ต้องรอ
-    local special = {}
-    for k in pairs(cfg.sumTargets) do special[k] = true end
-    for _, pr in ipairs(cfg.teamPairs or {}) do for _, k in ipairs(pr) do special[k] = true end end
-    local keys = {}
-    for _, k in ipairs(d.team or {}) do if special[k] then table.insert(keys, k) end end
-    local maxLv = (Balance and Balance.AwakenedMaxLevel) or 80
-    for _, k in ipairs(keys) do
-        if d.owned and d.owned[k] ~= nil then
-            if not (d.evo and d.evo[k]) then return false, nameOf(k) .. " ยังไม่ Awaken" end
-            local lv = 0
-            pcall(function() lv = tonumber(Defs.LevelOf(d, k)) or 0 end)
-            if lv < maxLv then return false, ("%s เลเวล %d/%d"):format(nameOf(k), lv, maxLv) end
+    local team = d.team or {}
+    if #team == 0 then return false, "ยังไม่มีทีม" end
+    local empty = 0
+    for _, key in ipairs(team) do
+        for slot = 1, gearSlots() do
+            local gid = d.equip and d.equip[key] and d.equip[key][slot]
+            if not gid or gid == "" or not (d.gear and d.gear[gid]) then empty += 1 end
         end
     end
-    return true, "ของครบแล้ว"
+    if empty > 0 then return false, ("เกียร์ในทีมยังว่าง %d ช่อง"):format(empty) end
+    return true, "ใส่เกียร์ครบทุกช่องแล้ว"
 end
 local function ktApply(first)
     if kt.gearPlan then pcall(ktGearPlan) end
@@ -1788,13 +1784,18 @@ local function ktApply(first)
             cfg.raidBoss = ktState.medalBoss
             if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
         elseif raidWant then
-            if ktState.raidStage == "lowest" then
-                -- ระดับต่ำสุด วนบอสทุกตัว แพ้ 1 รอบ = เลิกไป Story
+            -- เริ่มที่ระดับต่ำสุดเสมอ ชนะติดกัน 3 รอบ = ไหว -> เปลี่ยนเป็นเลือกระดับตามพลัง
+            if ktState.raidStage ~= "power" and (stat.raidWinStreak or 0) >= 3 then
+                ktState.raidStage = "power"
+                log("ไก่ตัน: ชนะ Raid ระดับต่ำสุดติดกัน 3 รอบ -> เปลี่ยนเป็นเลือกระดับตามพลังทีม")
+            end
+            if ktState.raidStage ~= "power" then
+                -- ระดับต่ำสุด วนบอสทุกตัว (3 ตัว) แพ้ติด 3 รอบ = เลิกไป Story
                 if optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = false; setToggle("APLRaidAutoDiff", false) end
                 cfg.raidDiff = 1
                 pcall(function() if optVal("APLRaidDiff") ~= Raid.Diffs[1].name then setToggle("APLRaidDiff", Raid.Diffs[1].name) end end)
                 if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
-                if (cfg.raidLoseLimit or 0) ~= 1 then cfg.raidLoseLimit = 1; setToggle("APLRaidLoseLimit", 1) end
+                if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
             else
                 -- ของครบแล้ว: วนบอสทุกตัวสลับไปมา เลือกระดับตามพลังทีม แพ้ติด 3 รอบ -> ลดไประดับต่ำสุด
                 if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
@@ -1813,10 +1814,11 @@ stat.raidLoseHook = function()
         return true
     end
     if not (kt.on and kt.raidPlan and not cfg.mainRaid) then return false end
-    if ktState.raidStage == "lowest" then ktState.raidStage = nil; return false end -- แพ้ระดับต่ำสุด = เลิก ไป Story
-    ktState.raidStage = "lowest"
-    cfg.raidAutoDiff = false; cfg.raidDiff = 1; cfg.raidCycle = true; cfg.raidLoseLimit = 1
-    log("ไก่ตัน: แพ้ Raid ระดับตามพลัง 3 รอบ -> ลดไประดับต่ำสุด วนบอสทุกตัว")
+    if ktState.raidStage ~= "power" then ktState.raidStage = nil; return false end -- แพ้ระดับต่ำสุด 3 รอบ = เลิก ไป Story
+    ktState.raidStage = nil
+    stat.raidWinStreak = 0
+    cfg.raidAutoDiff = false; cfg.raidDiff = 1; cfg.raidCycle = true; cfg.raidLoseLimit = 3
+    log("ไก่ตัน: แพ้ Raid ระดับตามพลัง 3 รอบ -> กลับไประดับต่ำสุด วนบอสทุกตัว")
     return true
 end
 local function ktStart()
