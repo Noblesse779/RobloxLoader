@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.8 • 17/12"
+local VERSION = "v9.9 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1970,9 +1970,7 @@ end)
 -- ประหยัดเครื่อง
 local function applyPerf(fpsChanged)
     pcall(function() RunService:Set3dRenderingEnabled(not (kt.on and kt.no3d)) end)
-    if typeof(setfpscap) == "function" and (kt.fps > 0 or fpsChanged) then
-        pcall(setfpscap, kt.fps > 0 and kt.fps or 60)
-    end
+    -- จำกัด FPS เอาออกแล้ว: ให้โปรแกรมเปิดหลายจอเป็นคนคุม FPS เอง สคริปต์ไม่แตะ
 end
 
 ---------------------------------------------------------------- HUD ไก่ตัน (หน้าจอสถานะ)
@@ -3532,10 +3530,6 @@ buildTab("ไก่ตัน", function()
     slider(sH, "APLUiScale", "ขนาดหน้าต่างสคริปต์ + HUD (%)", "100 = พอดีจออัตโนมัติ • น้อยกว่า = เล็กลง", kt.uiScale, 50, 150, 0, function(v)
         kt.uiScale = v; ktSave(); pcall(function() Fluent.fit() end)
     end)
-    slider(sH, "APLKtFps", "จำกัด FPS", "0 = ไม่จำกัด (ต้องใช้ตัวรันที่มี setfpscap)", kt.fps, 0, 240, 0, function(v, r)
-        local changed = kt.fps ~= v
-        kt.fps = v; ktSave(); if changed then applyPerf(true) end
-    end)
     local themes = {}
     pcall(function() for _, t in ipairs(Fluent.Themes) do table.insert(themes, t) end end)
     if #themes == 0 then themes = { "Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose" } end
@@ -3795,45 +3789,43 @@ buildTab("สุ่ม", function()
     end)
 
     -- แบนเนอร์: สร้างรายการทีหลัง (กันหน้าแท็บค้างตอนอ่านข้อมูลแบนเนอร์)
-    local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
-    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้) • รีเฟรชเองทุก 5 นาที", bannerNames, 1, function(v)
-        local id = bannerIds[indexIn(bannerNames, v)] or nil
-        cfg.sumBanner = id
-        cfg.sumPick = id
-    end)
-    toggle(sSu, "APLSumLock", "🔒 ล็อกตู้: สุ่มเฉพาะตู้ที่เลือก", "เปิด = สุ่มแต่ตู้ในช่องด้านบน ระบบตัวเป้าหมาย / ไก่ตันจะไม่เปลี่ยนตู้ให้ • ตู้ปิดอยู่ = รอ", false, function(v) cfg.sumLock = v end)
-    -- รายชื่อตู้: ทุกตู้ใน Defs.Banners + สถานะเปิด/ปิด + ตัวเด่นของตู้ (ตู้ใหม่ที่เพิ่งเปิดหลังรันสคริปต์ก็ขึ้น)
-    local function charName(k) return tostring(Defs and Defs.Chars and Defs.Chars[k] and Defs.Chars[k].name or k) end
-    local function refreshBanners(quiet)
+    -- รายชื่อตู้: ทุกตู้ใน Defs.Banners (= แท็บตู้ด้านบนหน้าสุ่ม) + สถานะเปิด/ปิด + ดาวตัวเด่น
+    --   สร้างรายชื่อครบตั้งแต่ตอนสร้างช่อง (ตัว WindUI บางเวอร์ชันเปลี่ยนรายการทีหลังไม่ได้)
+    local function scanBanners()
         local names, ids, liveN = {}, {}, 0
         local featured = ""
         pcall(function() local f = BannerUI.FeaturedNow(); if f then featured = (" • %d★"):format(SUMT.stars(f)) end end)
-        table.insert(names, "🟢 ตู้ปกติ (Standard)" .. featured); table.insert(ids, false)
+        local open, closed = {}, {}
         pcall(function()
             local now = serverNow()
             for _, b in ipairs(Defs and Defs.Banners or {}) do
                 if b.id then
                     local live = false
                     pcall(function() live = Defs.BannerLive(b, now) == true end)
-                    -- แสดงแค่ชื่อแท็บตู้ + ดาวสูงสุดของตัวเด่น (ไม่ใส่ชื่อตัวละคร)
                     local st = 0
                     for _, k in ipairs(b.featured or {}) do st = math.max(st, SUMT.stars(k)) end
-                    table.insert(names, ("%s %s • %d★"):format(live and "🟢" or "⚪", tostring(b.name or b.id), st))
-                    table.insert(ids, b.id)
+                    local row = { ("%s %s • %d★"):format(live and "🟢" or "⚪", tostring(b.name or b.id), st), b.id }
+                    table.insert(live and open or closed, row)
                     if live then liveN += 1 end
                 end
             end
         end)
-        -- เปิดอยู่ขึ้นก่อน
-        local order = {}
-        for i = 1, #names do order[i] = i end
-        table.sort(order, function(a, b)
-            local la, lb = names[a]:sub(1, 4) == "🟢", names[b]:sub(1, 4) == "🟢"
-            if la ~= lb then return la end
-            return a < b
-        end)
-        local n2, i2 = {}, {}
-        for _, i in ipairs(order) do table.insert(n2, names[i]); table.insert(i2, ids[i]) end
+        for _, r in ipairs(open) do table.insert(names, r[1]); table.insert(ids, r[2]) end
+        table.insert(names, "🟢 ตู้ปกติ (Standard)" .. featured); table.insert(ids, false)
+        for _, r in ipairs(closed) do table.insert(names, r[1]); table.insert(ids, r[2]) end
+        return names, ids, liveN
+    end
+    local bannerNames, bannerIds = scanBanners()
+    local stdIdx = 1
+    for i, id in ipairs(bannerIds) do if id == false then stdIdx = i end end
+    local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกแท็บตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้)", bannerNames, stdIdx, function(v)
+        local id = bannerIds[indexIn(bannerNames, v)] or nil
+        cfg.sumBanner = id
+        cfg.sumPick = id
+    end)
+    toggle(sSu, "APLSumLock", "🔒 ล็อกตู้: สุ่มเฉพาะตู้ที่เลือก", "เปิด = สุ่มแต่ตู้ในช่องด้านบน ระบบตัวเป้าหมาย / ไก่ตันจะไม่เปลี่ยนตู้ให้ • ตู้ปิดอยู่ = รอ", false, function(v) cfg.sumLock = v end)
+    local function refreshBanners(quiet)
+        local n2, i2, liveN = scanBanners()
         bannerNames, bannerIds = n2, i2
         local keep = cfg.sumPick or false
         pcall(function() bannerDD:SetValues(n2) end)
