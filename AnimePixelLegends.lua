@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.1 • 17/12"
+local VERSION = "v9.2 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1763,7 +1763,10 @@ local function ktApply(first)
         end
     end
     cfg.crestPlan = kt.crest == true
-    if kt.hero then cfg.teamTargets = true end
+    -- ตัวหลัก (Asura_X78) ใช้ทีมแรงสุดของมันเอง ไม่บังคับตัวเป้าหมาย / คู่ Asta-Yuno (พวกนั้นไว้ปั้นไอดีรอง)
+    if SHARE.isMain() then
+        if cfg.teamTargets then cfg.teamTargets = false; setToggle("APLTeamTargets", false) end
+    elseif kt.hero then cfg.teamTargets = true end
     -- ไก่ตันสุ่มตัวละคร = สุ่มเฉพาะตัวเป้าหมาย (ตอนตู้ของมันเปิด / มันเป็นตัวเด่นตู้ปกติ) ไม่สุ่มมั่ว
     if kt.summon and not optVal("APLSumTarget") then cfg.sumTarget = true; setToggle("APLSumTarget", true) end
     for _, k in ipairs(KT_ORDER) do
