@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.10 • 17/12"
+local VERSION = "v9.11 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -90,7 +90,7 @@ local cfg = {
     storyLoop = false,
     storyDiff = 1, storyChapter = 1, storyIndex = 1,
     storyMode = "เล่นด่านที่เลือกซ้ำ",
-    storyGap = 3, storyMax = 0, storyStopLose = false,
+    storyGap = 1, storyMax = 0, storyStopLose = false,
     -- Raid
     raidLoop = false, raidBoss = nil, raidDiff = 1, raidGap = 1, raidMax = 0,
     raidAutoDiff = false, raidPowerPct = 100, raidCycle = false, raidRotate = 0, raidLoseLimit = 3, raidBackDelay = 0.3,
@@ -116,8 +116,8 @@ local cfg = {
     petLoop = false, petBeast = false, petSell = false,
     guildLoop = false,
     shopLoop = false, shopBuy = {},
-    gearStack = false, gearGoldFirst = false, gearLockTop = true, gearEatA = true, smithCraft = false, reforgeLoop = false, oreKeep = 1000, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" }, { "sawtooth", "crimsonhound" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
-    extraEvery = 60,
+    gearStack = false, gearGoldFirst = false, gearLockTop = true, gearEatA = true, smithCraft = false, reforgeLoop = false, oreKeep = 1000, teamPairs = { { "antimagic", "windspirit" } }, targetPairs = { { "flamemask", "tempest" }, { "sawtooth", "crimsonhound" } }, teamTargets = false, salvageLoop = false, salvageCommon = true, salvageEpic = true, salvageGoldSurplus = true, salvageBelow = 4, salvageKeepA = true, petBest = false, guildBoss = false,
+    extraEvery = 15,
     -- อื่นๆ
     antiAfk = false,
 }
@@ -541,11 +541,17 @@ pcall(function()
             lock("พัก", cfg.elemGap)
             -- Boss Rush แพ้ (ไม่ได้ clear) = เกมไม่ติดคูลดาวน์ -> ลูปจะลงซ้ำแพ้วนไม่จบ
             --   แพ้ครั้งเดียว: ออกทันที (Rush "leave" = ปุ่มกากบาท) แล้วไม่ลงอีก 1 ชม.
-            if kind == "rushend" and type(p) == "table" and p.result ~= "clear" then
-                stat.rushLostAt = os.clock()
-                stat.rush = ("แพ้ Boss Rush (ผ่าน %s บอส) -> ออก ไม่ลงอีก 60 นาที"):format(tostring(p.reached or "?"))
+            if kind == "rushend" and type(p) == "table" then
+                if p.result ~= "clear" then
+                    stat.rushLostAt = os.clock()
+                    stat.rush = ("แพ้ Boss Rush (ผ่าน %s บอส) -> ออก ไม่ลงอีก 60 นาที"):format(tostring(p.reached or "?"))
+                else
+                    stat.rush = "Boss Rush ผ่านครบ -> ออกทันที (คูลดาวน์ 1 ชม.)"
+                end
                 log(stat.rush)
-                task.delay(1.5, function()
+                lock("พัก", 1)
+                -- ชนะหรือแพ้ ออกทันที ไม่ต้องรอหน้าผลนับถอยหลัง -> ไปโหมดอื่นต่อเลย
+                task.delay(0.5, function()
                     invoke("Rush", "leave")
                     pcall(function()
                         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -611,10 +617,10 @@ task.spawn(function()
                 end
             end
             if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
-            if cfg.raidLoop and not raidResting() and tryEvery("raid", 2) then if startRaid() then return end end
-            if cfg.storyLoop and tryEvery("story", math.max(3, cfg.storyGap)) then startStory() end
+            if cfg.raidLoop and not raidResting() and tryEvery("raid", 1) then if startRaid() then return end end
+            if cfg.storyLoop and tryEvery("story", math.max(1, cfg.storyGap)) then startStory() end
         end)
-        task.wait(cfg.raidLoop and 0.25 or 1)
+        task.wait(0.25)
     end
 end)
 
@@ -2614,15 +2620,29 @@ function X.gearStack()
             table.insert(byType[g.t], { id = gid, s = q(g) * 100 + (tonumber(g.l) or 0) * 3 })
         end
     end
-    local mains = {}
-    for _, list in pairs(byType) do
-        table.sort(list, function(a, b) return a.s > b.s end)
-        -- ชิ้นหลัก = ชิ้นดีสุดของชนิดนั้น + ชิ้น S/X อื่นๆ (เท่าจำนวนตัวในทีม) • ชิ้น A ที่ไม่ใช่ชิ้นดีสุด = เอาไปเป็นวัตถุดิบตีบวก
-        for i = 1, math.min(per, #list) do
-            local g = d.gear[list[i].id]
-            if i == 1 or not cfg.gearEatA or (g and q(g) >= 0.9) then table.insert(mains, list[i]) end
+    local mains, inMain = {}, {}
+    -- ชิ้นที่ทีมใส่อยู่ (ทองขึ้นไป) = ชิ้นหลักเสมอ -> ตีให้ถึง +10 ก่อน
+    for _, key in ipairs(d.team or {}) do
+        for _, gid in ipairs(d.equip and d.equip[key] or {}) do
+            local g = gid ~= "" and d.gear[gid]
+            if g and (tonumber(g.r) or 0) >= 4 and not inMain[gid] then
+                inMain[gid] = true
+                table.insert(mains, { id = gid, s = 1000 + q(g) * 100 })
+            end
         end
     end
+    for _, list in pairs(byType) do
+        table.sort(list, function(a, b) return a.s > b.s end)
+        -- + ชิ้นดีสุดของชนิดนั้น + ชิ้น S/X อื่นๆ • ชิ้น A ที่เหลือ = วัตถุดิบตีบวก
+        for i = 1, math.min(per, #list) do
+            local g = d.gear[list[i].id]
+            if (i == 1 or not cfg.gearEatA or (g and q(g) >= 0.9)) and not inMain[list[i].id] then
+                inMain[list[i].id] = true
+                table.insert(mains, list[i])
+            end
+        end
+    end
+    X.gearMains = inMain
     table.sort(mains, function(a, b) return a.s > b.s end)
     local ups, eats = 0, 0
     local cap = (Meta and Meta.GearMaxLevel) or 5
@@ -2634,7 +2654,7 @@ function X.gearStack()
             if not g or (tonumber(g.l) or 0) >= cap then break end
             if not okOf(invoke("Gear", "upgrade", gid)) then break end
             ups += 1
-            task.wait(0.3)
+            task.wait(0.12)
         end
         for _ = 1, 5 do
             if not (alive() and cfg.gearStack) then return end
@@ -2647,12 +2667,12 @@ function X.gearStack()
                 -- วัตถุดิบ: ต่ำกว่า A (B/C/D) • เปิด "กินชิ้น A" = เกรด A ด้วย (เก็บแค่ S / X) • ไม่กินชิ้นดีกว่าชิ้นหลัก
                 local cq = q(c)
                 local lim = cfg.gearEatA and 0.9 or 0.7
-                if c and cq < lim and cq <= q(g) and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0) then pick = cid; break end
+                if c and not inMain[cid] and cq < lim and cq <= q(g) then pick = cid; break end
             end
             if not pick then break end
             if not okOf(invoke("Gear", "limit", gid, { pick })) then break end
             eats += 1
-            task.wait(0.6)
+            task.wait(0.25)
         end
     end
     stat.gearStack = ("%s ตีบวกชิ้นหลัก: ใช้แร่ %d ครั้ง • กินชิ้นซ้ำ %d ชิ้น"):format(os.date("%H:%M"), ups, eats)
@@ -2705,6 +2725,33 @@ function X.salvage()
             or (free and not keepType[g.t] and r < cfg.salvageBelow and not (cfg.salvageKeepA and q >= 0.7)
             and q < 0.999) then -- Epic ขึ้นไป: เกรด X (100%) ไม่ย่อยเด็ดขาด
             table.insert(ids, gid)
+            if #ids >= 50 then break end
+        end
+    end
+    -- ทองส่วนเกิน: เกรด A ลงไป ที่ไม่ใช่ชิ้นหลัก • เก็บไว้เท่าที่ชิ้นหลักชนิดเดียวกันยังต้องใช้ตีบวกให้ถึง +10 ที่เหลือย่อย
+    if cfg.salvageGoldSurplus and X.gearMains and #ids < 50 then
+        local need, pool = {}, {}
+        for gid in pairs(X.gearMains) do
+            local g = d.gear[gid]
+            if g then need[g.t] = (need[g.t] or 0) + math.max(0, 10 - math.max(5, tonumber(g.l) or 0)) end
+        end
+        for gid, g in pairs(d.gear) do
+            local worn = false
+            pcall(function() worn = Meta.Wearer(d, gid) and true or false end)
+            local q = 0
+            pcall(function() q = Equip.Quality(g) end)
+            if (tonumber(g.r) or 0) == 4 and q < 0.9 and not X.gearMains[gid] and not worn and not g.lk
+                and not (d.smithPending and d.smithPending.id == gid) then
+                pool[g.t] = pool[g.t] or {}
+                table.insert(pool[g.t], { id = gid, q = q })
+            end
+        end
+        for t, list in pairs(pool) do
+            table.sort(list, function(a, b) return a.q < b.q end) -- ชิ้นแย่สุดเก็บไว้เป็นวัตถุดิบก่อน
+            for i = (need[t] or 0) + 1, #list do
+                table.insert(ids, list[i].id)
+                if #ids >= 50 then break end
+            end
             if #ids >= 50 then break end
         end
     end
@@ -3586,7 +3633,7 @@ buildTab("ด่าน Story", function()
         cfg.storyLoop = v
         if v then storyTarget = nil; stat.storyRuns = 0 end
     end)
-    slider(sS2, "APLStoryGap", "พักระหว่างรอบ (วินาที)", nil, 3, 1, 30, 0, function(v) cfg.storyGap = v end)
+    slider(sS2, "APLStoryGap", "พักระหว่างรอบ (วินาที)", nil, 1, 1, 30, 0, function(v) cfg.storyGap = v end)
     input(sS2, "APLStoryMax", "หยุดเมื่อครบกี่รอบ", "0 = ไม่จำกัด", "0", true, function(v) cfg.storyMax = tonumber(v) or 0 end)
     toggle(sS2, "APLStoryStopLose", "หยุดเมื่อแพ้", nil, false, function(v) cfg.storyStopLose = v end)
     button(sS2, "เริ่มด่านที่เลือกตอนนี้ (ครั้งเดียว)", nil, function() startStory() end)
@@ -3986,7 +4033,7 @@ end)
 buildTab("ฟาร์มเสริม", function()
     extraPara = para(Tabs.extra, "สถานะฟาร์มเสริม")
     local sAll = Tabs.extra:AddSection("1. รอบการทำงาน")
-    slider(sAll, "APLExtraEvery", "ทำทุกกี่วินาที", "ใช้กับทุกอย่างในแท็บนี้", 60, 20, 900, 0, function(v) cfg.extraEvery = v end)
+    slider(sAll, "APLExtraEvery", "ทำทุกกี่วินาที", "ใช้กับทุกอย่างในแท็บนี้", 15, 10, 900, 0, function(v) cfg.extraEvery = v end)
 
     local sC = Tabs.extra:AddSection("2. Crest (ตราตัวละคร)")
     toggle(sC, "APLCrestLoop", "▶ สุ่ม Crest", "ใช้ Crest token ของเกม สุ่มจนได้ระดับที่ตั้งแล้วใส่ให้เลย ตัวที่มีระดับนั้นแล้วจะข้าม", false, function(v) cfg.crestLoop = v end)
@@ -4017,6 +4064,7 @@ buildTab("ฟาร์มเสริม", function()
 
     local sV = Tabs.extra:AddSection("7. ย่อยเกียร์ขยะ")
     toggle(sV, "APLSalvage", "▶ ย่อยเกียร์ขยะ", "ไม่ย่อยชิ้นที่ล็อก / มีคนใส่ / ชนิดเดียวกับที่ทีมใส่ (เก็บไว้ตีบวก +10)", false, function(v) cfg.salvageLoop = v end)
+    toggle(sV, "APLSalvageGoldSurplus", "ย่อยทองส่วนเกิน (เกรด A ลงไป)", "เก็บไว้เท่าที่ชิ้นหลักยังต้องใช้ตีบวกให้ถึง +10 • ชิ้นหลัก / S / X / ที่ใส่อยู่ / ล็อก ไม่ย่อย", true, function(v) cfg.salvageGoldSurplus = v end)
     toggle(sV, "APLSalvageEpic", "ย่อย Epic (สีม่วง) ทิ้งหมดทุกเกรด", "เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก • กระเป๋าจะไม่เต็ม (ทองเก็บไว้หมด)", true, function(v) cfg.salvageEpic = v end)
     toggle(sV, "APLSalvageCommon", "ย่อย Common / Rare ทิ้งหมดทุกเกรด", "ต่ำกว่า Epic ย่อยหมด แม้เกรด S / X (เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก) • Epic ขึ้นไปใช้กฎด้านล่าง", true, function(v) cfg.salvageCommon = v end)
     dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
