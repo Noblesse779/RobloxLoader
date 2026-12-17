@@ -3494,7 +3494,6 @@ do
         SHARE.write(SHARE.ui, t)
     end
     if next(UIS.vals) ~= nil then shareOut() end
-    local pending = false
     function UIS.get(id, default)
         local v = UIS.vals[id]
         if v ~= nil and type(v) == type(default) then return v end
@@ -3504,17 +3503,17 @@ do
         if not ready then return end -- ค่าตอนสร้างหน้าต่างไม่ต้องเซฟ
         if UIS.vals[id] == v then return end
         UIS.vals[id] = v
-        if not canSaveHere() or pending then return end
-        pending = true
-        task.delay(1, function()
-            pending = false
-            pcall(function()
-                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("APL")) then makefolder("APL") end
-                writefile(file, HttpService:JSONEncode(UIS.vals))
-                stat.savedAt = os.date("%H:%M:%S")
-            end)
-            shareOut()
+        if not canSaveHere() then return end
+        local ok, err = pcall(function()
+            if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("APL")) then makefolder("APL") end
+            writefile(file, HttpService:JSONEncode(UIS.vals))
         end)
+        if ok then
+            stat.savedAt = os.date("%H:%M:%S")
+            shareOut()
+        else
+            log("บันทึกปุ่มไม่ได้: " .. tostring(err))
+        end
     end
 end
 local function toggle(sec, id, title, desc, default, fn)
