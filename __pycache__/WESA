@@ -1902,7 +1902,12 @@ local function ktApply(first)
     end
     -- Raid เฉพาะตอนฟาร์ม (ไม่งั้น Raid จะแย่งคิว Story ตลอด)
     ktState.raidReady = false
-    if kt.raidPlan then pcall(ktRaidPlan) end
+    if kt.raidPlan then
+        local ok, err = pcall(ktRaidPlan)
+        if not ok then ktState.raid = "ตรวจแผนเรดไม่ได้: " .. tostring(err) end
+    else
+        ktState.raid = "แผนเรดปิดอยู่"
+    end
     -- ไก่ตันคุม Raid ทุกรอบ (ไม่ใช่แค่ครั้งแรก): ลงเฉพาะตอน (ช่วงฟาร์ม + เปิดลง Raid ตอนฟาร์ม) หรือ (แผน Raid เตรียมตัวครบ)
     --   กันค่าเก่าที่บันทึกไว้ในเครื่อง (เช่นสมัยแชร์ค่า Raid จากตัวหลัก) พาไปลง Raid ระดับโหดตอนยังไม่พร้อม
     -- ล่าเหรียญปลุกพลัง: ตัวเป้าหมาย / คู่ Team-Up ต้องใช้เหรียญจากบอส Raid (เช่น Asta/Yuno = TWIN DEVILS)
@@ -2018,7 +2023,13 @@ end
 task.spawn(function()
     while alive() do
         if kt.on then
-            pcall(ktApply, false)
+            local ok, err = pcall(ktApply, false)
+            if not ok and ktState.lastPlanError ~= tostring(err) then
+                ktState.lastPlanError = tostring(err)
+                log("ไก่ตันหยุดก่อนจัดคิว: " .. tostring(err))
+            elseif ok then
+                ktState.lastPlanError = nil
+            end
             local b = busyWhere()
             if not ktState.pushing then
                 local r = (ktState.raidReady or ktState.medalBoss) and ("Raid: " .. tostring(stat.raid or "รอคิว")) or tostring(ktState.raid or "")
