@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.12 • 17/12"
+local VERSION = "v9.13 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -335,13 +335,15 @@ local function startRaid()
         task.wait(0.3)
     end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
+    -- ยังค้างหน้าผล Story (ถือว่ายังอยู่ใน Story) -> เซิร์ฟไม่ให้สร้างห้อง Raid แล้วสคริปต์ไปเริ่ม Story ต่อ = ไม่ได้ลง Raid เลย
+    if check(StoryUI, "InStory") then invoke("Story", "leave"); task.wait(0.6) end
     local diff = raidPickDiff()
     local r, err = invoke("Raid", "create", diff, boss)
     if not okOf(r) then
         -- มีห้องอยู่แล้ว ลองเริ่มเลย
         local r2, err2 = invoke("Raid", "start")
         stat.raid = ("สร้างห้อง: %s • เริ่ม: %s"):format(msgOf(r, err), msgOf(r2, err2))
-        if okOf(r2) then lock("Raid", 8) end
+        if okOf(r2) then lock("Raid", 8) elseif os.clock() - (stat.raidLogAt or -1e9) > 60 then stat.raidLogAt = os.clock(); log("Raid เริ่มไม่ได้: " .. stat.raid) end
         return okOf(r2)
     end
     task.wait(0.4)
@@ -1240,10 +1242,15 @@ local function doBestGear()
     if #team == 0 then return 0 end
     -- ตัวที่แรงสุดในทีมได้ของดีสุดก่อน
     -- ตัวเป้าหมายได้เลือกเกียร์ก่อน (ทองที่ตีบวกแล้ว) แล้วค่อยตัวที่แรงสุด
+    -- เรียงด้วยพลัง "ตัวเปล่า" (ไม่นับเกียร์): ถ้านับเกียร์ ตัวที่เพิ่งได้เกียร์จะกลายเป็นตัวแรงสุด -> รอบหน้าแย่งเกียร์กลับ = สลับไปมาไม่จบ
+    local bare = table.clone(d); bare.equip = {}
+    local bp = {}
+    for _, k in ipairs(team) do bp[k] = powerOf(bare, k) end
     table.sort(team, function(a, b)
         local ta, tb = cfg.teamTargets and cfg.sumTargets[a] and 1 or 0, cfg.teamTargets and cfg.sumTargets[b] and 1 or 0
         if ta ~= tb then return ta > tb end
-        return powerOf(d, a) > powerOf(d, b)
+        if bp[a] ~= bp[b] then return bp[a] > bp[b] end
+        return tostring(a) < tostring(b)
     end)
     -- ของทั้งหมดที่ใช้ได้ เรียงดีสุดก่อน
     local pool = {}
@@ -1290,6 +1297,9 @@ local function doBestGear()
                     local p = simPower(key, list)
                     -- ทองที่ตีบวกแล้ว / Mythic ขึ้นไป ชนะสีม่วงเสมอ (ระหว่างกันเองวัดด้วยพลังจริง)
                     if cfg.gearGoldFirst and (it.gold or it.top) then p += 1e12 end
+                    -- ชิ้นที่ใส่อยู่แล้วได้แต้มต่อ 3%: เปลี่ยนเฉพาะตอนชิ้นใหม่ดีกว่าชัดเจน (กันสลับไปมาเพราะต่างกันนิดเดียว)
+                    local cur = d.equip and d.equip[key] and d.equip[key][slot]
+                    if cur == it.id then p += math.abs(p) * 0.03 end
                     if p > bestP then best, bestP = it, p end
                     n += 1
                     if n % 30 == 0 then task.wait() end
@@ -1999,8 +2009,10 @@ task.spawn(function()
         if kt.on then
             pcall(ktApply, false)
             local b = busyWhere()
-            if b and b ~= "Story" then ktState.doing = "กำลังเล่น " .. b end
-            if not b and not cfg.storyLoop then ktState.doing = "รอ / จัดการตัวละคร" end
+            if not ktState.pushing then
+                local r = (ktState.raidReady or ktState.medalBoss) and ("Raid: " .. tostring(stat.raid or "รอคิว")) or tostring(ktState.raid or "")
+                ktState.doing = (b and ("กำลังเล่น " .. b) or "ว่าง") .. " • " .. r
+            end
         end
         task.wait(5)
     end
@@ -2216,9 +2228,9 @@ task.spawn(function()
                 S.rush.Text = (tonumber(left) or 0) > 0 and ("คูลดาวน์ %d นาที"):format(math.ceil(left / 60)) or "พร้อมเล่น"
             end)
             T.rolls.Text = fmt(stat.rolls)
-            S.rolls.Text = "บอสลับ " .. ("%d/%d"):format(stat.secretFought, stat.secretSeen)
+            S.rolls.Text = "บอสลับ " .. tostring(stat.secretFought or 0) .. "/" .. tostring(stat.secretSeen or 0)
             T.gear.Text = fmt(gear)
-            S.gear.Text = ""
+            S.gear.Text = stat.eatsTotal and ("กินชิ้นซ้ำ " .. stat.eatsTotal) or ""
             T.claims.Text = fmt(stat.claims)
             S.claims.Text = ""
             local okC, dd, n = pcall(Story.Continue, d)
@@ -2705,7 +2717,8 @@ function X.gearStack()
             task.wait(0.25)
         end
     end
-    stat.gearStack = ("%s ตีบวกชิ้นหลัก: ใช้แร่ %d ครั้ง • กินชิ้นซ้ำ %d ชิ้น"):format(os.date("%H:%M"), ups, eats)
+    stat.eatsTotal = (stat.eatsTotal or 0) + eats
+    stat.gearStack = ("%s ตีบวกชิ้นหลัก: อัป %d ครั้ง • กินชิ้นซ้ำ %d ชิ้น"):format(os.date("%H:%M"), ups, eats)
     if ups + eats > 0 then log(stat.gearStack) end
 end
 -- ขายสัตว์เลี้ยง (ดั้ม 14/12): Func("Pet"):InvokeServer("sellmany", {ไอดี...})  ระดับ Pets.Defs[k].rarity: 1 Rare, 2 Epic, 3 Legendary, 4 Mythic ...
@@ -3014,10 +3027,10 @@ end)
 task.spawn(function()
     local nextRun = {}
     local jobs = {
-        { "smithCraft", function() X.smithCraft() end }, { "reforgeLoop", function() X.reforge() end },
-        { "gearLockTop", function() X.gearLock() end }, { "gearStack", function() X.gearStack() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
+        { "gearLockTop", function() X.gearLock() end }, { "gearStack", function() X.gearStack() end }, { "salvageLoop", function() X.salvage() end },
+        { "smithCraft", function() X.smithCraft() end }, { "reforgeLoop", function() X.reforge() end }, { "crestLoop", doCrest }, { "petSell", function() X.petSell() end }, { "petLoop", doPets },
         { "guildLoop", doGuild }, { "shopLoop", doShop },
-        { "salvageLoop", function() X.salvage() end }, { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
+        { "petBest", function() X.pets() end }, { "guildBoss", function() X.guildBoss() end },
     }
     while alive() do
         for _, j in ipairs(jobs) do
