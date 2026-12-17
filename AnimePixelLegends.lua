@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.9 • 17/12"
+local VERSION = "v9.10 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1739,7 +1739,7 @@ local function ktRaidPlan()
     local now = os.clock()
     if (stat.raidGaveUpAt or 0) > 0 and now - stat.raidGaveUpAt < 1800 then
         -- แพ้ Raid ระดับต่ำสุดแล้ว -> เลิก Raid ไปเล่น Story (ด่านที่ผ่านได้) 30 นาที แล้วกลับมาลองตามพลังใหม่
-        ktState.raid = ("แพ้ Raid ระดับต่ำสุด 3 รอบ -> เล่น Story อีก %d นาที แล้วลอง Raid ใหม่"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
+        ktState.raid = ("แพ้ Raid ระดับต่ำสุดติดกัน -> เล่น Story หาของอีก %d นาที แล้วลอง Raid ใหม่"):format(math.ceil((1800 - (now - stat.raidGaveUpAt)) / 60))
         ktState.infinite = false
         ktState.raidStage = nil
         if optVal("APLRaidLoop") then setToggle("APLRaidLoop", false) end
@@ -1748,7 +1748,7 @@ local function ktRaidPlan()
     ktState.infinite = false
     if targetsDone and gearDone then
         ktState.raid = ktState.raidStage == "power" and "ลง Raid ตามพลังทีม วนบอสทุกตัว (แพ้ติด 3 -> กลับระดับต่ำสุด)"
-            or "ลง Raid ระดับต่ำสุด วนบอสทุกตัว (ชนะติด 3 -> ตามพลัง • แพ้ติด 3 -> ไป Story 30 นาที)"
+            or "ลง Raid ระดับต่ำสุด วนบอสทุกตัว (ชนะติด 3 -> ตามพลัง • แพ้ติด 2 -> ไป Story 30 นาที)"
         cfg.raidAutoDiff = true; cfg.raidLoseLimit = 3
         if optVal("APLRaidLoseLimit") ~= 3 then setToggle("APLRaidLoseLimit", 3) end
         if not optVal("APLRaidAutoDiff") then setToggle("APLRaidAutoDiff", true) end
@@ -1893,18 +1893,21 @@ local function ktApply(first)
             cfg.raidBoss = ktState.medalBoss
             if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
         elseif raidWant then
+            -- ค่าเก่าที่บันทึกไว้ (สลับ Raid / จำกัดรอบ) ทำให้ Raid หยุดเอง -> ปิดตอนไก่ตันพาลง
+            if (cfg.raidRotate or 0) > 0 then cfg.raidRotate = 0; setToggle("APLRaidRotate", 0) end
+            if (cfg.raidMax or 0) > 0 then cfg.raidMax = 0; pcall(function() setToggle("APLRaidMax", "0") end) end
             -- เริ่มที่ระดับต่ำสุดเสมอ ชนะติดกัน 3 รอบ = ไหว -> เปลี่ยนเป็นเลือกระดับตามพลัง
             if ktState.raidStage ~= "power" and (stat.raidWinStreak or 0) >= 3 then
                 ktState.raidStage = "power"
                 log("ไก่ตัน: ชนะ Raid ระดับต่ำสุดติดกัน 3 รอบ -> เปลี่ยนเป็นเลือกระดับตามพลังทีม")
             end
             if ktState.raidStage ~= "power" then
-                -- ระดับต่ำสุด วนบอสทุกตัว (3 ตัว) แพ้ติด 3 รอบ = เลิกไป Story
+                -- ระดับต่ำสุด วนบอสทุกตัว (3 ตัว) แพ้ติด 2 รอบ = เลิกไป Story หาของ
                 if optVal("APLRaidAutoDiff") then cfg.raidAutoDiff = false; setToggle("APLRaidAutoDiff", false) end
                 cfg.raidDiff = 1
                 pcall(function() if optVal("APLRaidDiff") ~= Raid.Diffs[1].name then setToggle("APLRaidDiff", Raid.Diffs[1].name) end end)
                 if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
-                if (cfg.raidLoseLimit or 0) ~= 3 then cfg.raidLoseLimit = 3; setToggle("APLRaidLoseLimit", 3) end
+                if (cfg.raidLoseLimit or 0) ~= 2 then cfg.raidLoseLimit = 2; setToggle("APLRaidLoseLimit", 2) end
             else
                 -- ของครบแล้ว: วนบอสทุกตัวสลับไปมา เลือกระดับตามพลังทีม แพ้ติด 3 รอบ -> ลดไประดับต่ำสุด
                 if not optVal("APLRaidCycle") then cfg.raidCycle = true; setToggle("APLRaidCycle", true) end
@@ -4198,7 +4201,7 @@ task.spawn(function()
             tostring(stat.gearStack or "-") .. "\nตีเหล็ก: " .. tostring(stat.smith or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
                 .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
             stat.secret, stat.secretSeen, stat.secretFought))
-        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid) or "")):format(
+        setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid .. "\nRaid ล่าสุด: " .. tostring(stat.raid):gsub("%%", "%%%%")) or "")):format(
             kt.on and "🟢 ทำงาน" or "⚪ ปิดอยู่", kt.on and fmtTime(os.clock() - ktState.start) or "-", ktState.doing,
             ktState.wins, ktState.loses, ktState.pushed, ktState.loseStreak, kt.loseLimit,
             farming() and ("\n🔁 ฟาร์มอยู่ อีก %d นาที"):format(math.ceil((ktState.farmUntil - os.clock()) / 60)) or "",
