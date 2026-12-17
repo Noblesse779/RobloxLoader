@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.5 • 17/12"
+local VERSION = "v9.6 • 17/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -104,7 +104,7 @@ local cfg = {
     wbLoop = false, wbEvery = 300,
     -- สุ่ม
     sumLoop = false, sumBanner = nil, sumCount = 10, sumKeep = 0, sumMax = 0, sumGap = 1, sumBg = true,
-    sumAuto = true, sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
+    sumAuto = true, sumLock = false, sumPick = nil, sumTarget = false, sumTargets = { flamemask = true, tempest = true, watergod = true, braid = true, sawtooth = true, crimsonhound = true }, -- watergod = Water Goddess / Goddess of the Sacred Flood (goddess = Silver Princess)
     tapReveal = false, tapGap = 0.3,
     -- รางวัล
     claimLoop = false, claimEvery = 90,
@@ -897,7 +897,20 @@ task.spawn(function()
         if cfg.sumLoop then
             pcall(function()
                 local d = data()
-                if cfg.sumTarget and d then
+                -- ล็อกตู้: สุ่มเฉพาะตู้ที่เลือกในช่อง "แบนเนอร์ (ตู้)" ไม่ให้ระบบตัวเป้าหมาย / ไก่ตันเปลี่ยนตู้
+                if cfg.sumLock and d then
+                    local pick = cfg.sumPick or nil
+                    if pick then
+                        local live = false
+                        pcall(function()
+                            for _, b in ipairs(Defs.Banners or {}) do
+                                if b.id == pick then live = Defs.BannerLive(b, serverNow()) == true end
+                            end
+                        end)
+                        if not live then stat.summon = "ตู้ที่เลือกปิดอยู่ -> รอ (เปลี่ยนตู้ หรือปิด ล็อกตู้)"; stopGameAuto("ตู้ปิด"); return end
+                    end
+                    if (cfg.sumBanner or false) ~= (pick or false) then cfg.sumBanner = pick; stopGameAuto("เปลี่ยนตู้") end
+                elseif cfg.sumTarget and d then
                     -- สุ่มตัวเป้าหมาย = ครั้งละ 50 เสมอ
                     if cfg.sumCount ~= 50 then cfg.sumCount = 50; setToggle("APLSumCount", "50") end
                     local want, why = SUMT.pick(d)
@@ -3771,8 +3784,11 @@ buildTab("สุ่ม", function()
     -- แบนเนอร์: สร้างรายการทีหลัง (กันหน้าแท็บค้างตอนอ่านข้อมูลแบนเนอร์)
     local bannerNames, bannerIds = { "แบนเนอร์ปกติ (Standard)" }, { false }
     local bannerDD = dropdown(sSu, "APLBanner", "แบนเนอร์ (ตู้)", "ทุกตู้ในเกม • 🟢 = เปิดอยู่ตอนนี้ / ⚪ = ปิด (สุ่มไม่ได้) • รีเฟรชเองทุก 5 นาที", bannerNames, 1, function(v)
-        cfg.sumBanner = bannerIds[indexIn(bannerNames, v)] or nil
+        local id = bannerIds[indexIn(bannerNames, v)] or nil
+        cfg.sumBanner = id
+        cfg.sumPick = id
     end)
+    toggle(sSu, "APLSumLock", "🔒 ล็อกตู้: สุ่มเฉพาะตู้ที่เลือก", "เปิด = สุ่มแต่ตู้ในช่องด้านบน ระบบตัวเป้าหมาย / ไก่ตันจะไม่เปลี่ยนตู้ให้ • ตู้ปิดอยู่ = รอ", false, function(v) cfg.sumLock = v end)
     -- รายชื่อตู้: ทุกตู้ใน Defs.Banners + สถานะเปิด/ปิด + ตัวเด่นของตู้ (ตู้ใหม่ที่เพิ่งเปิดหลังรันสคริปต์ก็ขึ้น)
     local function charName(k) return tostring(Defs and Defs.Chars and Defs.Chars[k] and Defs.Chars[k].name or k) end
     local function refreshBanners(quiet)
@@ -3805,7 +3821,7 @@ buildTab("สุ่ม", function()
         local n2, i2 = {}, {}
         for _, i in ipairs(order) do table.insert(n2, names[i]); table.insert(i2, ids[i]) end
         bannerNames, bannerIds = n2, i2
-        local keep = cfg.sumBanner or false
+        local keep = cfg.sumPick or false
         pcall(function() bannerDD:SetValues(n2) end)
         for i, id in ipairs(i2) do
             if id == keep then pcall(function() bannerDD:SetValue(n2[i]) end); break end
