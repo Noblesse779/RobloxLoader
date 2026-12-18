@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.22 • 18/12"
+local VERSION = "v9.23 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1401,7 +1401,7 @@ local function doGearBreak()
                     local cq = 0
                     pcall(function() cq = Equip.Quality(c) end)
                     -- เกรด A = Quality >= 0.7 (Equip.Grades)  ->  "ต่ำกว่า A" คือ B / C / D
-                    local okA = not cfg.gearBreakBelowA or cq < (cfg.gearEatA and 0.9 or 0.7)
+                    local okA = cq < 0.7 -- ชิ้น A ขึ้นไปเป็นชิ้นหลักตีบวกของมันเอง ห้ามกิน
                     local okWorse = not cfg.gearBreakSafe or (cq < q and (tonumber(c.l) or 0) <= (tonumber(g.l) or 0))
                     if c and okA and okWorse and cq < 0.999 then pick = cid; break end -- เกรด X ไม่เอาไปกินเด็ดขาด
                 end
@@ -2710,7 +2710,6 @@ function X.gearStack()
     if not (d and type(d.gear) == "table" and Meta and Meta.BreakDupes and Meta.BreakStep) then stat.gearStack = "ยังไม่ได้ข้อมูลเกียร์"; return end
     local function q(g) local v = 0; pcall(function() v = Equip.Quality(g) end); return tonumber(v) or 0 end
     -- แต่ละชนิดเอาชิ้นดีสุดได้หลายชิ้น (เท่าจำนวนตัวในทีม) ทุกตัวในทีมจะได้ใส่ทองที่ตีบวกแล้ว
-    local per = math.max(1, #(d.team or {}))
     local byType = {}
     for gid, g in pairs(d.gear) do
         if type(g) == "table" and (tonumber(g.r) or 0) >= 4 and q(g) >= 0.7 then
@@ -2729,15 +2728,10 @@ function X.gearStack()
             end
         end
     end
+    -- ทุกชิ้นเกรด A ขึ้นไป (A / S / X) = ชิ้นหลัก: +1..+5 ด้วยเพชรก่อน แล้วกินชิ้นซ้ำต่ำกว่า A (B/C/D) ชนิดเดียวกันขึ้น +10
     for _, list in pairs(byType) do
-        table.sort(list, function(a, b) return a.s > b.s end)
-        -- + ชิ้นดีสุดของชนิดนั้น + ชิ้น S/X อื่นๆ • ชิ้น A ที่เหลือ = วัตถุดิบตีบวก
-        for i = 1, math.min(per, #list) do
-            local g = d.gear[list[i].id]
-            if (i == 1 or not cfg.gearEatA or (g and q(g) >= 0.9)) and not inMain[list[i].id] then
-                inMain[list[i].id] = true
-                table.insert(mains, list[i])
-            end
+        for _, it in ipairs(list) do
+            if not inMain[it.id] then inMain[it.id] = true; table.insert(mains, it) end
         end
     end
     X.gearMains = inMain
@@ -2764,8 +2758,7 @@ function X.gearStack()
                 local c = d.gear[cid]
                 -- วัตถุดิบ: ต่ำกว่า A (B/C/D) • เปิด "กินชิ้น A" = เกรด A ด้วย (เก็บแค่ S / X) • ไม่กินชิ้นดีกว่าชิ้นหลัก
                 local cq = q(c)
-                local lim = cfg.gearEatA and 0.9 or 0.7
-                if c and not inMain[cid] and cq < lim and cq <= q(g) then pick = cid; break end
+                if c and not inMain[cid] and cq < 0.7 and cq <= q(g) then pick = cid; break end
             end
             if not pick then break end
             if not okOf(invoke("Gear", "limit", gid, { pick })) then break end
@@ -4128,12 +4121,11 @@ buildTab("ตัวละคร", function()
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
-    toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
+    toggle(sG, "APLGearStack", "▶ ตีบวกทุกชิ้นเกรด A ขึ้นไป", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ทุกชิ้น A/S/X +1..+5 ด้วยเพชร แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
     toggle(sG, "APLSmithCraft", "▶ คราฟต์เกียร์ทองจากเศษแผนที่", "เศษแผนที่ครบ 150 -> คราฟต์ชิ้นทองของแผนที่นั้น (ชิ้นที่มีน้อยสุดก่อน) • เฉพาะแผนที่ที่ผ่านแล้ว", false, function(v) cfg.smithCraft = v end)
     toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองด้วยแร่ (หา S + ทำชิ้น A)", "ชิ้นที่ใส่อยู่: สุ่ม % ใหม่จนถึง 90% (S) • ชนิดที่ไม่มีชิ้น A เลย: Reforge ชิ้นดีสุดจนได้ A ไว้เป็นชิ้นหลักตีบวก • ได้ดีกว่าถึงเปลี่ยน • ทอง 50 แร่ / ครั้ง • เก็บแร่ไว้ตามที่ตั้ง", false, function(v) cfg.reforgeLoop = v end)
     input(sG, "APLOreKeep", "เก็บแร่ไว้อย่างน้อย", "แร่เหลือเท่านี้แล้วหยุด Reforge", "1000", true, function(v) cfg.oreKeep = tonumber(v) or 1000 end)
     toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", true, function(v) cfg.gearLockTop = v end)
-    toggle(sG, "APLGearEatA", "ใช้ชิ้นทองเกรด A เป็นวัตถุดิบตีบวกด้วย", "เก็บแค่ S / X • ชิ้น A เอาไปตีบวกชิ้นดีสุดของชนิดเดียวกันให้ถึง +10 (ไม่ตีบวกชิ้น A แยก)", true, function(v) cfg.gearEatA = v end)
     toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว / สีรุ้ง ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
     toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
