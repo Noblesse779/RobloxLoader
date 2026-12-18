@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.16 • 17/12"
+local VERSION = "v9.17 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1678,6 +1678,7 @@ function ktSave()
     pcall(function()
         if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
         writefile(KT_FILE, HttpService:JSONEncode(kt))
+        stat.savedAt = os.date("%H:%M:%S")
     end)
     if SHARE.isMain() then SHARE.write(SHARE.kt, kt) end
 end
@@ -4212,6 +4213,35 @@ buildTab("เทรด", function()
     toggle(sR, "APLTradeAutoAccept", "▶ รับเทรดจากตัวรอง", "กดรับคำขอ + กดพร้อมให้เอง เฉพาะตอนเราไม่ได้ใส่ของ (ไม่มีทางเสียของ) • ไม่ใส่ชื่อ = รับทุกคน", false, function(v) TR.autoAccept = v end)
 end)
 buildTab("ตั้งค่า", function()
+    local sR = Tabs.misc:AddSection("0. บันทึก / รีเซ็ตปุ่ม")
+    local savePara = para(Tabs.misc, "การบันทึก")
+    pcall(function() savePara:SetDesc("เปิด/ปิดปุ่มไหน หรือเปลี่ยนค่าอะไร = บันทึกให้อัตโนมัติทันที (แยกไฟล์ตามไอดี ตัวหลักส่งค่าให้ไอดีรอง)") end)
+    task.spawn(function()
+        while alive() do
+            pcall(function() savePara:SetDesc(("บันทึกอัตโนมัติทุกครั้งที่กดปุ่ม/เปลี่ยนค่า • บันทึกล่าสุด: %s%s"):format(tostring(stat.savedAt or "ยังไม่มีการเปลี่ยน"),
+                canSaveHere() and "" or " • ⚠ ตัวรันนี้บันทึกไฟล์ไม่ได้")) end)
+            task.wait(2)
+        end
+    end)
+    local resetAsk = 0
+    button(sR, "🔄 รีเซ็ตปุ่มทั้งหมด (ปิดทุกปุ่ม)", "กด 2 ครั้งภายใน 5 วิ • ปิดไก่ตัน + ปิดสวิตช์ทุกแท็บ แล้วบันทึก • ค่าตัวเลข / ข้อความ (webhook, โค้ด) ไม่ถูกล้าง", function()
+        if os.clock() - resetAsk > 5 then
+            resetAsk = os.clock()
+            pcall(function() Fluent:Notify({ Title = "รีเซ็ตปุ่มทั้งหมด?", Content = "กดอีกครั้งภายใน 5 วิ เพื่อยืนยัน", Duration = 5 }) end)
+            return
+        end
+        resetAsk = 0
+        if kt.on then setToggle("APLKaitun", false) end
+        local n = 0
+        for id, o in pairs(env.APLFluent.Options or {}) do
+            local ok, v = pcall(function() return o.Value end)
+            if ok and v == true then setToggle(id, false); n += 1 end
+        end
+        for k, v in pairs(kt) do if type(v) == "boolean" and k ~= "hud" then kt[k] = false end end
+        ktSave()
+        log(("รีเซ็ตแล้ว: ปิด %d ปุ่ม"):format(n))
+        pcall(function() Fluent:Notify({ Title = "รีเซ็ตแล้ว", Content = ("ปิด %d ปุ่ม และบันทึกแล้ว"):format(n), Duration = 6 }) end)
+    end)
     local sM = Tabs.misc:AddSection("1. เซิร์ฟเวอร์ / กันหลุด")
     toggle(sM, "APLAfk", "▶ กันหลุด AFK", "เกมจะย้ายเซิร์ฟเองถ้าไม่ขยับ ~18 นาที", false, function(v) cfg.antiAfk = v end)
     button(sM, "เข้าเซิร์ฟใหม่ (Rejoin)", nil, function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
