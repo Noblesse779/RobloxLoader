@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.18 • 18/12"
+local VERSION = "v9.19 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -379,13 +379,14 @@ end
 task.spawn(function()
     local win, last = nil, 0
     while alive() do
-        if cfg.rushFast then
+        -- กดให้เสมอเมื่อสคริปต์เล่น Boss Rush อยู่ (ไม่ต้องรอปุ่ม "ชนะแล้วไปบอสต่อไปทันที" ที่โดนรีเซ็ตเป็นปิด)
+        if cfg.rushFast or cfg.rushLoop then
             pcall(function()
                 if not (win and win.Parent) then
                     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
                     win = pg and pg:FindFirstChild("RushChoice", true)
                 end
-                if win and win.Visible and os.clock() - last > 2 then
+                if win and win.Visible and os.clock() - last > 1 then
                     last = os.clock()
                     local r, err = invoke("Rush", "continue")
                     if okOf(r) then stat.rushCont = (stat.rushCont or 0) + 1 end
