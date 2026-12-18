@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.24 • 18/12"
+local VERSION = "v9.25 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -342,6 +342,7 @@ local function startRaid()
     local tw = os.clock() + 4
     while os.clock() < tw and (check(StoryUI, "InStory") or check(RaidUI, "InRaid")) do task.wait(0.05) end
     local diff = raidPickDiff()
+    stat.raidCreateAt = os.clock() -- หลังจากนี้ปุ่ม RaidBack บนจอ = LEAVE ของห้องใหม่ ห้ามกด
     local r, err = invoke("Raid", "create", diff, boss)
     if not okOf(r) then
         -- มีห้องอยู่แล้ว ลองเริ่มเลย
@@ -354,7 +355,11 @@ local function startRaid()
     local r2, err2 = invoke("Raid", "start")
     local dname = Raid and Raid.Diffs and Raid.Diffs[diff] and Raid.Diffs[diff].name or tostring(diff)
     stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), dname, msgOf(r2, err2))
-    if okOf(r2) then lock("Raid", 8) end
+    if okOf(r2) then
+        lock("Raid", 8)
+        local gap = os.clock() - (stat.raidEndAt or -1e9)
+        if gap < 120 then stat.raid = stat.raid .. (" • บอสตาย -> เริ่มตัวใหม่ %.1f วิ"):format(gap) end
+    end
     return okOf(r2)
 end
 
@@ -427,11 +432,23 @@ local function shownOnScreen(g)
     end
     return not (x and x:IsA("LayerCollector") and not x.Enabled)
 end
+-- ปุ่มเดียวกันนี้ในหน้าห้องก่อนเริ่ม = "LEAVE" (ออกจากห้อง) -> ห้ามกด ไม่งั้นห้องที่เพิ่งสร้างหลุด ต้องสร้างใหม่วนไป
+function SRES.isLeave(btn)
+    local leave = false
+    pcall(function()
+        if btn:IsA("TextButton") and tostring(btn.Text):upper():find("LEAVE") then leave = true end
+        for _, o in ipairs(btn:GetDescendants()) do
+            if (o:IsA("TextLabel") or o:IsA("TextButton")) and tostring(o.Text):upper():find("LEAVE") then leave = true end
+        end
+    end)
+    return leave
+end
 local function pressRaidBack(onlyIfShown)
     if not alive() then return end
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local btn = pg and pg:FindFirstChild("RaidBack", true)
     if onlyIfShown and not (btn and btn:IsA("GuiButton") and shownOnScreen(btn)) then return end
+    if btn and shownOnScreen(btn) and SRES.isLeave(btn) then return end -- หน้าห้องก่อนเริ่ม (LEAVE) ห้ามกด
     if btn and btn:IsA("GuiButton") and shownOnScreen(btn) then
         local fired = false
         if typeof(firesignal) == "function" then fired = pcall(firesignal, btn.Activated) end
@@ -521,6 +538,7 @@ pcall(function()
             else stat.raidLoseStreak = (stat.raidLoseStreak or 0) + 1; stat.raidWinStreak = 0 end
             log("Raid จบ " .. (won and "ชนะ" or ("แพ้ (ติดกัน %d รอบ)"):format(stat.raidLoseStreak)))
             local wasLoop = cfg.raidLoop
+            stat.raidEndAt = os.clock()
             -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
             -- ปกติตัวจับปุ่ม BACK กดไปก่อนแล้ว อันนี้กันพลาด: ถ้าปุ่มยังค้างบนจอค่อยกด
             -- บอสตาย/จบรอบ -> ออกจากหน้าสรุปทันที (ไม่รอนับถอยหลัง) แล้วไปตีบอสตัวต่อไปเลย
@@ -530,7 +548,9 @@ pcall(function()
                     invoke("Raid", "back")
                     lockUntil = math.min(lockUntil, os.clock() + 0.1)
                 end)
-                task.delay(1, function() pressRaidBack(true) end) -- กันพลาด: ปุ่มยังค้างบนจอค่อยกดอีกที
+                task.delay(1, function() -- กันพลาด: ปุ่ม BACK ยังค้างบนจอ และยังไม่ได้สร้างห้องใหม่ ค่อยกดอีกที
+                    if (stat.raidCreateAt or -1e9) < stat.raidEndAt then pressRaidBack(true) end
+                end)
             end
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
@@ -590,15 +610,18 @@ pcall(function()
         if x.Name == "RaidBack" then raidBackBtn = x end
     end)
 end)
+stat.raidEndAt = -1e9
 task.spawn(function()
-    local pressed = nil
+    local lastPress = 0
     while alive() do
         if cfg.raidLoop then
             local btn = raidBackBtn
-            if btn and btn ~= pressed and btn.Parent and btn:IsA("GuiButton") and shownOnScreen(btn) then
-                pressed = btn
+            -- กดเฉพาะหน้าสรุปหลังบอสตาย (ปุ่ม BACK) ภายใน 30 วิหลังจบรอบ • กดซ้ำได้ทุก 0.3 วิถ้ายังค้าง
+            if btn and btn.Parent and btn:IsA("GuiButton") and os.clock() - lastPress > 0.3 and shownOnScreen(btn)
+                and not SRES.isLeave(btn) and os.clock() - stat.raidEndAt < 30 and (stat.raidCreateAt or -1e9) < stat.raidEndAt then
+                lastPress = os.clock()
                 pressRaidBack(true)
-                lockUntil = math.min(lockUntil, os.clock() + 0.5)
+                lockUntil = math.min(lockUntil, os.clock() + 0.1)
             end
             task.wait(0.05)
         else
