@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.25 • 18/12"
+local VERSION = "v9.26 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1920,6 +1920,16 @@ local function ktApply(first)
         end
     end
     cfg.crestPlan = kt.crest == true
+    -- ไก่ตันติ๊ก "จัดทีม + เกียร์" = เปิดระบบเกียร์ทั้งชุดให้เอง (ไม่ต้องไล่เปิดทีละปุ่ม):
+    --   ใส่เกียร์ดีสุด • ตีบวกทุกชิ้นทอง A ขึ้นไป (+1..+5 เพชร -> +6..+10 กิน B/C/D) • Reforge ทำชิ้น A / หา S • คราฟต์ทอง
+    --   ย่อยขยะ (Common/Rare/Epic + ทองส่วนเกิน, เก็บชิ้น A) • ล็อกเกียร์สีรุ้ง
+    if kt.hero then
+        if not kt.gearPlan then pcall(ktGearPlan) end -- ตีบวกเฉพาะทอง +1..+5 / +6..+10 (ตั้งค่าเดียวกับแผนเกียร์ทอง)
+        cfg.gearMinRarity = 4; cfg.gearUpMax = 5; cfg.gearBreakBelowA = true; cfg.gearBreakSafe = false -- ไม่เปลืองเพชรกับสีม่วง
+        for _, id in ipairs({ "APLGearUp", "APLGearBreak", "APLGearBreakBelowA", "APLGearLockTop", "APLSalvageGoldSurplus", "APLSalvageEpic", "APLSalvageCommon", "APLSalvageKeepA" }) do
+            if not optVal(id) then setToggle(id, true) end
+        end
+    end
     -- ตัวหลัก (Asura_X78) ใช้ทีมแรงสุดของมันเอง ไม่บังคับตัวเป้าหมาย / คู่ Asta-Yuno (พวกนั้นไว้ปั้นไอดีรอง)
     if SHARE.isMain() then
         if cfg.teamTargets then cfg.teamTargets = false; setToggle("APLTeamTargets", false) end
@@ -3697,7 +3707,7 @@ buildTab("ไก่ตัน", function()
     end
     sub("APLKtStory", "story", "ดันด่าน Story", "เล่นด่านที่ยังไม่ผ่านไปเรื่อยๆ (เกมเลือกด่านต่อให้)")
     sub("APLKtSummon", "summon", "สุ่มตัวละครเมื่อเพชรพอ", "ใช้แบนเนอร์/จำนวนจากแท็บสุ่ม")
-    sub("APLKtHero", "hero", "จัดทีม + ใส่เกียร์ดีสุด + อัปเกียร์ + ม้วน XP + เพิ่มเกรด", "")
+    sub("APLKtHero", "hero", "จัดทีม + เกียร์ทั้งชุด + ม้วน XP + เพิ่มเกรด", "เปิดให้เองครบ: ใส่เกียร์ดีสุด • ตีบวกทองทุกชิ้น A ขึ้นไป (+1..+5 เพชร → +6..+10 กิน B/C/D) • Reforge ทำชิ้น A / หา S • คราฟต์ทอง • ย่อยขยะ + ทองส่วนเกิน • ล็อกเกียร์สีรุ้ง (ไอดีหลักไม่เปลี่ยนทีม/ไม่สลับเกียร์)")
     sub("APLKtAwaken", "awaken", "ปลุกพลัง (Awaken)", "⚠ ใช้เพชร")
     sub("APLKtClaim", "claim", "รับรางวัลตามรอบ", "")
     sub("APLKtTavern", "tavern", "เก็บภารกิจ Tavern", "")
