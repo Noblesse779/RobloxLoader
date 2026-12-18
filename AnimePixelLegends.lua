@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.17 • 18/12"
+local VERSION = "v9.18 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1177,6 +1177,8 @@ local function bestTeam(d)
     return team
 end
 local function doBestTeam(force)
+    -- ตัวหลัก: ไม่เปลี่ยนตัวในทีมเลย (ใช้ทีมที่ผู้เล่นจัดไว้) เอาไว้ลง Raid อย่างเดียว
+    if cfg.mainNames[LocalPlayer.Name:lower()] then stat.hero = "ตัวหลัก: ไม่เปลี่ยนทีม (ใช้ทีมเดิม)"; return false end
     local function sameSet(a, b)
         if #a ~= #b then return false end
         local s = {}
@@ -1241,6 +1243,7 @@ local function gearName(d, gid)
     return ok and n or tostring(g.t)
 end
 local function doBestGear()
+    if cfg.mainNames[LocalPlayer.Name:lower()] then stat.gear = "ตัวหลัก: ไม่สลับเกียร์"; return 0 end
     local d = data()
     if not (d and type(d.gear) == "table") then stat.gear = "ยังไม่ได้ข้อมูลเกียร์"; return 0 end
     local team = table.clone(d.team or {})
@@ -1605,10 +1608,11 @@ local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local kt = {
-    on = false, autoStart = false, altKaitun = false, pets = false, infPush = false, cfgReset = 0,
-    story = false, summon = false, hero = false, awaken = false, claim = false, tavern = false,
-    secret = false, rush = false, elem = false, wb = false, raidFarm = false, afk = false, gearPlan = false,
-    crest = false, raidPlan = false, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
+    -- ค่าเริ่มต้น = ฟังก์ชันที่จำเป็นเปิดให้แล้ว (ไอดีรองฟาร์มเองได้ทันที) • ปิด: ใช้เพชรปลุกพลัง / Elem / ดัน Infinite
+    on = false, autoStart = false, altKaitun = true, pets = true, infPush = false, cfgReset = 0,
+    story = true, summon = true, hero = true, awaken = false, claim = true, tavern = true,
+    secret = true, rush = true, elem = false, wb = true, raidFarm = false, afk = true, gearPlan = true,
+    crest = true, raidPlan = true, codes = "", codeAuto = false, webhook = "", webhookOn = false, webhookEvery = 30,
     sumKeep = 0, loseLimit = 3, farmMin = 5,
     hud = true, blackScreen = false, no3d = false, fps = 0, theme = "Darker", uiScale = 100,
 }
@@ -1625,7 +1629,7 @@ end
 local SHARE = { kt = "APL/kaitun_shared.json", ui = "APL/ui_shared.json" }
 function SHARE.isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true end
 function SHARE.skip(id)
-    return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainNames"
+    return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainAuto2" or id == "APLMainNames"
         or id == "APLKaitun" or id == "APLKtAutoStart" -- เปิด/ปิดไก่ตันของตัวหลักไม่ลามไปไอดีรอง (ไอดีรองดู kt.altKaitun แทน)
         or tostring(id):find("^APLRaid") ~= nil or id == "APLGameRaidAuto" -- Raid ของตัวหลัก (ระดับโหดสุด ไม่เลิก) ห้ามลามไปไอดีรอง ไอดีรองให้ไก่ตันคุม
 end
@@ -1650,13 +1654,13 @@ pcall(function()
     if canFile and isfile(KT_FILE) then
         local saved = HttpService:JSONDecode(readfile(KT_FILE))
         -- รีเซ็ตครั้งเดียว (v9.16): ปุ่มเปิด/ปิดทุกปุ่มกลับเป็นปิด ให้ผู้เล่นไล่เปิดเองแล้วจำค่า • ค่าข้อความ/ตัวเลข (webhook, โค้ด, ขนาดจอ) เก็บไว้
-        local fresh = saved.cfgReset ~= 1
+        local fresh = saved.cfgReset ~= 2 -- v9.18: สวิตช์กลับเป็นค่าเริ่มต้นใหม่ (ฟังก์ชันจำเป็นเปิด) ครั้งเดียว
         for k, v in pairs(saved) do
             if k ~= "on" and kt[k] ~= nil and type(kt[k]) == type(v) and not (fresh and type(v) == "boolean") then kt[k] = v end
         end
     end
 end)
-kt.cfgReset = 1
+kt.cfgReset = 2
 pcall(function() if canFile then
     if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(KT_DIR)) then makefolder(KT_DIR) end
     writefile(KT_FILE, HttpService:JSONEncode(kt))
@@ -1665,7 +1669,7 @@ if SHARE.isMain() then
     if canFile and isfile(KT_FILE) then SHARE.write(SHARE.kt, kt) end -- เปิดตัวหลักทีไร ส่งค่าล่าสุดให้ไอดีอื่น
 else
     local sh = SHARE.read(SHARE.kt) or {}
-    if sh.cfgReset == 1 then -- ค่าตัวหลักที่ยังไม่รีเซ็ต ไม่เอามาใช้
+    if sh.cfgReset == 2 then -- ค่าตัวหลักที่ยังไม่รีเซ็ต ไม่เอามาใช้
         for k, v in pairs(sh) do
             if k ~= "on" and k ~= "autoStart" and kt[k] ~= nil and type(kt[k]) == type(v) then kt[k] = v; SHARE.usedKt = true end
         end
@@ -3476,9 +3480,17 @@ do
         UIS.vals.__reset = 1
         UIS.resetNow = true
     end
+    -- v9.18: ล้างค่าที่บันทึกของสวิตช์ไก่ตัน ให้ใช้ค่าเริ่มต้นใหม่ (ฟังก์ชันจำเป็นเปิด) ครั้งเดียว
+    if UIS.vals.__reset ~= 2 then
+        for id in pairs(table.clone(UIS.vals)) do
+            if tostring(id):find("^APLKt") or id == "APLKaitun" then UIS.vals[id] = nil end
+        end
+        UIS.vals.__reset = 2
+        UIS.resetNow = true
+    end
     if not SHARE.isMain() then
         local sh = SHARE.read(SHARE.ui) or {}
-        if sh.__reset == 1 then
+        if sh.__reset == 2 then
             for id, v in pairs(sh) do
                 if not SHARE.skip(id) then UIS.vals[id] = v; SHARE.usedUi = true end
             end
@@ -3777,7 +3789,7 @@ buildTab("บอส / Raid", function()
             end
         end
     end)
-    toggle(sM0, "APLMainAuto", "เปิดเองเมื่อรันบนตัวหลัก", "รันสคริปต์เดียวกันทุกจอได้ เฉพาะตัวหลักที่จะเปิดโหมดนี้", false, function(v) cfg.mainAuto = v end)
+    toggle(sM0, "APLMainAuto2", "เปิดเองเมื่อรันบนตัวหลัก", "รันสคริปต์เดียวกันทุกจอได้ เฉพาะตัวหลักที่จะเปิดโหมดนี้ (ตัวหลักไม่เปลี่ยนทีม/ไม่สลับเกียร์)", true, function(v) cfg.mainAuto = v end)
     safe("ชื่อตัวหลัก", function()
         sM0:AddInput("APLMainNames", { Title = "ชื่อผู้ใช้ตัวหลัก", Description = "ชื่อผู้ใช้ (@) หลายชื่อคั่นด้วย , หรือเว้นวรรค", Default = "Asura_X78", Finished = true })
             :OnChanged(function(v)
@@ -3786,7 +3798,9 @@ buildTab("บอส / Raid", function()
                 cfg.mainNames = t
             end)
     end)
-    task.delay(8, function()
+    task.spawn(function()
+        while not ready and alive() do task.wait(0.3) end
+        task.wait(1)
         if alive() and cfg.mainAuto and isMain() and not cfg.mainRaid then setToggle("APLMainRaid", true) end
     end)
 
