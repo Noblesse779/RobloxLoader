@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.21 • 18/12"
+local VERSION = "v9.22 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3515,22 +3515,28 @@ do
         end
     end)
     -- รีเซ็ตครั้งเดียว (v9.16): สวิตช์ทุกตัวที่บันทึกไว้ = ปิด
-    if UIS.vals.__reset ~= 1 then
+    if (tonumber(UIS.vals.__reset) or 0) < 1 then
         for id, v in pairs(UIS.vals) do if type(v) == "boolean" then UIS.vals[id] = false end end
         UIS.vals.__reset = 1
         UIS.resetNow = true
     end
     -- v9.18: ล้างค่าที่บันทึกของสวิตช์ไก่ตัน ให้ใช้ค่าเริ่มต้นใหม่ (ฟังก์ชันจำเป็นเปิด) ครั้งเดียว
-    if UIS.vals.__reset ~= 2 then
+    if (tonumber(UIS.vals.__reset) or 0) < 2 then
         for id in pairs(table.clone(UIS.vals)) do
             if tostring(id):find("^APLKt") or id == "APLKaitun" then UIS.vals[id] = nil end
         end
         UIS.vals.__reset = 2
         UIS.resetNow = true
     end
+    -- v9.22: ตัวเลือกย่อยที่เดิมเปิดไว้ (ย่อยทองส่วนเกิน / ย่อย Epic / กดไปบอส Rush ต่อ / สุ่มเบื้องหลัง ...) กลับเป็นเปิด ครั้งเดียว
+    if (tonumber(UIS.vals.__reset) or 0) < 3 then
+        for _, id in ipairs({ "APLAutoGiveUp", "APLRushFast", "APLSumBg", "APLSumAuto", "APLGearBreakBelowA", "APLGearLockTop", "APLGearEatA", "APLGearBreakSafe", "APLCrestTeam", "APLSalvageGoldSurplus", "APLSalvageEpic", "APLSalvageCommon", "APLSalvageKeepA", "APLTradeEgg", "APLTradeGear", "APLTradePet" }) do UIS.vals[id] = nil end
+        UIS.vals.__reset = 3
+        UIS.resetNow = true
+    end
     if not SHARE.isMain() then
         local sh = SHARE.read(SHARE.ui) or {}
-        if sh.__reset == 2 then
+        if (tonumber(sh.__reset) or 0) >= 3 then
             for id, v in pairs(sh) do
                 if not SHARE.skip(id) then UIS.vals[id] = v; SHARE.usedUi = true end
             end
@@ -3865,7 +3871,7 @@ buildTab("บอส / Raid", function()
     toggle(sR, "APLRaidLoop", "▶ เล่น Raid วน (คนเดียว)", "สร้างห้องเอง แล้วเริ่มทันที จบแล้วลงใหม่", false, function(v)
         cfg.raidLoop = v; if v then stat.raidRuns = 0; stat.raidLoseStreak = 0 end
     end)
-    toggle(sR, "APLAutoGiveUp", "▶ ทีมล้มแล้วกดยอมแพ้ให้", "หน้า \"ทีมของคุณล้มลงแล้ว\" ค้างรอ -> กดยอมแพ้ ให้จบรอบและนับว่าแพ้ (ไม่กดฟื้นคืนชีพที่ใช้ Robux) • ใช้กับทุกโหมด", false, function(v) cfg.autoGiveUp = v end)
+    toggle(sR, "APLAutoGiveUp", "▶ ทีมล้มแล้วกดยอมแพ้ให้", "หน้า \"ทีมของคุณล้มลงแล้ว\" ค้างรอ -> กดยอมแพ้ ให้จบรอบและนับว่าแพ้ (ไม่กดฟื้นคืนชีพที่ใช้ Robux) • ใช้กับทุกโหมด", true, function(v) cfg.autoGiveUp = v end)
     toggle(sR, "APLRaidAutoDiff", "เลือกระดับตามพลังทีม", "เลือกระดับสูงสุดที่พลังทีมถึงค่าแนะนำของเกม (แทนระดับที่เลือกไว้)", false, function(v) cfg.raidAutoDiff = v end)
     slider(sR, "APLRaidPowerPct", "พลังที่ต้องมี (% ของค่าแนะนำ)", "100 = ต้องถึงค่าแนะนำพอดี • ต่ำกว่า = ลงระดับยากเร็วขึ้น", 100, 50, 200, 0, function(v) cfg.raidPowerPct = v end)
     toggle(sR, "APLRaidCycle", "วนบอสทุกตัว", "เปลี่ยนบอสทุกรอบ • เปิดแล้วจะเปิด ▶ เล่น Raid วน ให้ และปิด AUTO RAID ของเกม (ไม่งั้นเกมลงบอสเดิมซ้ำ)", false, function(v, isReady)
@@ -3901,7 +3907,7 @@ buildTab("บอส / Raid", function()
     end
     toggle(sB, "APLRushLoop", "▶ เล่น Boss Rush เมื่อคูลดาวน์หมด", nil, false, function(v) cfg.rushLoop = v end)
     button(sB, "เริ่ม Rush ตอนนี้", nil, function() startRush() end)
-    toggle(sB, "APLRushFast", "▶ ชนะแล้วไปบอสต่อไปทันที", "กด \"ดำเนินการต่อ\" ให้เลยไม่ต้องรอ 15 วิ (ไม่กดออกและฝากเงิน)", false, function(v) cfg.rushFast = v end)
+    toggle(sB, "APLRushFast", "▶ ชนะแล้วไปบอสต่อไปทันที", "กด \"ดำเนินการต่อ\" ให้เลยไม่ต้องรอ 15 วิ (ไม่กดออกและฝากเงิน)", true, function(v) cfg.rushFast = v end)
     toggle(sB, "APLGameRushAuto", "เกม: ไปบอสต่อเอง (Rush Auto)", "ชนะบอสแล้วไปตัวต่อไปโดยไม่ต้องกด", false, function(v, isReady)
         if not isReady then return end
         local d = data()
@@ -3942,7 +3948,7 @@ buildTab("สุ่ม", function()
     local sSu = Tabs.summon:AddSection("2. ตั้งค่าการสุ่ม")
     local sBan = Tabs.summon:AddSection("3. เลือกตู้ (แบนเนอร์)")
     local sT = Tabs.summon:AddSection("4. สุ่มตัวเป้าหมาย")
-    toggle(sA, "APLSumBg", "สุ่มเบื้องหลัง (ไม่เปิดหน้าโชว์ผล)", "เปิด = ส่งคำสั่งสุ่มตรงไปเซิร์ฟเวอร์ จอไม่เด้ง ไม่ค้าง • ปิด = ใช้ปุ่มสุ่ม/อัญเชิญอัตโนมัติของเกม (มีหน้าโชว์ผล)", false, function(v, isReady)
+    toggle(sA, "APLSumBg", "สุ่มเบื้องหลัง (ไม่เปิดหน้าโชว์ผล)", "เปิด = ส่งคำสั่งสุ่มตรงไปเซิร์ฟเวอร์ จอไม่เด้ง ไม่ค้าง • ปิด = ใช้ปุ่มสุ่ม/อัญเชิญอัตโนมัติของเกม (มีหน้าโชว์ผล)", true, function(v, isReady)
         cfg.sumBg = v
         if v and isReady then stopGameAuto("สุ่มเบื้องหลัง") end
     end)
@@ -4024,7 +4030,7 @@ buildTab("สุ่ม", function()
     end)
     end) if not okB then log("สร้างช่องเลือกตู้ไม่ได้: " .. tostring(eB)) end end)
 
-    toggle(sT, "APLSumAuto", "สแกนแท็บตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "สแกนทุกแท็บตู้ด้านบนหน้าสุ่ม • ตู้ที่เปิดอยู่ + ตัวเด่นดาวถึงที่ตั้ง = สุ่มตู้นั้นให้ • ตู้ที่มี 2 ตัว = คู่ Team-Up (ไอดีรอง)", false, function(v) cfg.sumAuto = v end)
+    toggle(sT, "APLSumAuto", "สแกนแท็บตู้อัตโนมัติ (ตู้ใหม่ไม่ต้องตั้ง)", "สแกนทุกแท็บตู้ด้านบนหน้าสุ่ม • ตู้ที่เปิดอยู่ + ตัวเด่นดาวถึงที่ตั้ง = สุ่มตู้นั้นให้ • ตู้ที่มี 2 ตัว = คู่ Team-Up (ไอดีรอง)", true, function(v) cfg.sumAuto = v end)
     dropdown(sT, "APLSumMinStars", "สแกนเฉพาะตู้ที่ตัวเด่น ... ดาวขึ้นไป", "7★ = Secret ขึ้นไป • 6★ = Mythic ขึ้นไป", { "5★", "6★", "7★", "8★" }, 3, function(v)
         cfg.sumMinStars = tonumber(tostring(v):match("%d+")) or 7
     end)
@@ -4121,15 +4127,15 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearUp", "▶ ตีบวก +1 ถึง +5 (ใช้แร่)", "เฉพาะเกียร์ที่ทีมใส่ • ไม่ใช้เกียร์ชิ้นอื่นเลย", false, function(v) cfg.gearUp = v end)
     slider(sG, "APLGearUpMax", "ตีบวกถึง +เท่าไหร่", "สูงสุด +5 (เกินนั้นใช้ปุ่มด้านล่าง)", 5, 1, 5, 0, function(v) cfg.gearUpMax = v end)
     toggle(sG, "APLGearBreak", "▶ ตีบวก +6 ถึง +10 (ใช้เกียร์ชิ้นซ้ำ)", "⚠ ชิ้นซ้ำที่ใช้จะหายถาวร • เฉพาะเกียร์ที่ทีมใส่ • ไม่แตะชิ้นที่ล็อก หรือมีคนใส่อยู่", false, function(v) cfg.gearBreak = v end)
-    toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", false, function(v) cfg.gearBreakBelowA = v end)
+    toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", true, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
     toggle(sG, "APLSmithCraft", "▶ คราฟต์เกียร์ทองจากเศษแผนที่", "เศษแผนที่ครบ 150 -> คราฟต์ชิ้นทองของแผนที่นั้น (ชิ้นที่มีน้อยสุดก่อน) • เฉพาะแผนที่ที่ผ่านแล้ว", false, function(v) cfg.smithCraft = v end)
     toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองด้วยแร่ (หา S + ทำชิ้น A)", "ชิ้นที่ใส่อยู่: สุ่ม % ใหม่จนถึง 90% (S) • ชนิดที่ไม่มีชิ้น A เลย: Reforge ชิ้นดีสุดจนได้ A ไว้เป็นชิ้นหลักตีบวก • ได้ดีกว่าถึงเปลี่ยน • ทอง 50 แร่ / ครั้ง • เก็บแร่ไว้ตามที่ตั้ง", false, function(v) cfg.reforgeLoop = v end)
     input(sG, "APLOreKeep", "เก็บแร่ไว้อย่างน้อย", "แร่เหลือเท่านี้แล้วหยุด Reforge", "1000", true, function(v) cfg.oreKeep = tonumber(v) or 1000 end)
-    toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", false, function(v) cfg.gearLockTop = v end)
-    toggle(sG, "APLGearEatA", "ใช้ชิ้นทองเกรด A เป็นวัตถุดิบตีบวกด้วย", "เก็บแค่ S / X • ชิ้น A เอาไปตีบวกชิ้นดีสุดของชนิดเดียวกันให้ถึง +10 (ไม่ตีบวกชิ้น A แยก)", false, function(v) cfg.gearEatA = v end)
+    toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", true, function(v) cfg.gearLockTop = v end)
+    toggle(sG, "APLGearEatA", "ใช้ชิ้นทองเกรด A เป็นวัตถุดิบตีบวกด้วย", "เก็บแค่ S / X • ชิ้น A เอาไปตีบวกชิ้นดีสุดของชนิดเดียวกันให้ถึง +10 (ไม่ตีบวกชิ้น A แยก)", true, function(v) cfg.gearEatA = v end)
     toggle(sG, "APLGearGoldFirst", "ทองที่ตีบวก +5 แล้ว / สีรุ้ง ใส่แทนสีม่วงเสมอ", "ใช้กับ ▶ ใส่เกียร์ดีที่สุด • แผนเกียร์ทองในไก่ตันเปิดให้เอง", false, function(v) cfg.gearGoldFirst = v end)
-    toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", false, function(v) cfg.gearBreakSafe = v end)
+    toggle(sG, "APLGearBreakSafe", "ใช้เฉพาะชิ้นซ้ำที่แย่กว่า", "ใช้เฉพาะชิ้นที่ % ต่ำกว่า และเลเวลไม่สูงกว่าชิ้นที่ตีบวก (แนะนำให้เปิดไว้)", true, function(v) cfg.gearBreakSafe = v end)
 
     local sL = Tabs.hero:AddSection("3. อัปตัวละคร")
     dropdown(sL, "APLHeroScope", "อัปตัวไหน", "ใช้กับเลเวล / เกรด / Awaken ด้านล่าง • ทุกตัว = ทีมก่อน แล้วไล่ตัวที่แรงรองลงมา", { "เฉพาะตัวในทีม", "ทุกตัว" }, 1, function(v) cfg.heroScope = v end)
@@ -4167,7 +4173,7 @@ buildTab("ฟาร์มเสริม", function()
     local sC = Tabs.extra:AddSection("2. Crest (ตราตัวละคร)")
     toggle(sC, "APLCrestLoop", "▶ สุ่ม Crest", "ใช้ Crest token ของเกม สุ่มจนได้ระดับที่ตั้งแล้วใส่ให้เลย ตัวที่มีระดับนั้นแล้วจะข้าม", false, function(v) cfg.crestLoop = v end)
     dropdown(sC, "APLCrestRarity", "สุ่มจนได้อย่างน้อย", nil, CREST_RARITY, CREST_RARITY[3], function(v) cfg.crestRarity = indexIn(CREST_RARITY, v) end)
-    toggle(sC, "APLCrestTeam", "เฉพาะตัวในทีม", "ปิด = ทำให้ทีมก่อนแล้วไล่ตัวอื่นที่มีทั้งหมด", false, function(v) cfg.crestTeamOnly = v end)
+    toggle(sC, "APLCrestTeam", "เฉพาะตัวในทีม", "ปิด = ทำให้ทีมก่อนแล้วไล่ตัวอื่นที่มีทั้งหมด", true, function(v) cfg.crestTeamOnly = v end)
     input(sC, "APLCrestKeep", "เก็บ Crest token ไว้อย่างน้อย", nil, "0", true, function(v) cfg.crestKeep = tonumber(v) or 0 end)
 
     local sR = Tabs.extra:AddSection("3. ราเมง (อาหารบัฟ)")
@@ -4193,13 +4199,13 @@ buildTab("ฟาร์มเสริม", function()
 
     local sV = Tabs.extra:AddSection("7. ย่อยเกียร์ขยะ")
     toggle(sV, "APLSalvage", "▶ ย่อยเกียร์ขยะ", "ไม่ย่อยชิ้นที่ล็อก / มีคนใส่ / ชนิดเดียวกับที่ทีมใส่ (เก็บไว้ตีบวก +10)", false, function(v) cfg.salvageLoop = v end)
-    toggle(sV, "APLSalvageGoldSurplus", "ย่อยทองส่วนเกิน (เกรด A ลงไป)", "เก็บไว้เท่าที่ชิ้นหลักยังต้องใช้ตีบวกให้ถึง +10 • ชิ้นหลัก / S / X / ที่ใส่อยู่ / ล็อก ไม่ย่อย", false, function(v) cfg.salvageGoldSurplus = v end)
-    toggle(sV, "APLSalvageEpic", "ย่อย Epic (สีม่วง) ทิ้งหมดทุกเกรด", "เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก • กระเป๋าจะไม่เต็ม (ทองเก็บไว้หมด)", false, function(v) cfg.salvageEpic = v end)
-    toggle(sV, "APLSalvageCommon", "ย่อย Common / Rare ทิ้งหมดทุกเกรด", "ต่ำกว่า Epic ย่อยหมด แม้เกรด S / X (เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก) • Epic ขึ้นไปใช้กฎด้านล่าง", false, function(v) cfg.salvageCommon = v end)
+    toggle(sV, "APLSalvageGoldSurplus", "ย่อยทองส่วนเกิน (เกรด A ลงไป)", "เก็บไว้เท่าที่ชิ้นหลักยังต้องใช้ตีบวกให้ถึง +10 • ชิ้นหลัก / S / X / ที่ใส่อยู่ / ล็อก ไม่ย่อย", true, function(v) cfg.salvageGoldSurplus = v end)
+    toggle(sV, "APLSalvageEpic", "ย่อย Epic (สีม่วง) ทิ้งหมดทุกเกรด", "เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก • กระเป๋าจะไม่เต็ม (ทองเก็บไว้หมด)", true, function(v) cfg.salvageEpic = v end)
+    toggle(sV, "APLSalvageCommon", "ย่อย Common / Rare ทิ้งหมดทุกเกรด", "ต่ำกว่า Epic ย่อยหมด แม้เกรด S / X (เก็บแค่ชิ้นที่ใส่อยู่ / ล็อก) • Epic ขึ้นไปใช้กฎด้านล่าง", true, function(v) cfg.salvageCommon = v end)
     dropdown(sV, "APLSalvageBelow", "ย่อยชิ้นที่ต่ำกว่า", nil, { "Rare", "Epic", "Legendary", "Mythic" }, 3, function(v)
         cfg.salvageBelow = ({ Rare = 2, Epic = 3, Legendary = 4, Mythic = 5 })[v] or 4
     end)
-    toggle(sV, "APLSalvageKeepA", "เก็บชิ้นเกรด A / S / X ไว้", "ถึงจะต่ำกว่าระดับที่ตั้งก็ไม่ย่อย • เกรด X ไม่ย่อยเด็ดขาดแม้ปิดอันนี้", false, function(v) cfg.salvageKeepA = v end)
+    toggle(sV, "APLSalvageKeepA", "เก็บชิ้นเกรด A / S / X ไว้", "ถึงจะต่ำกว่าระดับที่ตั้งก็ไม่ย่อย • เกรด X ไม่ย่อยเด็ดขาดแม้ปิดอันนี้", true, function(v) cfg.salvageKeepA = v end)
     button(sV, "ย่อยเกียร์ขยะตอนนี้", nil, function() X.salvage() end)
 
     local sS = Tabs.extra:AddSection("6. ร้านเหรียญ (กิลด์ / อารีน่า)")
@@ -4249,9 +4255,9 @@ buildTab("เทรด", function()
     end
     button(sG, "รีเฟรชรายชื่อ", nil, refresh)
     task.defer(refresh)
-    toggle(sG, "APLTradeEgg", "ส่งไอเทม / ไข่ / ถุง", "ของในหน้า + ITEM ของเกม", false, function(v) TR.send.egg = v end)
-    toggle(sG, "APLTradeGear", "ส่งเกียร์", "เฉพาะชิ้นที่ไม่ได้ใส่อยู่", false, function(v) TR.send.gear = v end)
-    toggle(sG, "APLTradePet", "ส่งสัตว์เลี้ยง", "ไม่ส่งตัวที่ใช้อยู่", false, function(v) TR.send.pet = v end)
+    toggle(sG, "APLTradeEgg", "ส่งไอเทม / ไข่ / ถุง", "ของในหน้า + ITEM ของเกม", true, function(v) TR.send.egg = v end)
+    toggle(sG, "APLTradeGear", "ส่งเกียร์", "เฉพาะชิ้นที่ไม่ได้ใส่อยู่", true, function(v) TR.send.gear = v end)
+    toggle(sG, "APLTradePet", "ส่งสัตว์เลี้ยง", "ไม่ส่งตัวที่ใช้อยู่", true, function(v) TR.send.pet = v end)
     toggle(sG, "APLTradeChar", "ส่งตัวละคร", "⚠ ไม่ส่งตัวที่อยู่ในทีม", false, function(v) TR.send.char = v end)
     button(sG, "เทรดตอนนี้", "ขอเทรด -> ใส่ของที่ติ๊กไว้ทั้งหมด -> กดพร้อม", function() TR.giveOnce() end)
     toggle(sG, "APLTradeAutoGive", "▶ เทรดให้ตัวหลัก", "วนเทรดไปเรื่อยๆ ทุก 5 วิ จนกว่าของที่ติ๊กไว้จะหมด", false, function(v) TR.autoGive = v end)
