@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.23 • 18/12"
+local VERSION = "v9.24 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1195,6 +1195,9 @@ local function doBestTeam(force)
     end
     local d = data()
     if not d then stat.hero = "ยังไม่ได้ข้อมูลผู้เล่น"; return false end
+    -- กำลังตี Raid / Boss Rush / Elem: เปลี่ยนทีมกลางทาง = เกมเริ่ม wave ใหม่ เสียรอบ -> รอจบก่อนค่อยจัด
+    local bz = busyWhere()
+    if not force and (bz == "Raid" or bz == "Boss Rush" or bz == "Elem Rush") then stat.hero = "กำลังตี " .. bz .. " -> จบแล้วค่อยจัดทีม"; return false end
     local team = bestTeam(d)
     if #team == 0 then return false end
     -- จัดตำแหน่ง: ช่อง 1-2 = แถวหลัง (ยิงไกล / ฮีล / ซัพพอร์ต) • ช่อง 3-4 = แถวหน้า (แทงค์ / ตัวตี)
@@ -1215,7 +1218,10 @@ local function doBestTeam(force)
     local tg = {}
     for k in pairs(cfg.sumTargets) do if d.owned and d.owned[k] ~= nil then table.insert(tg, nameOf(k)) end end
     local tinfo = cfg.teamTargets and (" • ตัวเป้าหมายที่มี: " .. (#tg > 0 and table.concat(tg, ", ") or "ยังไม่มี")) or " • (ไม่ได้เปิด ใส่ตัวเป้าหมายในทีมก่อน)"
-    if sameSet(team, d.team or {}) and (table.concat(team, ",") == table.concat(d.team or {}, ",") or stat.teamOrderAt and os.clock() - stat.teamOrderAt < 600) then
+    -- สลับตำแหน่งให้แค่ครั้งเดียวต่อชุดทีม (ถ้าเกมไม่เรียงตามที่ส่ง จะไม่ส่งซ้ำให้ wave เริ่มใหม่ทุกรอบ)
+    local setKey
+    do local t = table.clone(team); table.sort(t); setKey = table.concat(t, ",") end
+    if sameSet(team, d.team or {}) and (table.concat(team, ",") == table.concat(d.team or {}, ",") or stat.teamOrderTried == setKey) then
         stat.hero = "ทีมตรงแล้ว (พลังทีม " .. tostring(Meta and Meta.TeamPower and math.floor(Meta.TeamPower(d)) or "?") .. ")" .. tinfo
         return false
     end
@@ -1223,7 +1229,7 @@ local function doBestTeam(force)
     local sig = table.concat(team, ",")
     if not force and stat.teamSig == sig and os.clock() - (stat.teamAt or 0) < 120 then return false end
     stat.teamSig, stat.teamAt = sig, os.clock()
-    if sameSet(team, d.team or {}) then stat.teamOrderAt = os.clock() end -- แค่สลับตำแหน่ง ทำไม่เกินทุก 10 นาที
+    if sameSet(team, d.team or {}) then stat.teamOrderTried = setKey end
     fire("SetTeam", team)
     local names = {}
     for i, k in ipairs(team) do names[i] = nameOf(k) end
@@ -1784,16 +1790,12 @@ local function ktGearPlan()
     ktState.gearReady = ready
     cfg.gearGoldFirst = true
     if not optVal("APLGearStack") then setToggle("APLGearStack", true) end
-    ktState.gear = ("เกียร์ทอง %d/%d ช่อง%s"):format(gold, total, ready and " • ตีบวกถึง +10" or " • ฟาร์ม Story หาเกียร์ทอง")
+    ktState.gear = ("เกียร์ทอง %d/%d ช่อง%s"):format(gold, total, ready and " • ตีบวกถึง +10" or " • ฟาร์ม Story หาเกียร์ทอง (ทองที่มีตีบวกไปด้วย)")
+    -- ตีบวกเสมอ (ไม่ต้องรอทองครบ): เฉพาะเกียร์ทองขึ้นไป (ไม่เปลืองเพชรกับสีม่วง) +1..+5 เพชร -> +6..+10 กินชิ้นซ้ำต่ำกว่า A
     cfg.gearMinRarity = 4
-    if ready then
-        cfg.gearUpMax = 5; cfg.gearBreakBelowA = true; cfg.gearBreakSafe = false
-        if not optVal("APLGearUp") then setToggle("APLGearUp", true) end
-        if not optVal("APLGearBreak") then setToggle("APLGearBreak", true) end
-    else
-        if optVal("APLGearUp") then setToggle("APLGearUp", false) end
-        if optVal("APLGearBreak") then setToggle("APLGearBreak", false) end
-    end
+    cfg.gearUpMax = 5; cfg.gearBreakBelowA = true; cfg.gearBreakSafe = false
+    if not optVal("APLGearUp") then setToggle("APLGearUp", true) end
+    if not optVal("APLGearBreak") then setToggle("APLGearBreak", true) end
 end
 -- แผน Raid: เตรียมตัวครบ (ตัวเป้าหมายครบ 5 ดาว + เกียร์ทองครบ) -> ลง Raid ระดับตามพลังทีม
 --   แพ้ติดกันจนเลิก (raidLoseLimit) -> อยู่ Infinite (ปิด Story) 30 นาที แล้วลองใหม่
@@ -1860,7 +1862,7 @@ function ktState.infPush()
         if due and stronger then
             ktState.pushing = true
             ktState.pushStart, ktState.pushWave, ktState.pushWaveAt, ktState.pushBest0 = now, wave, now, best
-            log(("ไก่ตัน: ดัน Infinite (best wave %d, พลัง %d)"):format(best, power))
+            log(("ไก่ตัน: ดัน Infinite (best wave %d, พลัง %d)"):format(math.floor(best), math.floor(power)))
             if check(StoryUI, "InStory") then invoke("Story", "leave") end
             if check(RaidUI, "InRaid") then invoke("Raid", "leave") end
         end
