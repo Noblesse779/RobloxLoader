@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.20 • 18/12"
+local VERSION = "v9.21 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -332,7 +332,7 @@ local function startRaid()
         boss = Raid.List[raidCycleIdx]
         -- ห้องเดิมยังค้างหลังจบรอบ: ถ้าไม่ออกก่อน สร้างห้องใหม่จะไม่ได้แล้วไปเริ่มห้องบอสเดิมซ้ำ
         invoke("Raid", "leave")
-        task.wait(0.3)
+        task.wait(0.1)
     end
     if not boss then stat.raid = "ไม่มีรายการบอส"; return false end
     -- ยังค้างหน้าผล Story (ถือว่ายังอยู่ใน Story) -> เซิร์ฟไม่ให้สร้างห้อง Raid แล้วสคริปต์ไปเริ่ม Story ต่อ = ไม่ได้ลง Raid เลย
@@ -340,8 +340,7 @@ local function startRaid()
     if check(StoryUI, "InStory") or (SRES and SRES.open and SRES.open()) then invoke("Story", "leave") end
     if not cfg.raidCycle then invoke("Raid", "leave") end
     local tw = os.clock() + 4
-    while os.clock() < tw and (check(StoryUI, "InStory") or check(RaidUI, "InRaid")) do task.wait(0.2) end
-    task.wait(0.3)
+    while os.clock() < tw and (check(StoryUI, "InStory") or check(RaidUI, "InRaid")) do task.wait(0.05) end
     local diff = raidPickDiff()
     local r, err = invoke("Raid", "create", diff, boss)
     if not okOf(r) then
@@ -351,7 +350,7 @@ local function startRaid()
         if okOf(r2) then lock("Raid", 8) elseif os.clock() - (stat.raidLogAt or -1e9) > 60 then stat.raidLogAt = os.clock(); log("Raid เริ่มไม่ได้: " .. stat.raid) end
         return okOf(r2)
     end
-    task.wait(0.4)
+    task.wait(0.15)
     local r2, err2 = invoke("Raid", "start")
     local dname = Raid and Raid.Diffs and Raid.Diffs[diff] and Raid.Diffs[diff].name or tostring(diff)
     stat.raid = ("เริ่ม %s (%s): %s"):format(tostring(boss), dname, msgOf(r2, err2))
@@ -524,7 +523,15 @@ pcall(function()
             local wasLoop = cfg.raidLoop
             -- หน้าสรุป Raid ค้างรอกด BACK (นับถอยหลัง ~40 วิ): ลูปของเราเปิดอยู่ -> กดให้หลัง 3 วิ
             -- ปกติตัวจับปุ่ม BACK กดไปก่อนแล้ว อันนี้กันพลาด: ถ้าปุ่มยังค้างบนจอค่อยกด
-            if wasLoop then task.delay(cfg.raidBackDelay + 1.5, function() pressRaidBack(true) end) end
+            -- บอสตาย/จบรอบ -> ออกจากหน้าสรุปทันที (ไม่รอนับถอยหลัง) แล้วไปตีบอสตัวต่อไปเลย
+            if wasLoop then
+                task.spawn(function()
+                    pressRaidBack(true)
+                    invoke("Raid", "back")
+                    lockUntil = math.min(lockUntil, os.clock() + 0.1)
+                end)
+                task.delay(1, function() pressRaidBack(true) end) -- กันพลาด: ปุ่มยังค้างบนจอค่อยกดอีกที
+            end
             if cfg.raidMax > 0 and stat.raidRuns >= cfg.raidMax and cfg.raidLoop then
                 cfg.raidLoop = false
                 pcall(function() env.APLFluent.Options.APLRaidLoop:SetValue(false) end)
@@ -543,7 +550,7 @@ pcall(function()
                 stat.raidLoseStreak = 0
                 task.delay(5, function() invoke("Raid", "leave") end)
             end
-            lock("Raid", cfg.raidGap)
+            lock("Raid", wasLoop and 0.1 or cfg.raidGap)
         elseif kind == "rushend" or kind == "erushend" then
             log(kind == "rushend" and "Boss Rush จบ" or "Elem Rush จบ")
             lock("พัก", cfg.elemGap)
@@ -590,11 +597,10 @@ task.spawn(function()
             local btn = raidBackBtn
             if btn and btn ~= pressed and btn.Parent and btn:IsA("GuiButton") and shownOnScreen(btn) then
                 pressed = btn
-                if cfg.raidBackDelay > 0 then task.wait(cfg.raidBackDelay) end
                 pressRaidBack(true)
                 lockUntil = math.min(lockUntil, os.clock() + 0.5)
             end
-            task.wait(0.1)
+            task.wait(0.05)
         else
             task.wait(0.5)
         end
@@ -625,10 +631,10 @@ task.spawn(function()
                 end
             end
             if cfg.elemLoop and tryEvery("elem", 20) then if startElem() then return end end
-            if cfg.raidLoop and not raidResting() and tryEvery("raid", 1) then if startRaid() then return end end
+            if cfg.raidLoop and not raidResting() and tryEvery("raid", 0.3) then if startRaid() then return end end
             if cfg.storyLoop and tryEvery("story", math.max(1, cfg.storyGap)) then startStory() end
         end)
-        task.wait(0.25)
+        task.wait(0.1)
     end
 end)
 
