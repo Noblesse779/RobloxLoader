@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.19 • 18/12"
+local VERSION = "v9.20 • 18/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -2612,7 +2612,40 @@ function X.reforge()
             task.wait(0.3)
         end
     end
-    if n > 0 then stat.smith = ("%s Reforge %d ครั้ง • % ดีขึ้น %d ครั้ง"):format(os.date("%H:%M"), n, up); log(stat.smith) end
+    -- ชนิดที่ไม่มีชิ้น A ขึ้นไปเลย (มีแต่ B/C/D) = ไม่มีชิ้นหลักให้ตีบวก ของเลยกองเต็มกระเป๋า
+    --   -> Reforge ชิ้นที่ดีสุดของชนิดนั้นด้วยแร่จนได้ A ขึ้นไป (>= 70%) แล้วระบบตีบวกใช้เป็นชิ้นหลักกินชิ้นที่เหลือของชนิดนั้น
+    d = data() or d
+    local best = {}
+    for gid, g in pairs(d.gear or {}) do
+        if type(g) == "table" and g.t and (tonumber(g.r) or 0) >= 4 and not (d.smithPending and d.smithPending.id == gid) then
+            local qq = q(g)
+            if not best[g.t] or qq > best[g.t].q then best[g.t] = { id = gid, q = qq } end
+        end
+    end
+    local madeA = 0
+    for _, b in pairs(best) do
+        if b.q < 0.7 then
+            for _ = 1, 40 do
+                if not (alive() and cfg.reforgeLoop) then return end
+                d = data() or d
+                local g = d.gear[b.id]
+                if not g or q(g) >= 0.7 then break end
+                local okC, cost = pcall(Meta.ReforgeCostOf, g)
+                local need = okC and type(cost) == "table" and tonumber(cost.ore) or 50
+                if (tonumber(d.ore) or 0) - need < cfg.oreKeep then stat.smith = ("แร่เหลือ %d (เก็บไว้ %d) -> หยุด Reforge"):format(tonumber(d.ore) or 0, cfg.oreKeep); return end
+                local r, err = invoke("Gear", "reforge", b.id)
+                if not okOf(r) then stat.smith = "Reforge ไม่ได้: " .. msgOf(r, err); break end
+                n += 1
+                local t = os.clock() + 3
+                repeat task.wait(0.2) until (data() and data().smithPending) or os.clock() > t
+                if decide() then up += 1 end
+                task.wait(0.3)
+            end
+            local g = (data() or d).gear[b.id]
+            if g and q(g) >= 0.7 then madeA += 1; log(("Reforge จนได้เกรด A ขึ้นไป: %s (%d%%) -> ใช้เป็นชิ้นหลักตีบวก"):format(tostring(g.t), math.floor(q(g) * 100))) end
+        end
+    end
+    if n > 0 then stat.smith = ("%s Reforge %d ครั้ง • %% ดีขึ้น %d ครั้ง • ได้ชิ้น A ใหม่ %d ชนิด"):format(os.date("%H:%M"), n, up, madeA); log(stat.smith) end
 end
 -- เหรียญปลุกพลัง (ดั้ม 14/12): Defs.AwakenReq(ตัว).medal = จำนวนที่ต้องใช้ • data.medals[ตัว] = ที่มี
 --   ตัว Mythic ทั่วไป: คราฟต์ด้วยแร่ Defs.MedalCraftCost (650) = Func("Evolve"):InvokeServer(ตัว, "craftmedal")
@@ -4085,7 +4118,7 @@ buildTab("ตัวละคร", function()
     toggle(sG, "APLGearBreakBelowA", "ใช้เฉพาะชิ้นซ้ำเกรดต่ำกว่า A", "กินได้แค่ชิ้นเกรด B / C / D (ชิ้นเกรด A / S / X เก็บไว้ • X ไม่กินเด็ดขาด)", false, function(v) cfg.gearBreakBelowA = v end)
     toggle(sG, "APLGearStack", "▶ ตีบวกชิ้นเกรด A ดีสุดของแต่ละชนิด", "เกียร์ทอง (Legendary ขึ้นไป) ไม่ต้องใส่อยู่: ชิ้น A/S/X ที่ดีสุดของแต่ละชนิด (เท่าจำนวนตัวในทีม) +1..+5 แล้วกินชิ้นซ้ำ B/C/D ชนิดเดียวกันขึ้น +10 • ไม่กิน A/S/X / ล็อก / ที่ใส่อยู่", false, function(v) cfg.gearStack = v end)
     toggle(sG, "APLSmithCraft", "▶ คราฟต์เกียร์ทองจากเศษแผนที่", "เศษแผนที่ครบ 150 -> คราฟต์ชิ้นทองของแผนที่นั้น (ชิ้นที่มีน้อยสุดก่อน) • เฉพาะแผนที่ที่ผ่านแล้ว", false, function(v) cfg.smithCraft = v end)
-    toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองที่ใส่อยู่ด้วยแร่ (หา S)", "สุ่ม % ใหม่จนถึง 90% (S) • ได้ดีกว่าถึงเปลี่ยน ไม่ดีกว่าเก็บของเดิม • ทอง 50 แร่ / ครั้ง", false, function(v) cfg.reforgeLoop = v end)
+    toggle(sG, "APLReforge", "▶ Reforge เกียร์ทองด้วยแร่ (หา S + ทำชิ้น A)", "ชิ้นที่ใส่อยู่: สุ่ม % ใหม่จนถึง 90% (S) • ชนิดที่ไม่มีชิ้น A เลย: Reforge ชิ้นดีสุดจนได้ A ไว้เป็นชิ้นหลักตีบวก • ได้ดีกว่าถึงเปลี่ยน • ทอง 50 แร่ / ครั้ง • เก็บแร่ไว้ตามที่ตั้ง", false, function(v) cfg.reforgeLoop = v end)
     input(sG, "APLOreKeep", "เก็บแร่ไว้อย่างน้อย", "แร่เหลือเท่านี้แล้วหยุด Reforge", "1000", true, function(v) cfg.oreKeep = tonumber(v) or 1000 end)
     toggle(sG, "APLGearLockTop", "ล็อกเกียร์สีรุ้ง (Mythic ขึ้นไป) ให้เอง", "ได้จาก Raid ฯลฯ -> ล็อกทันที กันโดนย่อย / กินเป็นวัตถุดิบ", false, function(v) cfg.gearLockTop = v end)
     toggle(sG, "APLGearEatA", "ใช้ชิ้นทองเกรด A เป็นวัตถุดิบตีบวกด้วย", "เก็บแค่ S / X • ชิ้น A เอาไปตีบวกชิ้นดีสุดของชนิดเดียวกันให้ถึง +10 (ไม่ตีบวกชิ้น A แยก)", false, function(v) cfg.gearEatA = v end)
