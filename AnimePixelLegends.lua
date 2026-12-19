@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.29 • 19/12"
+local VERSION = "v9.30 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3662,7 +3662,7 @@ X.AUC = {
         bidOn = false, cap = 500000, keep = 100000, minGearR = 5, minPetR = 4, minStars = 7, pages = 3, buyNow = false,
         kinds = { gear = true, pet = false, char = true, skin = true, other = false },
         sellOn = false, sellMinR = 5, sellMaxR = 5, sellPrice = 0, sellHours = 2, sellBuyNow = 0, claimOn = true,
-        picks = {},
+        picks = {}, sellGap = 1,
     },
     stat = "-", sellStat = "-", bids = 0, listed = 0, claimed = 0,
 }
@@ -3830,11 +3830,27 @@ function X.AUC.claimTick()
     local r = invoke("Auction", "claim", "all")
     if okOf(r) then X.AUC.claimed += 1; log("ประมูล: รับกล่องจดหมายแล้ว") end
 end
--- ส่งประมูล: เช็กทุก 1 วิ (ลูปแยก ไม่ต้องรอรอบประมูลซื้อ) • ลงได้เมื่อช่องลงขายว่างเท่านั้น
+-- ของกลับเข้ากระเป๋า (ประมูลไม่สำเร็จ / ได้ตัวลับ) เกมเด้งหน้า "SECRET FIGHTER! ... อยู่ในกระเป๋าของคุณ" (SecretGot)
+--   -> กด OK (ปุ่ม SecretGotOk ของเกม) ให้เลย หน้าจะได้ไม่ค้างบัง
+function X.AUC.closePopup()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local btn = pg and pg:FindFirstChild("SecretGotOk", true)
+    if not (btn and btn:IsA("GuiButton") and shownOnScreen(btn)) then return end
+    local fired = false
+    if typeof(firesignal) == "function" then fired = pcall(firesignal, btn.Activated) end
+    if not fired and typeof(getconnections) == "function" then
+        fired = pcall(function() for _, c in ipairs(getconnections(btn.Activated)) do c:Fire() end end)
+    end
+    if not fired then pcall(function() local w = pg:FindFirstChild("SecretGot", true); if w then w.Visible = false end end) end
+end
+-- ส่งประมูล: ลูปแยก เช็กทุก "ความไวส่งประมูล" (0.1 - 5 วิ) • ช่องลงขายว่าง = ส่งซ้ำจนกว่าเกมจะรับ
 task.spawn(function()
     while alive() do
-        if X.AUC.cfg.sellOn then pcall(X.AUC.sellTick) end
-        task.wait(1)
+        if X.AUC.cfg.sellOn then
+            pcall(X.AUC.closePopup)
+            pcall(X.AUC.sellTick)
+        end
+        task.wait(math.clamp(tonumber(X.AUC.cfg.sellGap) or 1, 0.1, 5))
     end
 end)
 task.spawn(function()
@@ -4512,6 +4528,7 @@ buildTab("ประมูล", function()
         UIS.set("APLAucPicks", {})
         pcall(function() pickDD:SetValue({}) end)
     end)
+    slider(sS, "APLAucSellGap", "ความไวส่งประมูล (วินาที)", "ส่งซ้ำทุกกี่วิจนกว่าเกมจะรับ • เกมรับได้ห่างกันอย่างน้อย ~2 วิ เร็วกว่านั้นเกมตอบว่าเร็วไปแล้วลองใหม่รอบถัดไป", 1, 0.1, 5, 1, function(v) c.sellGap = v end)
     input(sS, "APLAucSellPrice", "ราคาเริ่มต่อชิ้น (ไม่ต้องใส่ก็ได้)", "0 = ราคาแนะนำต่ำสุดของเกม • ของในกระเป๋าคูณจำนวนให้", "0", true, function(v) c.sellPrice = tonumber(v) or 0 end)
     input(sS, "APLAucSellBuyNow", "ราคาซื้อทันทีต่อชิ้น (ไม่ต้องใส่ก็ได้)", "0 = ไม่ตั้ง BUY NOW", "0", true, function(v) c.sellBuyNow = tonumber(v) or 0 end)
     local hrs = {}
