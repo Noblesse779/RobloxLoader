@@ -1,0 +1,857 @@
+-- +1 วิวัฒนาการของสแตนด์ (Stand Evolution) • ไก่ตัน
+-- เขียนจากดั้มเกม 20/12 (PlaceId 85462550428477) • ใช้คำสั่งเดียวกับปุ่มของเกมทั้งหมด ไม่ปลอมผลตีมอน / ไม่ใช้คำสั่งแอดมิน
+-- หลักการ (อ่านจากโค้ดเกม):
+--   พลัง (Data.Power) -> เลเวล = PowerConfig.Level(พลัง)  • พลังมาจาก: ยืนในโซนกระสอบ (เซิร์ฟเช็กตำแหน่งเอง) / ตีมอน
+--   เกิดใหม่ (Rebirth) ได้เมื่อเลเวล >= Progression.RebirthLevelRequirement(จำนวนเกิด) -> ตัวคูณพลัง + ปลดกระสอบแรงขึ้น
+--   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
+--   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
+--   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
+local VERSION = "v1.0 • 20/12"
+local env = (typeof(getgenv) == "function" and getgenv()) or _G
+env.SERun = (env.SERun or 0) + 1
+local RUN = env.SERun
+local function alive() return env.SERun == RUN end
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+
+local logs = {}
+local function log(s)
+    table.insert(logs, 1, os.date("%H:%M:%S ") .. tostring(s))
+    while #logs > 14 do table.remove(logs) end
+end
+
+---------------------------------------------------------------- โมดูลของเกม
+local M = {}
+local function req(path)
+    local ok, mod = pcall(function()
+        local cur = RS
+        for part in string.gmatch(path, "[^%.]+") do cur = cur:WaitForChild(part, 10) end
+        return require(cur)
+    end)
+    if ok then return mod end
+    log("โหลด " .. path .. " ไม่ได้")
+    return nil
+end
+M.PlayerState = req("Client.Core.PlayerState")
+M.Power = req("Shared.Config.PowerConfig")
+M.Prog = req("Shared.Rules.Progression")
+M.Rebirth = req("Shared.Config.RebirthConfig")
+M.Training = req("Shared.Config.TrainingConfig")
+M.Economy = req("Shared.Config.EconomyConfig")
+M.Place = req("Shared.Config.PlaceConfig")
+M.Teleport = req("Shared.Config.TeleportConfig")
+M.Level = req("Shared.Config.LevelConfig")
+M.Big = req("Shared.Util.Big")
+M.Daily = req("Shared.Rules.Daily")
+M.Worlds = req("Shared.WorldFolders")
+M.Settings = req("Client.Controllers.SettingsController")
+local Remotes = RS:WaitForChild("Remotes", 20)
+
+---------------------------------------------------------------- ตั้งค่า (บันทึกแยกตามไอดี)
+local cfg = {
+    kaitun = false,
+    -- ไก่ตันทำอะไรบ้าง (เปิดเป็นค่าเริ่มต้น)
+    autoAttack = true, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
+    equipBest = true, pets = true, rewards = true, ores = true, sell = true, antiAfk = true,
+    -- ฟาร์ม
+    farmMode = "สลับ (ฝึก + ตีมอน)", trainMin = 4, mobMin = 3, mobMargin = 0,
+    -- บอส
+    bossPct = 100, bossRetryAdd = 10, bossTimeout = 180,
+    -- แร่
+    keepRarity = "Legendary",
+    -- อัปเกรด (ลำดับความสำคัญ)
+    upCash = true, upLuck = true, upHealth = true, upCarry = true,
+    -- เดิน
+    moveMode = "เดิน + บินถ้าติด", flySpeed = 70,
+    codes = "",
+    hud = true,
+}
+local SAVE = { dir = "SEHub", file = "SEHub/cfg_" .. tostring(LocalPlayer.UserId) .. ".json", pending = false }
+local canFile = typeof(readfile) == "function" and typeof(writefile) == "function" and typeof(isfile) == "function"
+pcall(function()
+    if canFile and isfile(SAVE.file) then
+        local t = HttpService:JSONDecode(readfile(SAVE.file))
+        for k, v in pairs(type(t) == "table" and t or {}) do
+            if cfg[k] ~= nil and type(cfg[k]) == type(v) then cfg[k] = v end
+        end
+    end
+end)
+local function save()
+    if not canFile or SAVE.pending then return end
+    SAVE.pending = true
+    task.delay(1, function()
+        SAVE.pending = false
+        pcall(function()
+            if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder(SAVE.dir)) then makefolder(SAVE.dir) end
+            writefile(SAVE.file, HttpService:JSONEncode(cfg))
+            SAVE.at = os.date("%H:%M:%S")
+        end)
+    end)
+end
+
+---------------------------------------------------------------- ตัวช่วย
+local S = { state = "ปิดอยู่", boss = "-", farm = "-", up = "-", stand = "-", reward = "-", ore = "-", rebirth = "-",
+    bossFail = {}, bossWins = 0, rebirths = 0, ups = 0, start = os.clock() }
+local function data() return M.PlayerState and M.PlayerState.Data end
+local function num(v)
+    if type(v) == "number" then return v end
+    local n = tonumber(v)
+    if n then return n end
+    if M.Big and M.Big.toNumber then
+        local ok, r = pcall(M.Big.toNumber, v)
+        if ok and tonumber(r) then return tonumber(r) end
+    end
+    return 0
+end
+local function level(d)
+    d = d or data()
+    if not (d and M.Power) then return 0 end
+    local ok, lv = pcall(M.Power.Level, num(d.Power))
+    return ok and tonumber(lv) or 0
+end
+local function invoke(name, ...)
+    local r = Remotes and Remotes:FindFirstChild(name)
+    if not (r and r:IsA("RemoteFunction")) then return nil, "ไม่มีคำสั่ง " .. name end
+    local args = table.pack(...)
+    local done, ok, res, extra = false, false, nil, nil
+    task.spawn(function()
+        ok, res, extra = pcall(function() return r:InvokeServer(table.unpack(args, 1, args.n)) end)
+        done = true
+    end)
+    local t = os.clock() + 15
+    while not done and os.clock() < t do task.wait(0.05) end
+    if not done then return nil, "เซิร์ฟไม่ตอบ" end
+    if not ok then return nil, tostring(res) end
+    return res, extra
+end
+local function fire(name, ...)
+    local r = Remotes and Remotes:FindFirstChild(name)
+    if r and r:IsA("RemoteEvent") then pcall(r.FireServer, r, ...) end
+end
+local function okOf(r) return r == true or (type(r) == "table" and (r.ok == true or r.Ok == true)) end
+local function msgOf(r, e)
+    if okOf(r) then return "สำเร็จ" end
+    if type(r) == "table" then return tostring(r.err or r.msg or r.Reason or "ไม่สำเร็จ") end
+    if type(e) == "string" then return e end
+    return tostring(r)
+end
+local function fmt(n)
+    n = tonumber(n) or 0
+    local units = { "", "K", "M", "B", "T", "Qd", "Qn", "Sx", "Sp", "Oc", "No", "Dc" }
+    local i = 1
+    while math.abs(n) >= 1000 and i < #units do n = n / 1000; i += 1 end
+    return (i == 1 and tostring(math.floor(n)) or string.format("%.2f%s", n, units[i]))
+end
+local function root()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChild("HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
+end
+
+---------------------------------------------------------------- แผนที่: โซน / บอส / มอน / กระสอบ
+local MAP = {}
+-- บอสตามลำดับโลก (PlaceConfig) + เลเวลจากจุดเกิดบอสในแมพ
+function MAP.bosses()
+    local list = {}
+    for w = 1, 2 do
+        local wc = M.Place and M.Place.Worlds and M.Place.Worlds[w]
+        for _, b in ipairs(wc and wc.Bosses or {}) do
+            table.insert(list, { id = b.Id, gate = b.Gate, world = w, lvl = b.Levels and b.Levels.Boss or nil })
+        end
+    end
+    return list
+end
+function MAP.spawns(world)
+    local out = {}
+    local areas = M.Worlds and M.Worlds.Areas and M.Worlds.Areas(world)
+    for _, area in ipairs(areas and areas:GetChildren() or {}) do
+        local sp = area:FindFirstChild("EnemySpawns")
+        for _, p in ipairs(sp and sp:GetChildren() or {}) do
+            if p:IsA("BasePart") and p:GetAttribute("Enemy") then
+                table.insert(out, { part = p, area = area:GetAttribute("AreaId"), enemy = p:GetAttribute("Enemy"),
+                    gate = p:GetAttribute("Gate"), lvl = tonumber(p:GetAttribute("Level")) or 0, world = world })
+            end
+        end
+    end
+    return out
+end
+function MAP.bossSpawn(gate)
+    for w = 1, 2 do
+        for _, s in ipairs(MAP.spawns(w)) do if s.gate == gate then return s end end
+    end
+    return nil
+end
+function MAP.beaten(d, gate) return type(d.Gates) == "table" and d.Gates[gate] == true end
+-- บอสตัวถัดไปที่ยังไม่ผ่าน (โลก 2 นับเมื่อโลก 1 ผ่านครบ)
+function MAP.nextBoss(d)
+    for _, b in ipairs(MAP.bosses()) do
+        if not MAP.beaten(d, b.gate) then
+            if b.world == 2 then
+                local open = RS:GetAttribute("WorldOpen2") ~= false
+                pcall(function() if M.Place.Unlocked then open = M.Place.Unlocked(d, 2) == true end end)
+                if not open then return nil, "ผ่านโลก 1 ครบแล้ว รอโลก 2 เปิด" end
+            end
+            local sp = MAP.bossSpawn(b.gate)
+            b.lvl = sp and sp.lvl or b.lvl or 0
+            b.spawn = sp
+            return b
+        end
+    end
+    return nil, "ผ่านบอสครบทุกตัวแล้ว"
+end
+-- โซนที่ไปได้: โซนที่ตีบอสผ่านแล้ว + โซนถัดไป (บอสยังไม่ผ่าน)
+function MAP.openAreas(d)
+    local open, nextGate = {}, nil
+    for _, b in ipairs(MAP.bosses()) do
+        if MAP.beaten(d, b.gate) then open[b.gate] = true
+        elseif not nextGate then nextGate = b.gate; open[b.gate] = true end
+    end
+    return open
+end
+-- จุดตีมอนที่ดีสุด: เลเวลสูงสุดที่ไม่เกินเลเวลเรา + ระยะเผื่อ (ไม่ใช่บอส) ในโซนที่ไปได้
+function MAP.bestMobPad(d)
+    local lv = level(d) + (cfg.mobMargin or 0)
+    local open = MAP.openAreas(d)
+    local best, low
+    for w = 1, 2 do
+        for _, s in ipairs(MAP.spawns(w)) do
+            local areaOpen = open[s.area] or open[s.gate or ""] or s.area == "StageTutorial"
+            -- ชื่อ Area กับ Gate ตรงกันทุกโซน ยกเว้นโซนแรก (StageTutorial / Tutorial)
+            if s.area == "StageTutorial" then areaOpen = true end
+            local wOpen = w == 1
+            if w == 2 then pcall(function() wOpen = M.Place.Unlocked(d, 2) == true end) end
+            if not s.gate and areaOpen and wOpen then
+                if s.lvl <= lv and (not best or s.lvl > best.lvl) then best = s end
+                if not low or s.lvl < low.lvl then low = s end
+            end
+        end
+    end
+    return best or low
+end
+-- กระสอบที่แรงสุดที่ปลดแล้ว (ไม่เอากระสอบเสียเงิน)
+function MAP.bestBag(d)
+    local reb = tonumber(d.Rebirths) or 0
+    local best, bestM, bestHit
+    for _, folder in ipairs(M.Training and M.Training.StationsFolders and M.Training.StationsFolders() or {}) do
+        for _, st in ipairs(folder:GetChildren()) do
+            local mult = st:GetAttribute("Multiplier")
+            local need = type(mult) == "number" and M.Training.Unlock and M.Training.Unlock[mult]
+            local tz = st:FindFirstChild("TrainZone")
+            local hit = tz and tz:FindFirstChild("Hitbox")
+            if need and need <= reb and not st:GetAttribute("PaidBag") and hit and (not bestM or mult > bestM) then
+                best, bestM, bestHit = st, mult, hit
+            end
+        end
+    end
+    return best, bestM, bestHit
+end
+
+---------------------------------------------------------------- การเคลื่อนที่
+local MOVE = {}
+function MOVE.fly(pos)
+    local hrp = root()
+    if not hrp then return false end
+    local speed = math.max(20, tonumber(cfg.flySpeed) or 70)
+    local t0 = os.clock()
+    while alive() and hrp.Parent and (hrp.Position - pos).Magnitude > 4 and os.clock() - t0 < 60 do
+        local dir = pos - hrp.Position
+        local step = math.min(dir.Magnitude, speed * 0.05)
+        hrp.CFrame = CFrame.new(hrp.Position + dir.Unit * step, pos)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        task.wait(0.05)
+    end
+    return (hrp.Position - pos).Magnitude <= 6
+end
+-- เดินไปจุดหมาย • ติดเกิน 4 วิ -> บินส่วนที่เหลือ (ตามที่ตั้ง)
+function MOVE.to(pos, tol)
+    tol = tol or 6
+    local hrp, hum = root()
+    if not (hrp and hum) then return false end
+    if cfg.moveMode == "บินอย่างเดียว" then return MOVE.fly(pos) end
+    local lastD, stuck, t0 = math.huge, os.clock(), os.clock()
+    while alive() and (hrp.Position - pos).Magnitude > tol do
+        if os.clock() - t0 > 90 then break end
+        hum:MoveTo(pos)
+        local dist = (hrp.Position - pos).Magnitude
+        if dist < lastD - 1 then lastD, stuck = dist, os.clock() end
+        if os.clock() - stuck > 4 then
+            if cfg.moveMode == "เดินอย่างเดียว" then hum.Jump = true; stuck = os.clock() else return MOVE.fly(pos) end
+        end
+        task.wait(0.25)
+    end
+    return (hrp.Position - pos).Magnitude <= tol + 2
+end
+-- โลกที่ยืนอยู่ตอนนี้ (โลก 2 อยู่แกน X ~3000)
+function MOVE.world()
+    local hrp = root()
+    if not (hrp and M.Teleport and M.Teleport.WorldAt) then return 1 end
+    local ok, w = pcall(M.Teleport.WorldAt, hrp.Position)
+    return ok and w or 1
+end
+-- กลับบ้านของโลกนั้น (คำสั่งเดียวกับปุ่มกลับบ้าน / ประตูโลกของเกม)
+function MOVE.home(world)
+    if world then fire("TeleportHome", "World", world) else fire("TeleportHome") end
+    task.wait(2.5)
+end
+-- ไปโซน: วาร์ปของเกม (เฉพาะโซนที่ตีบอสผ่านแล้ว) ไม่ได้ -> เดิน/บินจากตำแหน่งปัจจุบัน
+function MOVE.area(areaKey, targetPos, world)
+    local hrp = root()
+    if not hrp then return false end
+    if targetPos and (hrp.Position - targetPos).Magnitude < 250 then return true end
+    -- อยู่คนละโลก: ใช้ประตูโลกของเกมก่อน
+    if world and MOVE.world() ~= world then MOVE.home(world) end
+    local d = data()
+    local tp = M.Teleport and M.Teleport.Find and M.Teleport.Find(areaKey)
+    if tp and d and M.Teleport.IsBeaten(d, tp) then
+        local r = invoke("ZoneTeleport", areaKey)
+        if r == true or okOf(r) then task.wait(2.5); return true end
+    end
+    -- ยังไม่ผ่านบอสโซนนี้ = วาร์ปไม่ได้: วาร์ปไปโซนไกลสุดที่ผ่านแล้ว แล้วเดินต่อ
+    local far = d and M.Teleport and M.Teleport.Furthest and M.Teleport.Furthest(d, world)
+    if far and far ~= areaKey and far ~= (M.Teleport.HOME or "Home") then
+        local r = invoke("ZoneTeleport", far)
+        if r == true or okOf(r) then task.wait(2.5) end
+    end
+    return true
+end
+
+---------------------------------------------------------------- ตีมอน / แร่
+local ORE = {}
+function ORE.carried() return tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0 end
+function ORE.capacity()
+    local d = data()
+    local cap = (M.Economy and M.Economy.BASE_CARRY) or 4
+    pcall(function()
+        local up = M.Economy.Upgrade("Carry")
+        cap = up.Effect(M.Economy.Level(d, "Carry"))
+    end)
+    return cap
+end
+-- เก็บแร่ที่ตกอยู่ใกล้ๆ (ปุ่ม "Pick up" ของเกม ระยะ 10)
+function ORE.pickup(range)
+    if not cfg.ores or ORE.carried() >= ORE.capacity() then return 0 end
+    local hrp = root()
+    if not hrp then return 0 end
+    local n = 0
+    for _, pp in ipairs(workspace:GetDescendants()) do
+        if pp:IsA("ProximityPrompt") and pp.ActionText == "Pick up" and pp.Enabled and pp.Parent and pp.Parent:IsA("BasePart") then
+            local d = (pp.Parent.Position - hrp.Position).Magnitude
+            if d <= (range or 40) then
+                if d > 8 then MOVE.to(pp.Parent.Position, 5) end
+                if typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pp) end
+                n += 1
+                task.wait(0.15)
+                if ORE.carried() >= ORE.capacity() then break end
+            end
+        end
+    end
+    return n
+end
+-- กระเป๋าเต็ม -> กลับบ้านเข้า SafeZone ให้เกมฝาก -> ขาย (เก็บระดับที่ตั้งไว้ขึ้นไป)
+function ORE.bank()
+    if ORE.carried() <= 0 then return end
+    S.ore = "กระเป๋าแร่เต็ม -> กลับบ้านฝาก"
+    local w = MOVE.world()
+    MOVE.home(w)
+    local zone
+    pcall(function()
+        local wf = M.Worlds.Find(w)
+        local sz = wf and wf:FindFirstChild("SafeZones")
+        zone = sz and sz:FindFirstChildWhichIsA("BasePart", true)
+    end)
+    if zone then MOVE.to(zone.Position, 8) end
+    local t = os.clock() + 6
+    while ORE.carried() > 0 and os.clock() < t do task.wait(0.3) end
+    if cfg.sell then
+        local keep = cfg.keepRarity ~= "ขายหมด" and cfg.keepRarity or false
+        local r, e = invoke("SellAll", keep)
+        S.ore = "ฝากแร่แล้ว • ขาย: " .. msgOf(r, e)
+    else
+        S.ore = "ฝากแร่แล้ว (ไม่ได้เปิดขาย)"
+    end
+    log(S.ore)
+end
+
+---------------------------------------------------------------- ระบบเสริม (ไก่ตันทำให้)
+local SYS = {}
+function SYS.autoAttack()
+    if not (cfg.autoAttack and M.Settings) then return end
+    local ok, on = pcall(M.Settings.Get, "AutoAttack")
+    if ok and on ~= true then pcall(M.Settings.Set, "AutoAttack", true); log("เปิด Auto Attack ของเกม") end
+end
+function SYS.rebirth()
+    if not cfg.rebirth then return end
+    local d = data()
+    if not (d and M.Prog) then return end
+    local need = M.Prog.RebirthLevelRequirement(tonumber(d.Rebirths) or 0)
+    local lv = level(d)
+    S.rebirth = ("เลเวล %d / ต้องการ %s (เกิดใหม่ %d ครั้ง)"):format(lv, tostring(need), tonumber(d.Rebirths) or 0)
+    if need and need ~= math.huge and lv >= need then
+        local r, e = invoke("Rebirth")
+        if okOf(r) or (data() and (tonumber(data().Rebirths) or 0) > (tonumber(d.Rebirths) or 0)) then
+            S.rebirths += 1
+            log(("เกิดใหม่สำเร็จ -> %d ครั้ง"):format(tonumber(data().Rebirths) or 0))
+            task.wait(1)
+            if cfg.equipBest then invoke("EquipBest") end
+        else
+            S.rebirth = "เกิดใหม่ไม่ได้: " .. msgOf(r, e)
+        end
+    end
+end
+-- อัปเกรดแร่ด้วยเหรียญ (หน้า Upgrades): ถูกสุดที่เปิดแล้วก่อน
+function SYS.upgrades()
+    if not (cfg.upgrade and M.Economy) then return end
+    local bought = 0
+    for _ = 1, 20 do
+        local d = data()
+        if not d then break end
+        local coins = num(d.Cash)
+        local pick, pickCost
+        for _, id in ipairs({ "Cash", "Luck", "Health", "Carry" }) do
+            if cfg["up" .. id] then
+                local up = M.Economy.Upgrade(id)
+                local lv = M.Economy.Level(d, id)
+                if up and lv < up.maxLevel and M.Economy.UpgradeOpen(d, id, lv + 1) then
+                    local cost = up.Cost(lv + 1)
+                    if cost <= coins and (not pickCost or cost < pickCost) then pick, pickCost = id, cost end
+                end
+            end
+        end
+        if not pick then break end
+        local r = invoke("BuyOreUpgrade", pick)
+        if not okOf(r) then break end
+        bought += 1; S.ups += 1
+        task.wait(0.3)
+    end
+    if bought > 0 then S.up = ("%s อัปเกรด %d ครั้ง"):format(os.date("%H:%M"), bought); log(S.up) end
+end
+-- สแตนด์: ใช้ลูกศรทั้งหมด -> ใส่ตัวดีสุด -> อัปเลเวลด้วยตัวซ้ำ + เหรียญ
+function SYS.stands()
+    local d = data()
+    if not d then return end
+    local did = {}
+    if cfg.arrows then
+        for key, count in pairs(type(d.Arrows) == "table" and d.Arrows or {}) do
+            if (tonumber(count) or 0) > 0 then
+                local r, e = invoke("UseArrow", key, "All")
+                table.insert(did, ("ลูกศร %s x%d: %s"):format(tostring(key), tonumber(count) or 0, msgOf(r, e)))
+                task.wait(2)
+            end
+        end
+    end
+    if cfg.standLevel and M.Level then
+        for key, c in pairs(type(d.Cards) == "table" and d.Cards or {}) do
+            local lv, cnt = tonumber(c.Level) or 1, tonumber(c.Count) or 0
+            if lv < (M.Level.MAX_LEVEL or 10) and cnt > M.Level.Cost(lv) then
+                local r = invoke("LevelStand", key)
+                if okOf(r) then table.insert(did, ("อัปเลเวล %s -> %d"):format(tostring(key), lv + 1)) end
+                task.wait(0.4)
+            end
+        end
+    end
+    if cfg.equipBest then invoke("EquipBest") end
+    if cfg.pets and type(d.Pets) == "table" and next(d.Pets.Owned or {}) then invoke("Pets", "EquipBest") end
+    if #did > 0 then S.stand = os.date("%H:%M ") .. table.concat(did, " • "); log(S.stand) end
+end
+-- รางวัล: พลังออฟไลน์ / รายวัน / เควส / สมุดสแตนด์ / ของขวัญกลุ่ม / โค้ด
+SYS.codesDone = {}
+function SYS.rewards()
+    if not cfg.rewards then return end
+    local d = data()
+    if not d then return end
+    local got = {}
+    if type(d.OfflinePower) == "table" and num(d.OfflinePower.Pending) > 0 then
+        if okOf(invoke("OfflinePowerCollect")) then table.insert(got, "พลังออฟไลน์") end
+    end
+    pcall(function()
+        if M.Daily and M.Daily.Ready and M.Daily.Ready(d, workspace:GetServerTimeNow()) then
+            if okOf(invoke("DailyClaim")) then table.insert(got, "รายวัน") end
+        end
+    end)
+    for i, slot in ipairs(type(d.Quests) == "table" and d.Quests.Slots or {}) do
+        if type(slot) == "table" and (tonumber(slot.Progress) or 0) >= (tonumber(slot.Target) or math.huge) then
+            if okOf(invoke("ClaimQuest", i)) then table.insert(got, "เควส " .. tostring(slot.Kind)) end
+        end
+    end
+    for key in pairs(type(d.Index) == "table" and d.Index or {}) do
+        if not (type(d.IndexClaims) == "table" and d.IndexClaims[key]) then
+            if okOf(invoke("ClaimIndex", key)) then table.insert(got, "สมุด " .. tostring(key)) end
+        end
+    end
+    if type(d.GroupGift) == "table" and not d.GroupGift.Claimed and os.clock() - (SYS.groupAt or -1e9) > 600 then
+        SYS.groupAt = os.clock()
+        if okOf(invoke("GroupGift")) then table.insert(got, "ของขวัญกลุ่ม") end
+    end
+    for code in string.gmatch(cfg.codes or "", "[%w_%-]+") do
+        code = code:upper()
+        if not SYS.codesDone[code] and not (type(d.PromoCodes) == "table" and d.PromoCodes[code]) then
+            SYS.codesDone[code] = true
+            local r, e = invoke("PromoCode", code)
+            table.insert(got, ("โค้ด %s: %s"):format(code, msgOf(r, e)))
+        end
+    end
+    if #got > 0 then S.reward = os.date("%H:%M ") .. table.concat(got, " • "); log(S.reward) end
+end
+
+---------------------------------------------------------------- ไก่ตัน: ฟาร์ม -> พร้อมตีบอส -> ตีบอส -> เกิดใหม่
+local KT = { phase = "farm", phaseUntil = 0, mixTrain = true }
+-- เลเวลที่ต้องมีก่อนไปตีบอส: เลเวลบอส x % ที่ตั้ง + แพ้ครั้งละ +% (กันไปแพ้ซ้ำ)
+function KT.bossNeed(b)
+    local fails = S.bossFail[b.gate] or 0
+    return math.ceil((b.lvl or 0) * (cfg.bossPct + fails * cfg.bossRetryAdd) / 100)
+end
+function KT.fightBoss(b, manual)
+    local sp = b.spawn
+    if not sp then S.boss = "หาจุดบอส " .. tostring(b.id) .. " ในแมพไม่เจอ"; return false end
+    S.state = ("ไปตีบอส %s (Lv %d)"):format(tostring(b.id), b.lvl or 0)
+    log(S.state)
+    MOVE.area(sp.area, sp.part.Position, sp.world)
+    MOVE.to(sp.part.Position + Vector3.new(0, 3, 0), 10)
+    local t0 = os.clock()
+    while alive() and (manual or cfg.kaitun) and os.clock() - t0 < cfg.bossTimeout do
+        local d = data()
+        if d and MAP.beaten(d, b.gate) then
+            S.bossWins += 1
+            S.boss = ("ชนะ %s แล้ว! โซนถัดไปเปิด"):format(tostring(b.id))
+            log(S.boss)
+            S.bossFail[b.gate] = nil
+            return true
+        end
+        local hrp, hum = root()
+        if not hum or hum.Health <= 0 or LocalPlayer:GetAttribute("Downed") then break end
+        -- อยู่ใกล้จุดบอสตลอด (Auto Attack ของเกมตีให้)
+        if hrp and (hrp.Position - sp.part.Position).Magnitude > 45 then MOVE.to(sp.part.Position, 12) end
+        S.state = ("ตีบอส %s • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
+        task.wait(0.5)
+    end
+    -- ปิดไก่ตันกลางทาง = ไม่นับว่าแพ้
+    if not manual and not cfg.kaitun then S.boss = "หยุดตีบอส (ปิดไก่ตัน)"; return false end
+    S.bossFail[b.gate] = (S.bossFail[b.gate] or 0) + 1
+    S.boss = ("แพ้/หมดเวลา %s (ครั้งที่ %d) -> กลับไปฟาร์ม รอบหน้าต้องเลเวล %d"):format(tostring(b.id), S.bossFail[b.gate], KT.bossNeed(b))
+    log(S.boss)
+    task.wait(3)
+    return false
+end
+function KT.train(untilT)
+    local d = data()
+    local bag, mult, hit = MAP.bestBag(d)
+    if not (bag and hit) then return false end
+    S.farm = ("ฝึกที่ %s (x%s)"):format(tostring(bag:GetAttribute("DisplayName") or bag.Name), tostring(mult))
+    local bw = 1
+    pcall(function() if M.Worlds.Find(2) and bag:IsDescendantOf(M.Worlds.Find(2)) then bw = 2 end end)
+    local hrp = root()
+    if hrp and (hrp.Position - hit.Position).Magnitude > 200 then MOVE.home(bw) end
+    MOVE.to(hit.Position, 3)
+    while alive() and cfg.kaitun and os.clock() < untilT do
+        local h = root()
+        if h and (h.Position - hit.Position).Magnitude > 6 then MOVE.to(hit.Position, 3) end
+        S.state = S.farm .. (" • อีก %d วิ"):format(math.max(0, math.floor(untilT - os.clock())))
+        task.wait(1)
+        if KT.readyBoss() then break end
+    end
+    return true
+end
+function KT.mobs(untilT)
+    local d = data()
+    local pad = MAP.bestMobPad(d)
+    if not pad then return false end
+    S.farm = ("ตีมอน %s Lv %d (%s)"):format(tostring(pad.enemy), pad.lvl, tostring(pad.area))
+    MOVE.area(pad.area, pad.part.Position, pad.world)
+    MOVE.to(pad.part.Position, 10)
+    while alive() and cfg.kaitun and os.clock() < untilT do
+        if cfg.ores then
+            ORE.pickup(45)
+            if ORE.carried() >= ORE.capacity() then ORE.bank(); MOVE.area(pad.area, pad.part.Position, pad.world); MOVE.to(pad.part.Position, 10) end
+        end
+        local h = root()
+        if h and (h.Position - pad.part.Position).Magnitude > 60 then MOVE.to(pad.part.Position, 10) end
+        S.state = S.farm .. (" • อีก %d วิ"):format(math.max(0, math.floor(untilT - os.clock())))
+        task.wait(1)
+        if KT.readyBoss() then break end
+    end
+    return true
+end
+function KT.readyBoss()
+    if not cfg.boss then return false end
+    local d = data()
+    local b = d and MAP.nextBoss(d)
+    return b and level(d) >= KT.bossNeed(b) or false
+end
+function KT.step()
+    local d = data()
+    if not d then S.state = "รอข้อมูลผู้เล่น..."; task.wait(1); return end
+    -- 1) พร้อมตีบอส -> ไปตี
+    if cfg.boss then
+        local b, why = MAP.nextBoss(d)
+        if b then
+            local need = KT.bossNeed(b)
+            S.boss = ("บอสถัดไป %s (%s) Lv %d • ต้องเลเวล %d • ตอนนี้ %d"):format(tostring(b.id), tostring(b.gate), b.lvl or 0, need, level(d))
+            if level(d) >= need then KT.fightBoss(b); return end
+        else
+            S.boss = tostring(why)
+        end
+    end
+    -- 2) ฟาร์ม: ฝึก / ตีมอน / สลับ
+    local mode = cfg.farmMode
+    if mode == "ฝึกกระสอบอย่างเดียว" then
+        KT.train(os.clock() + 30)
+    elseif mode == "ตีมอนอย่างเดียว" then
+        KT.mobs(os.clock() + 30)
+    else
+        KT.mixTrain = not KT.mixTrain
+        if KT.mixTrain then KT.train(os.clock() + cfg.trainMin * 60) else KT.mobs(os.clock() + cfg.mobMin * 60) end
+    end
+end
+
+-- ลูปหลักไก่ตัน
+task.spawn(function()
+    while alive() do
+        if cfg.kaitun then
+            local ok, e = pcall(KT.step)
+            if not ok then log("ไก่ตันพัง: " .. tostring(e)); task.wait(2) end
+        else
+            S.state = "ปิดอยู่"
+            task.wait(1)
+        end
+        task.wait(0.2)
+    end
+end)
+-- ลูประบบเสริม (ทำเบื้องหลังตลอดตอนไก่ตันเปิด ไม่ต้องรอฟาร์มจบ)
+task.spawn(function()
+    local nextT = {}
+    local jobs = {
+        { "autoAttack", 10, SYS.autoAttack }, { "rebirth", 5, SYS.rebirth }, { "upgrade", 10, SYS.upgrades },
+        { "stands", 30, SYS.stands }, { "rewards", 60, SYS.rewards },
+    }
+    while alive() do
+        if cfg.kaitun then
+            for _, j in ipairs(jobs) do
+                if os.clock() >= (nextT[j[1]] or 0) then
+                    nextT[j[1]] = os.clock() + j[2]
+                    local ok, e = pcall(j[3])
+                    if not ok then log(j[1] .. " พัง: " .. tostring(e)) end
+                end
+            end
+        end
+        task.wait(1)
+    end
+end)
+-- กันหลุด AFK
+pcall(function()
+    local VU = game:GetService("VirtualUser")
+    LocalPlayer.Idled:Connect(function()
+        if alive() and cfg.antiAfk then pcall(function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end) end
+    end)
+end)
+
+---------------------------------------------------------------- หน้าต่าง (WindUI)
+local UI = { opts = {}, ready = false }
+local WindUI
+do
+    local url = "https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"
+    local file = "SEHub/windui.lua"
+    local ok, lib = pcall(function()
+        local src
+        if canFile and isfile(file) then src = readfile(file) end
+        if not src or #src < 1000 then
+            src = game:HttpGet(url)
+            pcall(function()
+                if typeof(makefolder) == "function" and not (typeof(isfolder) == "function" and isfolder("SEHub")) then makefolder("SEHub") end
+                writefile(file, src)
+            end)
+        end
+        return loadstring(src)()
+    end)
+    if ok and type(lib) == "table" then WindUI = lib else
+        ok, lib = pcall(function() return loadstring(game:HttpGet(url))() end)
+        WindUI = ok and type(lib) == "table" and lib or nil
+    end
+end
+if not WindUI then log("โหลด WindUI ไม่ได้"); return end
+
+local Window = WindUI:CreateWindow({
+    Title = "Stand Evolution • ไก่ตัน", Author = VERSION, Folder = "SEHub", Icon = "zap",
+    Size = UDim2.fromOffset(720, 520), Theme = "Dark", Transparent = false, SideBarWidth = 180,
+    OpenButton = { Title = "SE", Enabled = true, Draggable = true },
+})
+pcall(function() Window:SetToggleKey(Enum.KeyCode.H) end)
+pcall(function()
+    local cam = workspace.CurrentCamera
+    local v = cam.ViewportSize
+    Window:SetUIScale(math.clamp(math.min(v.X * 0.6 / 720, v.Y * 0.75 / 520, 1), 0.4, 1.2))
+end)
+
+-- ตัวช่วยสร้างปุ่ม: ค่าเริ่มต้นจาก cfg (ที่บันทึกไว้) • เปลี่ยนแล้วบันทึกทันที
+local function section(tab, title) local ok, s = pcall(function() return tab:Section({ Title = title, Opened = true }) end) return ok and s or tab end
+local function toggle(sec, key, title, desc, fn)
+    local el = sec:Toggle({ Title = title, Desc = desc, Value = cfg[key] == true, Callback = function(v)
+        cfg[key] = v == true
+        if UI.ready then save() end
+        if fn then pcall(fn, cfg[key]) end
+    end })
+    UI.opts[key] = el
+    return el
+end
+local function slider(sec, key, title, desc, min, max, step)
+    return sec:Slider({ Title = title, Desc = desc, Step = step or 1, Value = { Min = min, Max = max, Default = cfg[key] }, Callback = function(v)
+        cfg[key] = tonumber(v) or cfg[key]
+        if UI.ready then save() end
+    end })
+end
+local function dropdown(sec, key, title, desc, values)
+    return sec:Dropdown({ Title = title, Desc = desc, Values = values, Value = cfg[key], Callback = function(v)
+        if type(v) == "string" then cfg[key] = v; if UI.ready then save() end end
+    end })
+end
+local function para(sec, title) local ok, p = pcall(function() return sec:Paragraph({ Title = title, Desc = "-" }) end) return ok and p or nil end
+local function setP(p, t) if p then pcall(function() p:SetDesc(t) end) end end
+
+local T = {
+    kt = Window:Tab({ Title = "ไก่ตัน", Icon = "zap" }),
+    farm = Window:Tab({ Title = "ฟาร์ม / บอส", Icon = "swords" }),
+    up = Window:Tab({ Title = "อัปเกรด / สแตนด์", Icon = "trending-up" }),
+    reward = Window:Tab({ Title = "รางวัล / แร่", Icon = "gift" }),
+    misc = Window:Tab({ Title = "ตั้งค่า", Icon = "settings" }),
+}
+
+-- ไก่ตัน
+local P = {}
+do
+    local s1 = section(T.kt, "1. เปิดไก่ตัน")
+    P.kt = para(s1, "สถานะ")
+    toggle(s1, "kaitun", "⚡ เปิดโหมดไก่ตัน", "ฟาร์มพลัง -> เลเวลถึงเมื่อไหร่ไปตีบอสโซนถัดไป -> เกิดใหม่เมื่อถึงเกณฑ์ • อัปเกรด/สแตนด์/รางวัล/แร่ ทำเบื้องหลังให้เอง", function(v)
+        if UI.ready then log(v and "เปิดไก่ตัน" or "ปิดไก่ตัน") end
+        if v then S.start = os.clock() end
+    end)
+    local s2 = section(T.kt, "2. สิ่งที่ไก่ตันทำ (เปิดให้แล้วทั้งหมด)")
+    toggle(s2, "autoAttack", "เปิด Auto Attack ของเกม", "ตีมอน/บอสใกล้ตัวให้เอง (ตั้งค่าเดียวกับในเกม)")
+    toggle(s2, "boss", "ไปตีบอสเมื่อเลเวลถึง", "ชนะ = โซนถัดไปเปิด • แพ้ = กลับไปฟาร์มเพิ่ม")
+    toggle(s2, "rebirth", "เกิดใหม่อัตโนมัติ", "เลเวลถึงเกณฑ์เกิดใหม่เมื่อไหร่กดให้ (ได้ตัวคูณพลัง + กระสอบแรงขึ้น)")
+    toggle(s2, "upgrade", "อัปเกรดด้วยเหรียญ", "Cash / Luck / Health / Carry ตัวที่ถูกสุดก่อน")
+    toggle(s2, "arrows", "ใช้ลูกศรสแตนด์ทั้งหมด", "ได้สแตนด์ใหม่ / ตัวซ้ำ")
+    toggle(s2, "standLevel", "อัปเลเวลสแตนด์", "ใช้ตัวซ้ำ + เหรียญ (สูงสุด Lv 10, +25% พลัง/เลเวล)")
+    toggle(s2, "equipBest", "ใส่สแตนด์ที่ดีสุด", "ปุ่ม Equip Best ของเกม")
+    toggle(s2, "pets", "ใส่สัตว์เลี้ยงที่ดีสุด")
+    toggle(s2, "rewards", "รับรางวัล", "พลังออฟไลน์ • รายวัน • เควส • สมุดสแตนด์ • ของขวัญกลุ่ม • โค้ด")
+    toggle(s2, "ores", "เก็บแร่ + ฝาก", "แร่ตกพื้นเก็บให้ • กระเป๋าเต็มกลับบ้านฝาก")
+    toggle(s2, "sell", "ขายแร่หลังฝาก", "ได้เหรียญไว้อัปเกรด (เก็บระดับที่ตั้งไว้ในแท็บรางวัล/แร่)")
+end
+
+-- ฟาร์ม / บอส
+do
+    local s1 = section(T.farm, "1. วิธีฟาร์มพลัง")
+    dropdown(s1, "farmMode", "วิธีฟาร์ม", "ฝึกกระสอบ = ปลอดภัย AFK • ตีมอน = ได้พลัง + แร่ + เหรียญ", { "สลับ (ฝึก + ตีมอน)", "ฝึกกระสอบอย่างเดียว", "ตีมอนอย่างเดียว" })
+    slider(s1, "trainMin", "สลับ: ฝึกกี่นาที", nil, 1, 30)
+    slider(s1, "mobMin", "สลับ: ตีมอนกี่นาที", nil, 1, 30)
+    slider(s1, "mobMargin", "ตีมอนเลเวลสูงกว่าเราได้กี่เลเวล", "0 = เลือกมอนที่เลเวลไม่เกินเรา", 0, 50)
+    local s2 = section(T.farm, "2. ตีบอส")
+    P.boss = para(s2, "บอส")
+    slider(s2, "bossPct", "ไปตีบอสเมื่อเลเวลถึงกี่ % ของเลเวลบอส", "100 = เลเวลเท่าบอส", 50, 200)
+    slider(s2, "bossRetryAdd", "แพ้แล้วรอบหน้าบวกเพิ่มกี่ %", nil, 0, 50)
+    slider(s2, "bossTimeout", "ตีบอสนานสุดกี่วินาที", "เกินนี้นับว่าแพ้ กลับไปฟาร์ม", 60, 600)
+    s2:Button({ Title = "ไปตีบอสถัดไปเดี๋ยวนี้", Desc = "ไม่รอเลเวล", Callback = function()
+        task.spawn(function() local d = data(); local b = d and MAP.nextBoss(d); if b then KT.fightBoss(b, true) end end)
+    end })
+end
+
+-- อัปเกรด / สแตนด์
+do
+    local s1 = section(T.up, "1. อัปเกรดด้วยเหรียญ")
+    P.up = para(s1, "อัปเกรด")
+    toggle(s1, "upCash", "Cash (เหรียญ +%)")
+    toggle(s1, "upLuck", "Luck (โชค)")
+    toggle(s1, "upHealth", "More HP (เลือด)")
+    toggle(s1, "upCarry", "Carry (ถือแร่ได้มากขึ้น)")
+    s1:Button({ Title = "อัปเกรดตอนนี้", Callback = function() task.spawn(SYS.upgrades) end })
+    local s2 = section(T.up, "2. สแตนด์")
+    P.stand = para(s2, "สแตนด์")
+    s2:Button({ Title = "ใช้ลูกศร + อัปเลเวล + ใส่ดีสุด ตอนนี้", Callback = function() task.spawn(SYS.stands) end })
+    s2:Button({ Title = "เกิดใหม่ตอนนี้ (ถ้าถึงเกณฑ์)", Callback = function() task.spawn(SYS.rebirth) end })
+end
+
+-- รางวัล / แร่
+do
+    local s1 = section(T.reward, "1. รางวัล")
+    P.reward = para(s1, "รางวัล")
+    s1:Input({ Title = "โค้ด (คั่นด้วยเว้นวรรค)", Desc = "ใส่ครั้งเดียว สคริปต์แลกให้ทุกไอดี", Value = cfg.codes, Placeholder = "CODE1 CODE2", Callback = function(v)
+        cfg.codes = tostring(v or ""); if UI.ready then save() end
+    end })
+    s1:Button({ Title = "รับรางวัลตอนนี้", Callback = function() task.spawn(SYS.rewards) end })
+    local s2 = section(T.reward, "2. แร่")
+    P.ore = para(s2, "แร่")
+    dropdown(s2, "keepRarity", "ขายแร่: เก็บระดับนี้ขึ้นไปไว้", "เก็บไว้ตีเกราะที่ Forge", { "ขายหมด", "Rare", "Epic", "Legendary", "Mythic", "Secret" })
+    s2:Button({ Title = "กลับบ้านฝาก + ขายแร่ตอนนี้", Callback = function() task.spawn(ORE.bank) end })
+end
+
+-- ตั้งค่า
+do
+    local s1 = section(T.misc, "1. การเคลื่อนที่")
+    dropdown(s1, "moveMode", "วิธีไปจุดหมาย", "เดิน = ปลอดภัยสุด • ติดกำแพงเกิน 4 วิแล้วบินต่อ", { "เดิน + บินถ้าติด", "เดินอย่างเดียว", "บินอย่างเดียว" })
+    slider(s1, "flySpeed", "ความเร็วบิน", nil, 20, 150)
+    local s2 = section(T.misc, "2. อื่นๆ")
+    toggle(s2, "antiAfk", "กันหลุด AFK")
+    toggle(s2, "hud", "แสดงกล่องสถานะบนจอ")
+    P.save = para(s2, "การบันทึก")
+    P.log = para(s2, "บันทึก")
+end
+UI.ready = true
+
+---------------------------------------------------------------- กล่องสถานะบนจอ (HUD)
+local HUD = {}
+pcall(function()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "SEHud"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 50
+    gui.Parent = (typeof(gethui) == "function" and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
+    local card = Instance.new("Frame")
+    card.Size = UDim2.fromOffset(330, 170); card.Position = UDim2.new(1, -344, 0, 70)
+    card.BackgroundColor3 = Color3.fromRGB(20, 18, 32); card.BackgroundTransparency = 0.08; card.BorderSizePixel = 0; card.Parent = gui
+    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
+    local st = Instance.new("UIStroke", card); st.Color = Color3.fromRGB(140, 90, 255); st.Thickness = 1.5
+    local lbl = Instance.new("TextLabel")
+    lbl.BackgroundTransparency = 1; lbl.Position = UDim2.fromOffset(12, 8); lbl.Size = UDim2.new(1, -24, 1, -16)
+    lbl.Font = Enum.Font.GothamMedium; lbl.TextSize = 13; lbl.TextColor3 = Color3.fromRGB(235, 235, 245)
+    lbl.TextXAlignment = Enum.TextXAlignment.Left; lbl.TextYAlignment = Enum.TextYAlignment.Top; lbl.TextWrapped = true; lbl.RichText = true
+    lbl.Parent = card
+    HUD.gui, HUD.card, HUD.lbl = gui, card, lbl
+end)
+
+local function fmtTime(s)
+    s = math.max(0, math.floor(s))
+    return ("%02d:%02d:%02d"):format(s // 3600, (s % 3600) // 60, s % 60)
+end
+task.spawn(function()
+    local base
+    while alive() do
+        pcall(function()
+            local d = data()
+            local lv = level(d)
+            local pw = d and num(d.Power) or 0
+            if d and not base then base = { pw = pw, at = os.clock() } end
+            local hrs = base and math.max((os.clock() - base.at) / 3600, 1 / 60) or 1
+            local rate = base and (pw - base.pw) / hrs or 0
+            local need = d and M.Prog and M.Prog.RebirthLevelRequirement(tonumber(d.Rebirths) or 0) or 0
+            setP(P.kt, ("%s\nเลเวล %d • พลัง %s (+%s/ชม.)\nเกิดใหม่ %d ครั้ง (ถัดไปที่ Lv %s)\n%s"):format(
+                S.state, lv, fmt(pw), fmt(rate), d and tonumber(d.Rebirths) or 0, tostring(need), S.boss))
+            setP(P.boss, S.boss)
+            setP(P.up, ("%s\nเหรียญ %s • อัปไปแล้ว %d ครั้ง"):format(S.up, fmt(d and num(d.Cash) or 0), S.ups))
+            setP(P.stand, ("%s\n%s"):format(S.stand, S.rebirth))
+            setP(P.reward, S.reward)
+            setP(P.ore, ("%s\nถือแร่ %d/%d"):format(S.ore, ORE.carried(), ORE.capacity()))
+            setP(P.save, canFile and ("บันทึกอัตโนมัติทุกครั้งที่เปลี่ยน • ล่าสุด " .. tostring(SAVE.at or "-")) or "ตัวรันนี้บันทึกไฟล์ไม่ได้")
+            setP(P.log, table.concat(logs, "\n"))
+            if HUD.gui then
+                HUD.gui.Enabled = cfg.hud and cfg.kaitun
+                HUD.lbl.Text = ("<b>⚡ ไก่ตัน Stand Evolution</b>  <font color='#9a8cff'>%s</font>\n%s\nเลเวล <b>%d</b> • พลัง %s (+%s/ชม.)\nเกิดใหม่ %d • เหรียญ %s • ถือแร่ %d/%d\n%s\n⏱ %s"):format(
+                    VERSION, S.state, lv, fmt(pw), fmt(rate), d and tonumber(d.Rebirths) or 0, fmt(d and num(d.Cash) or 0),
+                    ORE.carried(), ORE.capacity(), S.boss, fmtTime(os.clock() - S.start))
+            end
+        end)
+        task.wait(1)
+    end
+    pcall(function() HUD.gui:Destroy() end)
+end)
+
+pcall(function() WindUI:Notify({ Title = "Stand Evolution " .. VERSION, Content = "กด H ซ่อน/โชว์ • เปิดไก่ตันที่แท็บแรก", Duration = 6, Icon = "zap" }) end)
+log("โหลดเสร็จ " .. VERSION)
