@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.30 • 19/12"
+local VERSION = "v9.31 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -4491,7 +4491,12 @@ buildTab("ประมูล", function()
     slider(sB, "APLAucPages", "ดูรายการกี่หน้า (เรียงใกล้หมดเวลาก่อน)", "หน้าละ 10 รายการ", 3, 1, 10, 0, function(v) c.pages = v end)
     toggle(sB, "APLAucClaim", "รับกล่องจดหมายประมูลอัตโนมัติ", "ของที่ชนะ / เพชรคืนตอนโดนแซง / เงินที่ขายได้", true, function(v) c.claimOn = v end)
 
-    toggle(sS, "APLAucSell", "▶ ส่งประมูลอัตโนมัติ (ของที่ติ๊ก)", "ช่องลงขายว่างเมื่อไหร่ ลงชิ้นที่ติ๊กถัดไปให้ (เกมให้ลงพร้อมกัน 1 รายการ) • ขายไม่ออกกลับมา = ลงใหม่ • เสียค่าลงขายทุกครั้ง", false, function(v) c.sellOn = v end)
+    -- ปุ่มนี้ปุ่มเดียวไม่บันทึกค่า: รันสคริปต์ใหม่ / สลับไอดี = ปิดเสมอ (กันเผลอส่งของไอดีอื่นขาย) • ปุ่มอื่นในแท็บยังจำค่าตามปกติ
+    UIS.vals["APLAucSell"] = nil
+    safe("ส่งประมูลอัตโนมัติ", function()
+        sS:AddToggle("APLAucSell", { Title = "▶ ส่งประมูลอัตโนมัติ (ของที่ติ๊ก)", Description = "ไม่จำค่า: รันสคริปต์ใหม่ / สลับไอดี = ปิด ต้องกดเปิดเองทุกครั้ง • ช่องลงขายว่างเมื่อไหร่ ลงชิ้นที่ติ๊กถัดไปให้ (เกมให้ลงพร้อมกัน 1 รายการ) • เสียค่าลงขายทุกครั้ง", Default = false })
+            :OnChanged(function(v) c.sellOn = v == true end)
+    end)
     -- สแกนของที่ลงขายได้จริงตอนเปิดหน้าต่าง (เกียร์ Mythic+ / สัตว์เลี้ยง / ตัวละคร / ชุด / ไข่ / กระเป๋า / โทเค็น ...) ให้ติ๊กเลือกเอง
     local scanned = X.AUC.scan()
     local labels, keyOf, def = {}, {}, {}
