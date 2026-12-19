@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.7 • 20/12"
+local VERSION = "v1.8 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -176,7 +176,37 @@ function MAP.bosses()
     end
     return list
 end
+-- ทะเบียนจุดเกิดมอน/บอสของเกม (ReplicatedStorage.EnemyPads) • มีครบทุกโซนเสมอ ไม่หายตามระยะโหลดแมพเหมือนในแมพ
+function MAP.pads()
+    local f = RS:FindFirstChild("EnemyPads")
+    if not f then return nil end
+    local raw, zoneGate = {}, {}
+    for _, c in ipairs(f:GetChildren()) do
+        local cf, enemy = c:GetAttribute("PadCFrame"), c:GetAttribute("Enemy")
+        if typeof(cf) == "CFrame" and type(enemy) == "string" then
+            local pos = cf.Position
+            local w = (pos.X > 1500) and 2 or 1
+            pcall(function() if M.Teleport and M.Teleport.WorldAt then w = M.Teleport.WorldAt(pos) or w end end)
+            local zk = ("%d:%s:%s"):format(w, tostring(c:GetAttribute("ZoneMinZ")), tostring(c:GetAttribute("ZoneMaxZ")))
+            local gate = c:GetAttribute("Gate")
+            if type(gate) == "string" and gate ~= "" then zoneGate[zk] = gate else gate = nil end
+            table.insert(raw, { part = { Position = pos }, enemy = enemy, gate = gate, lvl = tonumber(c:GetAttribute("Level")) or 0, world = w, zk = zk, name = c:GetAttribute("Name") })
+        end
+    end
+    if #raw == 0 then return nil end
+    for _, s in ipairs(raw) do
+        local g = s.gate or zoneGate[s.zk]
+        s.area = (g == "Tutorial") and "StageTutorial" or g
+    end
+    return raw
+end
 function MAP.spawns(world)
+    local pads = MAP.pads()
+    if pads then
+        local out = {}
+        for _, s in ipairs(pads) do if s.world == world then table.insert(out, s) end end
+        return out
+    end
     local out = {}
     local areas = M.Worlds and M.Worlds.Areas and M.Worlds.Areas(world)
     for _, area in ipairs(areas and areas:GetChildren() or {}) do
@@ -807,7 +837,7 @@ end
 
 ---------------------------------------------------------------- ไก่ตัน: ฟาร์ม -> พร้อมตีบอส -> ตีบอส -> เกิดใหม่
 local SKILL = { fighting = false, used = 0 } -- กดสกิลเฉพาะตอนตีมอน / บอส (ฟังก์ชันอยู่ด้านล่าง)
-local KT = { phase = "farm", phaseUntil = 0, mixTrain = true }
+local KT = { phase = "farm", phaseUntil = 0, mixTrain = true, bossWait = {} }
 -- หลบสกิลบอส: ฟังคำเตือนท่าบอสเดียวกับที่เกมใช้วาดวงแดงบนพื้น (EnemyTelegraph) -> คำนวณพื้นที่โดนด้วยสูตรของเกม (BossZones)
 -- -> ถ้าจุดที่ยืนอยู่ในพื้นที่ วาร์ปไปจุดปลอดภัยที่ใกล้สุดรอบบอส จนท่าจบแล้วค่อยกลับไปยืนใต้บอส
 local DODGE = { list = {}, count = 0 }
@@ -879,12 +909,12 @@ end
 -- โมเดลบอสในแมพ: workspace.Enemies / OwnedEnemies (ค่า Boss = true, Gate = โซน)
 function KT.bossModel(b)
     local c = KT.bossCache
-    if c and c.Parent and c:GetAttribute("Gate") == b.gate then return c end
+    if c and c.Parent and c:GetAttribute("Gate") == b.gate and not (c:GetAttribute("Dead") or c:GetAttribute("DeadLocal")) then return c end
     KT.bossCache = nil
     for _, fname in ipairs({ "Enemies", "OwnedEnemies" }) do
         local f = workspace:FindFirstChild(fname)
         for _, m in ipairs(f and f:GetChildren() or {}) do
-            if m:IsA("Model") and m:GetAttribute("Boss") == true and m:GetAttribute("Gate") == b.gate then
+            if m:IsA("Model") and m:GetAttribute("Boss") == true and m:GetAttribute("Gate") == b.gate and not (m:GetAttribute("Dead") or m:GetAttribute("DeadLocal")) then
                 KT.bossCache = m
                 return m
             end
@@ -894,14 +924,28 @@ function KT.bossModel(b)
 end
 function KT.fightBoss(b, manual)
     local sp = b.spawn
-    if not sp then S.boss = "หาจุดบอส " .. tostring(b.id) .. " ในแมพไม่เจอ"; return false end
+    if not sp then
+        S.boss = "หาจุดบอส " .. tostring(b.id) .. " ไม่เจอ -> ไปตีมอนก่อน 1 นาที"
+        KT.bossWait[b.gate] = os.clock() + 60
+        return false
+    end
     S.state = ("ไปตีบอส %s (Lv %d)"):format(tostring(b.id), b.lvl or 0)
     log(S.state)
     MOVE.area(sp.area, sp.part.Position, sp.world)
     MOVE.to(sp.part.Position + Vector3.new(0, 3, 0), 10)
     local t0 = os.clock()
+    local seen = os.clock() -- เห็นบอสล่าสุดเมื่อไหร่
     SKILL.fighting = true
     while alive() and (manual or cfg.kaitun) and os.clock() - t0 < cfg.bossTimeout do
+        -- บอสยังไม่เกิด / รอเกิดใหม่ เกิน 12 วิ -> ไปตีมอนที่ดีสุดก่อน 60 วิ แล้วค่อยกลับมา (ไม่นับว่าแพ้)
+        if KT.bossModel(b) then seen = os.clock() end
+        if not manual and os.clock() - seen > 12 and not MAP.beaten(data() or {}, b.gate) then
+            SKILL.fighting = false
+            KT.bossWait[b.gate] = os.clock() + 60
+            S.boss = ("บอส %s ยังไม่เกิด -> ไปตีมอนก่อน แล้วกลับมาเช็กใหม่"):format(tostring(b.id))
+            log(S.boss)
+            return false
+        end
         local d = data()
         if d and MAP.beaten(d, b.gate) then
             -- บอสตาย: กวาดเก็บของที่ตกแถวนั้นก่อนไป
@@ -1052,6 +1096,8 @@ function KT.readyBoss()
     pcall(function() inTut = M.Tutorial.Protected(d) end)
     if inTut then return false end
     local b = d and MAP.nextBoss(d)
+    if b and os.clock() < (KT.bossWait[b.gate] or 0) then return false end
+    if b and (not b.spawn or (b.lvl or 0) <= 0) then return false end -- ยังไม่รู้จุด/เลเวลบอส = ยังไม่ไป
     return b and level(d) >= KT.bossNeed(b) or false
 end
 ---------------------------------------------------------------- บทสอนของเกม (ไอดีใหม่): ทำตามขั้นให้จนจบ UI ถึงจะเปิดครบ
@@ -1241,7 +1287,17 @@ function KT.step()
         if b then
             local need = KT.bossNeed(b)
             S.boss = ("บอสถัดไป %s (%s) Lv %d • ต้องเลเวล %d • ตอนนี้ %d"):format(tostring(b.id), tostring(b.gate), b.lvl or 0, need, level(d))
-            if level(d) >= need then KT.fightBoss(b); return end
+            local waitT = KT.bossWait[b.gate] or 0
+            local known = b.spawn and (b.lvl or 0) > 0
+            if not known then
+                -- ไม่รู้จุดเกิด/เลเวลบอส: ห้ามนับเป็นเลเวล 0 (เดิมวนไปตีบอสค้าง) -> ฟาร์มตามปกติไปก่อน
+                S.boss = ("ยังหาจุดบอส %s ไม่เจอ • ฟาร์มไปก่อน"):format(tostring(b.id))
+            elseif level(d) >= need and os.clock() >= waitT then KT.fightBoss(b); return
+            elseif level(d) >= need and os.clock() < waitT then
+                -- รอบอสเกิด: ตีมอนที่แรงสุดที่เลเวลถึงไปก่อน
+                S.boss = S.boss .. (" • รอบอสเกิด อีก %d วิ ตีมอนไปก่อน"):format(math.ceil(waitT - os.clock()))
+                if KT.mobs(waitT) then return end
+            end
         else
             S.boss = tostring(why)
         end
