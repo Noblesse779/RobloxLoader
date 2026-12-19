@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.1 • 20/12"
+local VERSION = "v1.2 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -49,6 +49,8 @@ M.Daily = req("Shared.Rules.Daily")
 M.Worlds = req("Shared.WorldFolders")
 M.Settings = req("Client.Controllers.SettingsController")
 M.Ability = req("Shared.Config.AbilityConfig")
+M.Cosmetic = req("Shared.Config.CosmeticConfig")
+M.Tutorial = req("Shared.Rules.Tutorial")
 local Remotes = RS:WaitForChild("Remotes", 20)
 
 ---------------------------------------------------------------- ตั้งค่า (บันทึกแยกตามไอดี)
@@ -56,7 +58,7 @@ local cfg = {
     kaitun = false,
     -- ไก่ตันทำอะไรบ้าง (เปิดเป็นค่าเริ่มต้น)
     autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
-    equipBest = true, pets = true, rewards = true, ores = true, sell = true, antiAfk = true,
+    equipBest = true, pets = true, auras = true, trails = true, traits = true, spendFirst = "ออร่าก่อน (เก็บเงินรอ)", rewards = true, ores = true, sell = true, antiAfk = true,
     -- ฟาร์ม
     farmMode = "สลับ (ฝึก + ตีมอน)", trainMin = 4, mobMin = 3, mobMargin = 0,
     -- บอส
@@ -66,7 +68,7 @@ local cfg = {
     -- อัปเกรด (ลำดับความสำคัญ)
     upCash = true, upLuck = true, upHealth = true, upCarry = true,
     -- เดิน
-    moveMode = "เดิน + บินถ้าติด", flySpeed = 70,
+    moveMode = "เดิน + วาร์ปทะลุถ้าติด", flySpeed = 70,
     codes = "",
     hud = true,
 }
@@ -80,6 +82,8 @@ pcall(function()
         end
     end
 end)
+-- ค่าเก่าจาก v1.0-1.1 ที่ไม่มีในตัวเลือกใหม่แล้ว -> ค่าเริ่มต้น
+if cfg.moveMode ~= "เดิน + วาร์ปทะลุถ้าติด" and cfg.moveMode ~= "เดินอย่างเดียว" and cfg.moveMode ~= "วาร์ปทะลุทุกอย่าง" then cfg.moveMode = "เดิน + วาร์ปทะลุถ้าติด" end
 local function save()
     if not canFile or SAVE.pending then return end
     SAVE.pending = true
@@ -251,38 +255,72 @@ end
 
 ---------------------------------------------------------------- การเคลื่อนที่
 local MOVE = {}
+-- วาร์ปทะลุ: ปิดการชนของตัวละครชั่วคราว แล้วเลื่อนตรงไปจุดหมาย (ทะลุกำแพง/พื้น) • เสร็จแล้วเปิดการชนคืน
 function MOVE.fly(pos)
     local hrp = root()
     if not hrp then return false end
+    local char = hrp.Parent
+    local saved = {}
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then saved[p] = p.CanCollide; p.CanCollide = false end
+    end
     local speed = math.max(20, tonumber(cfg.flySpeed) or 70)
     local t0 = os.clock()
     while alive() and hrp.Parent and (hrp.Position - pos).Magnitude > 4 and os.clock() - t0 < 60 do
         local dir = pos - hrp.Position
         local step = math.min(dir.Magnitude, speed * 0.05)
+        for p in pairs(saved) do pcall(function() p.CanCollide = false end) end
         hrp.CFrame = CFrame.new(hrp.Position + dir.Unit * step, pos)
         hrp.AssemblyLinearVelocity = Vector3.zero
         task.wait(0.05)
     end
+    for p, v in pairs(saved) do pcall(function() p.CanCollide = v end) end
     return (hrp.Position - pos).Magnitude <= 6
 end
--- เดินไปจุดหมาย • ติดเกิน 4 วิ -> บินส่วนที่เหลือ (ตามที่ตั้ง)
+-- เดินตามเส้นทางที่หาได้ (PathfindingService อ้อมกำแพง/สิ่งกีดขวาง) • คืน true = ถึง
+function MOVE.walkPath(pos, tol)
+    local hrp, hum = root()
+    if not (hrp and hum) then return false end
+    local path
+    local ok = pcall(function()
+        path = game:GetService("PathfindingService"):CreatePath({ AgentRadius = 2.5, AgentHeight = 6, AgentCanJump = true, WaypointSpacing = 8 })
+        path:ComputeAsync(hrp.Position, pos)
+    end)
+    if not (ok and path and path.Status == Enum.PathStatus.Success) then return false end
+    for _, wp in ipairs(path:GetWaypoints()) do
+        if not alive() then return false end
+        if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+        hum:MoveTo(wp.Position)
+        local t0, last = os.clock(), (hrp.Position - wp.Position).Magnitude
+        while (hrp.Position - wp.Position).Magnitude > 3.5 do
+            task.wait(0.1)
+            local dd = (hrp.Position - wp.Position).Magnitude
+            if dd < last - 0.5 then last, t0 = dd, os.clock() end
+            if os.clock() - t0 > 2.5 then return false end -- ติด
+        end
+        if (hrp.Position - pos).Magnitude <= tol then return true end
+    end
+    return (hrp.Position - pos).Magnitude <= tol + 2
+end
+-- ไปจุดหมาย: เดินหาเส้นทางเป็นหลัก • ติด/หาทางไม่ได้ -> วาร์ปทะลุ (ตามที่ตั้ง)
 function MOVE.to(pos, tol)
     tol = tol or 6
     local hrp, hum = root()
     if not (hrp and hum) then return false end
-    if cfg.moveMode == "บินอย่างเดียว" then return MOVE.fly(pos) end
-    local lastD, stuck, t0 = math.huge, os.clock(), os.clock()
-    while alive() and (hrp.Position - pos).Magnitude > tol do
-        if os.clock() - t0 > 90 then break end
-        hum:MoveTo(pos)
-        local dist = (hrp.Position - pos).Magnitude
-        if dist < lastD - 1 then lastD, stuck = dist, os.clock() end
-        if os.clock() - stuck > 4 then
-            if cfg.moveMode == "เดินอย่างเดียว" then hum.Jump = true; stuck = os.clock() else return MOVE.fly(pos) end
-        end
-        task.wait(0.25)
+    if (hrp.Position - pos).Magnitude <= tol then return true end
+    if cfg.moveMode == "วาร์ปทะลุทุกอย่าง" then return MOVE.fly(pos) end
+    for _ = 1, 2 do
+        if MOVE.walkPath(pos, tol) then return true end
+        hum.Jump = true
+        task.wait(0.3)
     end
-    return (hrp.Position - pos).Magnitude <= tol + 2
+    if cfg.moveMode == "เดินอย่างเดียว" then
+        -- เดินตรงไปอีกรอบ (ไม่วาร์ป)
+        local t0 = os.clock()
+        while alive() and (hrp.Position - pos).Magnitude > tol and os.clock() - t0 < 15 do hum:MoveTo(pos); task.wait(0.3) end
+        return (hrp.Position - pos).Magnitude <= tol + 2
+    end
+    return MOVE.fly(pos)
 end
 -- โลกที่ยืนอยู่ตอนนี้ (โลก 2 อยู่แกน X ~3000)
 function MOVE.world()
@@ -341,7 +379,14 @@ function ORE.pickup(range)
             local d = (pp.Parent.Position - hrp.Position).Magnitude
             if d <= (range or 40) then
                 if d > 8 then MOVE.to(pp.Parent.Position, 5) end
-                if typeof(fireproximityprompt) == "function" then pcall(fireproximityprompt, pp) end
+                if typeof(fireproximityprompt) == "function" then
+                    pcall(fireproximityprompt, pp)
+                else
+                    pcall(function()
+                        local VIM = game:GetService("VirtualInputManager")
+                        VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game); task.wait(0.05); VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                    end)
+                end
                 n += 1
                 task.wait(0.15)
                 if ORE.carried() >= ORE.capacity() then break end
@@ -401,6 +446,74 @@ function SYS.rebirth()
         end
     end
 end
+-- ของแต่งตัว (ซื้อด้วยเหรียญ): ออร่า = ตัวคูณพลัง • เทรล = ความเร็วเดิน
+--   Kinds.Aura / Kinds.Trail: ShopItems + ById • Data.Auras / Data.Trails (ที่มี) • Data.Aura / Data.Trail (ที่ใส่)
+--   BuyCosmetic(ชนิด, ของ) / EquipCosmetic(ชนิด, ของ) • ไม่ซื้อของที่ขายแต่ Robux
+function SYS.cosNext(d, kindId)
+    local K = M.Cosmetic and M.Cosmetic.Kinds and M.Cosmetic.Kinds[kindId]
+    if not K then return nil end
+    local stat = kindId == "Aura" and "Multiplier" or "Speed"
+    local owned = type(d[K.Owned]) == "table" and d[K.Owned] or {}
+    local bestOwned, bestVal = nil, 0
+    for id, on in pairs(owned) do
+        local it = on and K.ById[id]
+        if it and (tonumber(it[stat]) or 0) > bestVal then bestOwned, bestVal = it, tonumber(it[stat]) end
+    end
+    local nextItem
+    for _, it in ipairs(K.ShopItems or K.Items or {}) do
+        if not owned[it.Id] and not it.RobuxOnly and tonumber(it.Price) and (tonumber(it[stat]) or 0) > bestVal then
+            if not nextItem or it.Price < nextItem.Price then nextItem = it end
+        end
+    end
+    return nextItem, bestOwned, K
+end
+-- เงินที่กันไว้ซื้อออร่าถัดไป (ตั้ง "ออร่าก่อน")
+function SYS.reserve(d)
+    if not (cfg.auras and cfg.spendFirst == "ออร่าก่อน (เก็บเงินรอ)") then return 0 end
+    local nx = SYS.cosNext(d, "Aura")
+    return nx and (tonumber(M.Cosmetic.PriceFor(d, "Aura", nx)) or nx.Price) or 0
+end
+function SYS.cosmetics()
+    local d = data()
+    if not (d and M.Cosmetic) then return end
+    local did = {}
+    for _, kindId in ipairs({ "Aura", "Trail" }) do
+        if (kindId == "Aura" and cfg.auras) or (kindId == "Trail" and cfg.trails) then
+            for _ = 1, 10 do
+                d = data()
+                local nx, best, K = SYS.cosNext(d, kindId)
+                if not nx then break end
+                local price = tonumber(M.Cosmetic.PriceFor(d, kindId, nx)) or nx.Price
+                -- เทรลใช้เงินที่เหลือหลังกันไว้ซื้อออร่า
+                local budget = num(d.Cash) - (kindId == "Trail" and SYS.reserve(d) or 0)
+                if price > budget then break end
+                local r, e = invoke("BuyCosmetic", kindId, nx.Id)
+                if not (okOf(r) or (data()[K.Owned] or {})[nx.Id]) then table.insert(did, ("ซื้อ %s ไม่ได้: %s"):format(nx.Name or nx.Id, msgOf(r, e))); break end
+                table.insert(did, ("ซื้อ %s"):format(nx.Name or nx.Id))
+                task.wait(0.5)
+            end
+            -- ใส่ตัวที่ดีสุดที่มี
+            d = data()
+            local _, best, K = SYS.cosNext(d, kindId)
+            if best and K and d[K.Equipped] ~= best.Id then
+                if okOf(invoke("EquipCosmetic", kindId, best.Id)) or true then table.insert(did, ("ใส่ %s"):format(best.Name or best.Id)) end
+            end
+        end
+    end
+    if #did > 0 then S.cos = os.date("%H:%M ") .. table.concat(did, " • "); log(S.cos) end
+end
+-- สุ่มเทรทด้วยแต้มสุ่มที่มี (ไม่ใช้ Robux) • โหมด Auto ของเกม = สุ่มจนได้ระดับที่ตั้ง (Legendary) แล้วหยุดเอง
+function SYS.traits()
+    if not cfg.traits then return end
+    local d = data()
+    local tr = d and d.Trait
+    if not (type(tr) == "table" and (tonumber(tr.Rolls) or 0) > 0) then return end
+    local stand = type(d.Equipped) == "table" and d.Equipped[1]
+    if not stand then return end
+    local r, e = invoke("TraitRoll", { StandId = stand, Mode = "Auto", Confirm = true, StopAt = tr.StopAt or "Legendary" })
+    S.cos = ("%s สุ่มเทรทให้ %s: %s"):format(os.date("%H:%M"), tostring(stand), msgOf(r, e))
+    log(S.cos)
+end
 -- อัปเกรดแร่ด้วยเหรียญ (หน้า Upgrades): ถูกสุดที่เปิดแล้วก่อน
 function SYS.upgrades()
     if not (cfg.upgrade and M.Economy) then return end
@@ -408,7 +521,7 @@ function SYS.upgrades()
     for _ = 1, 20 do
         local d = data()
         if not d then break end
-        local coins = num(d.Cash)
+        local coins = num(d.Cash) - SYS.reserve(d) -- ตั้ง "ออร่าก่อน" = ไม่แตะเงินที่กันไว้ซื้อออร่า
         local pick, pickCost
         for _, id in ipairs({ "Cash", "Luck", "Health", "Carry" }) do
             if cfg["up" .. id] then
@@ -532,6 +645,10 @@ function KT.fightBoss(b, manual)
     while alive() and (manual or cfg.kaitun) and os.clock() - t0 < cfg.bossTimeout do
         local d = data()
         if d and MAP.beaten(d, b.gate) then
+            -- บอสตาย: กวาดเก็บของที่ตกแถวนั้นก่อนไป
+            SKILL.fighting = false
+            local sweep = os.clock() + 8
+            while os.clock() < sweep and cfg.ores and ORE.pickup(80) > 0 do task.wait(0.2) end
             S.bossWins += 1
             S.boss = ("ชนะ %s แล้ว! โซนถัดไปเปิด"):format(tostring(b.id))
             log(S.boss)
@@ -553,6 +670,10 @@ function KT.fightBoss(b, manual)
             end
             S.state = ("ตีบอส %s (ยืนใต้บอส) • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
             task.wait(0.15)
+        elseif hrp and cfg.ores and os.clock() - (KT.lastPick or 0) > 2 then
+            -- บอสยังไม่เกิด / ตายรอเกิดใหม่: เก็บของที่ตกอยู่ใกล้ๆ
+            KT.lastPick = os.clock()
+            ORE.pickup(50)
         else
             -- บอสยังไม่เกิด / ปิดโหมดยืนใต้บอส: อยู่ใกล้จุดบอส (Auto Attack ของเกมตีให้)
             if hrp and (hrp.Position - sp.part.Position).Magnitude > 45 then MOVE.to(sp.part.Position, 12) end
@@ -613,14 +734,24 @@ end
 function KT.readyBoss()
     if not cfg.boss then return false end
     local d = data()
+    local inTut = false
+    pcall(function() inTut = M.Tutorial.Protected(d) end)
+    if inTut then return false end
     local b = d and MAP.nextBoss(d)
     return b and level(d) >= KT.bossNeed(b) or false
 end
 function KT.step()
     local d = data()
     if not d then S.state = "รอข้อมูลผู้เล่น..."; task.wait(1); return end
+    -- 0) ยังอยู่ในบทสอน: ประตูบอสโซนแรกเปิดเมื่อจบบทสอน (Tutorial.Done) -> ฟาร์มไปก่อน
+    local inTut = false
+    pcall(function() inTut = M.Tutorial.Protected(d) end)
+    if inTut then
+        local step = M.Tutorial.Steps[tonumber(d.Tutorial) or 1]
+        S.boss = ("ยังอยู่ในบทสอน (ขั้น %s: %s) • ทำบทสอนในเกมให้จบ ประตูบอสถึงจะเปิด • ระหว่างนี้ฟาร์มให้"):format(tostring(d.Tutorial), tostring(step))
+    end
     -- 1) พร้อมตีบอส -> ไปตี
-    if cfg.boss then
+    if cfg.boss and not inTut then
         local b, why = MAP.nextBoss(d)
         if b then
             local need = KT.bossNeed(b)
@@ -660,7 +791,7 @@ task.spawn(function()
     local nextT = {}
     local jobs = {
         { "autoAttack", 10, SYS.autoAttack }, { "rebirth", 5, SYS.rebirth }, { "upgrade", 10, SYS.upgrades },
-        { "stands", 30, SYS.stands }, { "rewards", 60, SYS.rewards },
+        { "cosmetics", 15, SYS.cosmetics }, { "stands", 30, SYS.stands }, { "traits", 60, SYS.traits }, { "rewards", 60, SYS.rewards },
     }
     while alive() do
         if cfg.kaitun then
@@ -801,6 +932,9 @@ do
     toggle(s2, "standLevel", "อัปเลเวลสแตนด์", "ใช้ตัวซ้ำ + เหรียญ (สูงสุด Lv 10, +25% พลัง/เลเวล)")
     toggle(s2, "equipBest", "ใส่สแตนด์ที่ดีสุด", "ปุ่ม Equip Best ของเกม")
     toggle(s2, "pets", "ใส่สัตว์เลี้ยงที่ดีสุด")
+    toggle(s2, "auras", "ซื้อ + ใส่ออร่า (ตัวคูณพลัง)", "ซื้อด้วยเหรียญ x1.5 -> x100 • ตัวถัดไปที่ถูกสุดก่อน")
+    toggle(s2, "trails", "ซื้อ + ใส่เทรล (เดินเร็วขึ้น)", "ใช้เงินที่เหลือหลังกันไว้ซื้อออร่า")
+    toggle(s2, "traits", "สุ่มเทรท (ใช้แต้มสุ่มที่มี)", "โหมด Auto ของเกม สุ่มจนได้ Legendary แล้วหยุด • ไม่ใช้ Robux")
     toggle(s2, "rewards", "รับรางวัล", "พลังออฟไลน์ • รายวัน • เควส • สมุดสแตนด์ • ของขวัญกลุ่ม • โค้ด")
     toggle(s2, "ores", "เก็บแร่ + ฝาก", "แร่ตกพื้นเก็บให้ • กระเป๋าเต็มกลับบ้านฝาก")
     toggle(s2, "sell", "ขายแร่หลังฝาก", "ได้เหรียญไว้อัปเกรด (เก็บระดับที่ตั้งไว้ในแท็บรางวัล/แร่)")
@@ -834,6 +968,7 @@ do
     toggle(s1, "upLuck", "Luck (โชค)")
     toggle(s1, "upHealth", "More HP (เลือด)")
     toggle(s1, "upCarry", "Carry (ถือแร่ได้มากขึ้น)")
+    dropdown(s1, "spendFirst", "ใช้เงินกับอะไรก่อน", "ออร่าก่อน = เก็บเงินไว้ซื้อออร่าตัวถัดไป ไม่เอาไปอัปเกรด (ออร่าเพิ่มพลังเยอะสุด)", { "ออร่าก่อน (เก็บเงินรอ)", "อัปเกรดก่อน" })
     s1:Button({ Title = "อัปเกรดตอนนี้", Callback = function() task.spawn(SYS.upgrades) end })
     local s2 = section(T.up, "2. สแตนด์")
     P.stand = para(s2, "สแตนด์")
@@ -858,8 +993,8 @@ end
 -- ตั้งค่า
 do
     local s1 = section(T.misc, "1. การเคลื่อนที่")
-    dropdown(s1, "moveMode", "วิธีไปจุดหมาย", "เดิน = ปลอดภัยสุด • ติดกำแพงเกิน 4 วิแล้วบินต่อ", { "เดิน + บินถ้าติด", "เดินอย่างเดียว", "บินอย่างเดียว" })
-    slider(s1, "flySpeed", "ความเร็วบิน", nil, 20, 150)
+    dropdown(s1, "moveMode", "วิธีไปจุดหมาย", "เดินหาเส้นทางอ้อมกำแพงเป็นหลัก • ติดแล้ววาร์ปทะลุ (ปิดการชนชั่วคราว พุ่งตรงไป ทะลุกำแพง)", { "เดิน + วาร์ปทะลุถ้าติด", "เดินอย่างเดียว", "วาร์ปทะลุทุกอย่าง" })
+    slider(s1, "flySpeed", "ความเร็ววาร์ป (สตัด/วิ)", nil, 20, 200)
     local s2 = section(T.misc, "2. อื่นๆ")
     toggle(s2, "antiAfk", "กันหลุด AFK")
     toggle(s2, "hud", "แสดงกล่องสถานะบนจอ")
@@ -906,7 +1041,7 @@ task.spawn(function()
                 S.state, lv, fmt(pw), fmt(rate), d and tonumber(d.Rebirths) or 0, tostring(need), S.boss))
             setP(P.boss, S.boss)
             setP(P.up, ("%s\nเหรียญ %s • อัปไปแล้ว %d ครั้ง"):format(S.up, fmt(d and num(d.Cash) or 0), S.ups))
-            setP(P.stand, ("%s\n%s"):format(S.stand, S.rebirth))
+            setP(P.stand, ("%s\n%s\n%s"):format(S.stand, S.rebirth, tostring(S.cos or "-")))
             setP(P.reward, S.reward)
             setP(P.ore, ("%s\nถือแร่ %d/%d"):format(S.ore, ORE.carried(), ORE.capacity()))
             setP(P.save, canFile and ("บันทึกอัตโนมัติทุกครั้งที่เปลี่ยน • ล่าสุด " .. tostring(SAVE.at or "-")) or "ตัวรันนี้บันทึกไฟล์ไม่ได้")
