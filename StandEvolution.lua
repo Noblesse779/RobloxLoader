@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.4 • 20/12"
+local VERSION = "v1.5 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -361,6 +361,47 @@ function MOVE.area(areaKey, targetPos, world)
     return true
 end
 
+-- วงกลมเปิดร้าน (ShopPart ของร้านที่มีแท็ก ShopStand + ค่า Shop) • เกมเปิดร้านเมื่อยืนอยู่ในวงนี้
+function MOVE.shopPart(shop)
+    for _, m in ipairs(game:GetService("CollectionService"):GetTagged("ShopStand")) do
+        if m:GetAttribute("Shop") == shop and m:IsDescendantOf(workspace) then
+            local p = m:FindFirstChild("ShopPart")
+            if p and p:IsA("BasePart") then return p end
+        end
+    end
+    if shop == "Forge" then
+        local fs = workspace:FindFirstChild("ForgeStation")
+        local p = fs and fs:FindFirstChild("ShopPart")
+        if p and p:IsA("BasePart") then return p end
+    end
+    return nil
+end
+-- ยืนอยู่ในวงแล้วหรือยัง (สูตรเดียวกับเกม: วงรีแกน X/Z ของชิ้น + ความสูงไม่เกินบนวง 9)
+function MOVE.inShop(part)
+    local hrp = root()
+    if not (hrp and part) then return false end
+    local ok, r = pcall(function()
+        local v = part.CFrame:PointToObjectSpace(hrp.Position)
+        local h = part.Size * 0.5
+        local x, z = v.X / h.X, v.Z / h.Z
+        return x * x + z * z <= 1 and v.Y >= -h.Y - 1 and v.Y <= h.Y + 9
+    end)
+    return ok and r
+end
+-- เล็งไปกลางวงพอดี (บนผิววง ไม่ใช่กลางชิ้น) • ไกล = เดิน/วาร์ปตามที่ตั้ง • ใกล้แล้วยังไม่เข้าวง = วาร์ปเข้ากลางวงตรงๆ
+function MOVE.toShop(part)
+    if not part then return false end
+    if MOVE.inShop(part) then return true end
+    local top = part.Position + Vector3.new(0, part.Size.Y / 2 + 3, 0)
+    MOVE.to(top, 3)
+    if not MOVE.inShop(part) then
+        local hrp = root()
+        if hrp then hrp.CFrame = CFrame.new(top); hrp.AssemblyLinearVelocity = Vector3.zero end
+        task.wait(0.3)
+    end
+    return MOVE.inShop(part)
+end
+
 ---------------------------------------------------------------- ตีมอน / แร่
 local ORE = {}
 function ORE.carried() return tonumber(LocalPlayer:GetAttribute("CarriedOres")) or 0 end
@@ -399,6 +440,39 @@ function ORE.pickup(range, force)
         end
     end
     return n
+end
+-- แร่ที่ยังตกอยู่ใกล้ๆ กี่ก้อน
+function ORE.nearby(range)
+    local hrp = root()
+    if not hrp then return 0 end
+    local n = 0
+    for _, pp in ipairs(workspace:GetDescendants()) do
+        if pp:IsA("ProximityPrompt") and pp.ActionText == "Pick up" and pp.Enabled and pp.Parent and pp.Parent:IsA("BasePart")
+            and (pp.Parent.Position - hrp.Position).Magnitude <= range then n += 1 end
+    end
+    return n
+end
+-- กวาดเก็บหลังบอสตาย: รอแร่ตกลงพื้นครบเวลา (ไม่เลิกตอนยังไม่มีแร่) • กระเป๋าเต็ม (แร่บอสเข้ากระเป๋าเอง) -> กลับไปฝาก แล้วกลับมาเก็บต่อ
+function ORE.sweep(range, secs, back)
+    local hrp = root()
+    local spot = hrp and hrp.Position
+    local t = os.clock() + (secs or 10)
+    local banked = 0
+    while alive() and os.clock() < t do
+        if ORE.carried() >= ORE.capacity() then
+            if ORE.nearby(range) == 0 or banked >= 2 then break end
+            banked += 1
+            S.ore = "กระเป๋าเต็ม แต่ยังมีของตก -> ไปฝากแล้วกลับมาเก็บ"
+            log(S.ore)
+            local w = MOVE.world()
+            ORE.bank()
+            if back then back() elseif spot then MOVE.home(w) end
+            if spot then MOVE.to(spot, 6) end
+            t = os.clock() + (secs or 10)
+        end
+        ORE.pickup(range)
+        task.wait(0.3)
+    end
 end
 -- กระเป๋าเต็ม -> กลับบ้านเข้า SafeZone ให้เกมฝาก -> ขาย (เก็บระดับที่ตั้งไว้ขึ้นไป)
 function ORE.bank()
@@ -544,7 +618,9 @@ function SYS.upgrades()
         end
         if not pick then break end
         local r = invoke("BuyOreUpgrade", pick)
-        if not okOf(r) then break end
+        if not okOf(r) then
+            -- ซื้อเบื้องหลังไม่ได้ -> ให้ไก่ตันพาไปยืนในวงร้านอัปเกรดแล้วซื้อใหม่ (ลูปหลักทำ ไม่แย่งกันเดิน)
+            SYS.upNeedShop = true S.up = ("%s อัปเกรด %s ไม่ได้: %s"):format(os.date("%H:%M"), pick, msgOf(r)); break end
         bought += 1; S.ups += 1
         task.wait(0.3)
     end
@@ -764,8 +840,7 @@ function KT.fightBoss(b, manual)
         if d and MAP.beaten(d, b.gate) then
             -- บอสตาย: กวาดเก็บของที่ตกแถวนั้นก่อนไป
             SKILL.fighting = false
-            local sweep = os.clock() + 8
-            while os.clock() < sweep and cfg.ores and ORE.pickup(80) > 0 do task.wait(0.2) end
+            if cfg.ores then ORE.sweep(80, 10, function() MOVE.area(sp.area, sp.part.Position, sp.world) end) end
             S.bossWins += 1
             S.boss = ("ชนะ %s แล้ว! โซนถัดไปเปิด"):format(tostring(b.id))
             log(S.boss)
@@ -891,11 +966,7 @@ function TUT.pad()
     end
     return nil
 end
-function TUT.forgePart()
-    local fs = workspace:FindFirstChild("ForgeStation")
-    local p = fs and fs:FindFirstChild("ShopPart")
-    return p and p:IsA("BasePart") and p or nil
-end
+function TUT.forgePart() return MOVE.shopPart("Forge") end
 -- ตีมอนบทสอน (Auto Attack ของเกมตี) + เก็บแร่ที่ตก
 function TUT.fight(untilT)
     SKILL.fighting = true
@@ -970,8 +1041,7 @@ function TUT.step(d)
             ORE.pickup(80, true)
         else
             S.state = "บทสอน: เอาแร่ไปเตาตีเหล็ก (ฝากแร่)"
-            local fp = TUT.forgePart()
-            if fp then MOVE.to(fp.Position, 6) end
+            MOVE.toShop(TUT.forgePart())
             local t = os.clock() + 10
             while alive() and os.clock() < t and TUT.banked(data() or d) < TUT.ores do task.wait(0.3) end
             if TUT.banked(data() or d) < TUT.ores then ORE.bank() end -- สำรอง: เข้า SafeZone ที่บ้าน (บทสอนไม่ขาย)
@@ -979,9 +1049,12 @@ function TUT.step(d)
         done = TUT.banked(data() or d) >= TUT.ores
     elseif name == "Forge" then
         S.state = "บทสอน: ตีเหล็กแร่ -> ลูกศรสแตนด์"
-        local fp = TUT.forgePart()
-        if fp then MOVE.to(fp.Position, 6) end
+        -- ลองตีเหล็กจากที่ยืนอยู่ก่อน (เบื้องหลัง) • เซิร์ฟไม่ยอม -> ไปยืนในวงเตาแล้วตีใหม่
         local r, e = TUT.forge(d)
+        if not okOf(r) then
+            MOVE.toShop(TUT.forgePart())
+            r, e = TUT.forge(d)
+        end
         log("บทสอน: ตีเหล็ก " .. msgOf(r, e))
         task.wait(3)
         done = (tonumber((data() or d).ForgeCount) or 0) > 0
@@ -1051,7 +1124,18 @@ function KT.step()
             S.boss = tostring(why)
         end
     end
-    -- 2) ฟักไข่สัตว์เลี้ยง (เช็กทุก 3 นาที เงินพอค่อยไป)
+    -- 2) อัปเกรดเบื้องหลังไม่ผ่าน -> ไปยืนในวงร้านอัปเกรดแล้วซื้อ (เว้น 5 นาทีต่อครั้ง)
+    if SYS.upNeedShop and os.clock() - (KT.upShopAt or -1e9) > 300 then
+        SYS.upNeedShop = false
+        KT.upShopAt = os.clock()
+        local part = MOVE.shopPart("Upgrades")
+        if part then
+            S.state = "ไปร้านอัปเกรด (ซื้อเบื้องหลังไม่ได้)"
+            if MOVE.toShop(part) then SYS.upgrades(); SYS.upNeedShop = false end
+            return
+        end
+    end
+    -- 2.5) ฟักไข่สัตว์เลี้ยง (เช็กทุก 3 นาที เงินพอค่อยไป)
     if cfg.petHatch and os.clock() - (KT.eggAt or -1e9) > 180 then
         KT.eggAt = os.clock()
         if SYS.eggPlan(d) then SYS.hatch(); return end
