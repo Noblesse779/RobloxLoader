@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.28 • 19/12"
+local VERSION = "v9.29 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3830,12 +3830,18 @@ function X.AUC.claimTick()
     local r = invoke("Auction", "claim", "all")
     if okOf(r) then X.AUC.claimed += 1; log("ประมูล: รับกล่องจดหมายแล้ว") end
 end
+-- ส่งประมูล: เช็กทุก 1 วิ (ลูปแยก ไม่ต้องรอรอบประมูลซื้อ) • ลงได้เมื่อช่องลงขายว่างเท่านั้น
+task.spawn(function()
+    while alive() do
+        if X.AUC.cfg.sellOn then pcall(X.AUC.sellTick) end
+        task.wait(1)
+    end
+end)
 task.spawn(function()
     local nextBid, nextSell, nextClaim = 0, 0, 0
     while alive() do
         local now = os.clock()
         if X.AUC.cfg.bidOn and now >= nextBid then nextBid = now + 5; pcall(X.AUC.bidTick) end
-        if X.AUC.cfg.sellOn and now >= nextSell then nextSell = now + 10; pcall(X.AUC.sellTick) end
         if X.AUC.cfg.claimOn and (X.AUC.cfg.bidOn or X.AUC.cfg.sellOn) and now >= nextClaim then nextClaim = now + 30; pcall(X.AUC.claimTick) end
         task.wait(1)
     end
