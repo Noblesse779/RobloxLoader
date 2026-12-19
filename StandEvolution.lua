@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.3 • 20/12"
+local VERSION = "v1.4 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -51,6 +51,10 @@ M.Settings = req("Client.Controllers.SettingsController")
 M.Ability = req("Shared.Config.AbilityConfig")
 M.Cosmetic = req("Shared.Config.CosmeticConfig")
 M.Tutorial = req("Shared.Rules.Tutorial")
+M.PetCfg = req("Shared.Config.PetConfig")
+M.PetRules = req("Shared.Rules.Pets")
+M.ArmorCfg = req("Shared.Config.ArmorConfig")
+M.Potion = req("Shared.Config.PotionConfig")
 local Remotes = RS:WaitForChild("Remotes", 20)
 
 ---------------------------------------------------------------- ตั้งค่า (บันทึกแยกตามไอดี)
@@ -70,7 +74,7 @@ local cfg = {
     -- เดิน
     moveMode = "เดิน + วาร์ปทะลุถ้าติด", flySpeed = 70,
     codes = "",
-    tutorial = true,
+    tutorial = true, petHatch = true, petMax = 20, armor = true, potions = true,
     hud = true,
 }
 local SAVE = { dir = "SEHub", file = "SEHub/cfg_" .. tostring(LocalPlayer.UserId) .. ".json", pending = false }
@@ -574,6 +578,114 @@ function SYS.stands()
     if cfg.pets and type(d.Pets) == "table" and next(d.Pets.Owned or {}) then invoke("Pets", "EquipBest") end
     if #did > 0 then S.stand = os.date("%H:%M ") .. table.concat(did, " • "); log(S.stand) end
 end
+-- สัตว์เลี้ยง: ฟักไข่ที่ดีสุดที่ปลดล็อก + มีเงินพอ (ไม่แตะเงินที่กันไว้ซื้อออร่า) -> ใส่ตัวดีสุด -> รวมร่างทอง
+function SYS.eggPlan(d)
+    if not (cfg.petHatch and M.PetCfg and M.PetRules and d) then return nil end
+    local owned = 0
+    for _ in pairs(type(d.Pets) == "table" and type(d.Pets.Owned) == "table" and d.Pets.Owned or {}) do owned += 1 end
+    if owned >= (M.PetCfg.STORAGE or 50) then return nil, "ช่องเก็บสัตว์เลี้ยงเต็ม" end
+    local spare = num(d.Cash) - SYS.reserve(d)
+    local best
+    for _, egg in ipairs(M.PetCfg.EGGS or {}) do
+        local ok = pcall(function()
+            if not M.PetRules.EggEnabled(egg) then error() end
+            if not M.PetRules.Unlocked(d, egg) then error() end
+            if (egg.world or 1) > 1 and not (M.Place and M.Place.Unlocked and M.Place.Unlocked(d, egg.world)) then error() end
+        end)
+        if ok and typeof(egg.anchor) == "Vector3" and (tonumber(egg.price) or 1e300) <= spare and (not best or egg.price > best.price) then best = egg end
+    end
+    return best
+end
+function SYS.hatch()
+    local d = data()
+    local egg = SYS.eggPlan(d)
+    if not egg then return false end
+    S.state = ("ไปฟักไข่ %s (%s เหรียญ)"):format(tostring(egg.name), fmt(egg.price))
+    log(S.state)
+    MOVE.home(egg.world or 1)
+    local face = typeof(egg.facing) == "Vector3" and egg.facing or Vector3.new(0, 0, 1)
+    MOVE.to(egg.anchor + face * 6 + Vector3.new(0, 3, 0), 4)
+    local n, last = 0, "-"
+    while alive() and cfg.kaitun and n < cfg.petMax do
+        d = data()
+        if not d or num(d.Cash) - SYS.reserve(d) < egg.price then last = "เงินหมด"; break end
+        local r, e = invoke("Pets", "Hatch", { Egg = egg.id, Count = 1 })
+        if not okOf(r) then last = msgOf(r, e); break end
+        n += 1
+        task.wait(1)
+    end
+    if n > 0 then invoke("Pets", "EquipBest") end
+    SYS.golden()
+    S.pet = ("%s ฟัก %s %d ใบ (%s)%s"):format(os.date("%H:%M"), tostring(egg.name), n, last, n > 0 and " • ใส่ตัวดีสุดแล้ว" or "")
+    log(S.pet)
+    return n > 0
+end
+function SYS.golden()
+    local d = data()
+    if not (d and M.PetRules and M.PetRules.CanGolden) then return end
+    for uid in pairs(type(d.Pets) == "table" and type(d.Pets.Owned) == "table" and d.Pets.Owned or {}) do
+        local ok, can = pcall(M.PetRules.CanGolden, d, uid)
+        if ok and can then
+            local r = invoke("Pets", "Golden", { Pet = uid })
+            if okOf(r) then log("รวมร่างสัตว์เลี้ยงทอง: " .. tostring(uid)) end
+            task.wait(0.5)
+        end
+    end
+end
+-- เกราะ: ใส่ชิ้นดีสุดทุกช่อง (Coat = ระดับสูงสุด • Ring = ระดับสูงสุด ถ้าเท่ากันเอา Power > Damage > อื่นๆ แล้วค่ามากสุด)
+function SYS.armor()
+    if not (cfg.armor and M.ArmorCfg) then return end
+    local wear = Remotes and Remotes:FindFirstChild("WearArmor")
+    if not wear then return end
+    local d = data()
+    local st = d and d[M.ArmorCfg.DATA_KEY or "Armor"]
+    if type(st) ~= "table" or type(st.Items) ~= "table" then return end
+    local rank = {}
+    for i, r in ipairs(M.ArmorCfg.RARITIES or {}) do rank[r] = i end
+    local statPref = { Power = 3, Damage = 2 }
+    local best = {}
+    for id, it in pairs(st.Items) do
+        if type(it) == "table" and it.S and rank[it.R] then
+            local score = rank[it.R] * 1e6 + (it.S == "Ring" and ((statPref[it.K] or 1) * 1e4 + (tonumber(it.V) or 0)) or 0)
+            if not best[it.S] or score > best[it.S].score then best[it.S] = { id = id, score = score, R = it.R } end
+        end
+    end
+    local worn = type(st.Worn) == "table" and st.Worn or {}
+    for slot, b in pairs(best) do
+        if worn[slot] ~= b.id then
+            local r, e = invoke("WearArmor", b.id)
+            S.stand = ("%s ใส่เกราะ %s (%s): %s"):format(os.date("%H:%M"), slot, tostring(b.R), msgOf(r, e))
+            log(S.stand)
+            task.wait(0.5)
+        end
+    end
+end
+-- ยา: ใช้ยาในกระเป๋า (ระดับสูงสุดก่อน) เฉพาะชนิดที่ไม่มีฤทธิ์อยู่ • ไม่ซื้อด้วย Robux
+function SYS.potions()
+    if not (cfg.potions and M.Potion) then return end
+    local d = data()
+    if not d then return end
+    local bag = d[M.Potion.BAG_KEY or "PotionBag"]
+    local active = type(d[M.Potion.ACTIVE_KEY or "Potions"]) == "table" and d[M.Potion.ACTIVE_KEY or "Potions"] or {}
+    local ok, entries = pcall(M.Potion.BagEntries, bag)
+    if not ok or type(entries) ~= "table" then return end
+    table.sort(entries, function(a, b) return (a.tierIndex or 0) > (b.tierIndex or 0) end)
+    local now = os.time()
+    pcall(function() now = workspace:GetServerTimeNow() end)
+    local used = {}
+    for _, e in ipairs(entries) do
+        if not used[e.typeId] then
+            local on = false
+            pcall(function() on = M.Potion.Current(active[e.typeId], now) ~= nil end)
+            if not on then
+                used[e.typeId] = true
+                local r, er = invoke("UsePotion", e.typeId, e.tierId)
+                log(("ใช้ยา %s %s: %s"):format(tostring(e.typeId), tostring(e.tierId), msgOf(r, er)))
+                task.wait(0.5)
+            end
+        end
+    end
+end
 -- รางวัล: พลังออฟไลน์ / รายวัน / เควส / สมุดสแตนด์ / ของขวัญกลุ่ม / โค้ด
 SYS.codesDone = {}
 function SYS.rewards()
@@ -939,7 +1051,12 @@ function KT.step()
             S.boss = tostring(why)
         end
     end
-    -- 2) ฟาร์ม: ฝึก / ตีมอน / สลับ
+    -- 2) ฟักไข่สัตว์เลี้ยง (เช็กทุก 3 นาที เงินพอค่อยไป)
+    if cfg.petHatch and os.clock() - (KT.eggAt or -1e9) > 180 then
+        KT.eggAt = os.clock()
+        if SYS.eggPlan(d) then SYS.hatch(); return end
+    end
+    -- 3) ฟาร์ม: ฝึก / ตีมอน / สลับ
     local mode = cfg.farmMode
     if mode == "ฝึกกระสอบอย่างเดียว" then
         KT.train(os.clock() + 30)
@@ -970,6 +1087,7 @@ task.spawn(function()
     local jobs = {
         { "autoAttack", 10, SYS.autoAttack }, { "rebirth", 5, SYS.rebirth }, { "upgrade", 10, SYS.upgrades },
         { "cosmetics", 15, SYS.cosmetics }, { "stands", 30, SYS.stands }, { "traits", 60, SYS.traits }, { "rewards", 60, SYS.rewards },
+        { "armor", 30, SYS.armor }, { "potions", 30, SYS.potions },
     }
     while alive() do
         if cfg.kaitun then
@@ -1111,6 +1229,9 @@ do
     toggle(s2, "standLevel", "อัปเลเวลสแตนด์", "ใช้ตัวซ้ำ + เหรียญ (สูงสุด Lv 10, +25% พลัง/เลเวล)")
     toggle(s2, "equipBest", "ใส่สแตนด์ที่ดีสุด", "ปุ่ม Equip Best ของเกม")
     toggle(s2, "pets", "ใส่สัตว์เลี้ยงที่ดีสุด")
+    toggle(s2, "petHatch", "ฟักไข่สัตว์เลี้ยง", "ไข่ดีสุดที่ปลดล็อกแล้ว + เงินพอ (ไม่แตะเงินที่กันไว้ซื้อออร่า) • ฟักแล้วใส่ตัวดีสุด + รวมร่างทองให้")
+    toggle(s2, "armor", "ใส่เกราะที่ดีสุด (Coat / Ring)", "ระดับสูงสุดก่อน • Ring เท่ากันเลือก Power")
+    toggle(s2, "potions", "ใช้ยาที่มีในกระเป๋า", "ใช้ระดับสูงสุดก่อน เฉพาะชนิดที่หมดฤทธิ์ • ไม่ซื้อด้วย Robux")
     toggle(s2, "auras", "ซื้อ + ใส่ออร่า (ตัวคูณพลัง)", "ซื้อด้วยเหรียญ x1.5 -> x100 • ตัวถัดไปที่ถูกสุดก่อน")
     toggle(s2, "trails", "ซื้อ + ใส่เทรล (เดินเร็วขึ้น)", "ใช้เงินที่เหลือหลังกันไว้ซื้อออร่า")
     toggle(s2, "traits", "สุ่มเทรท (ใช้แต้มสุ่มที่มี)", "โหมด Auto ของเกม สุ่มจนได้ Legendary แล้วหยุด • ไม่ใช้ Robux")
@@ -1152,6 +1273,8 @@ do
     local s2 = section(T.up, "2. สแตนด์")
     P.stand = para(s2, "สแตนด์")
     s2:Button({ Title = "ใช้ลูกศร + อัปเลเวล + ใส่ดีสุด ตอนนี้", Callback = function() task.spawn(SYS.stands) end })
+    slider(s2, "petMax", "ฟักไข่รอบละกี่ใบ", "ไก่ตันเช็กทุก 3 นาที เงินพอค่อยไปฟัก", 1, 100)
+    s2:Button({ Title = "ใส่เกราะ + ใช้ยา + ใส่สัตว์เลี้ยงดีสุด ตอนนี้", Callback = function() task.spawn(function() SYS.armor(); SYS.potions(); invoke("Pets", "EquipBest"); SYS.golden() end) end })
     s2:Button({ Title = "เกิดใหม่ตอนนี้ (ถ้าถึงเกณฑ์)", Callback = function() task.spawn(SYS.rebirth) end })
 end
 
@@ -1220,7 +1343,7 @@ task.spawn(function()
                 S.state, lv, fmt(pw), fmt(rate), d and tonumber(d.Rebirths) or 0, tostring(need), S.boss))
             setP(P.boss, S.boss)
             setP(P.up, ("%s\nเหรียญ %s • อัปไปแล้ว %d ครั้ง"):format(S.up, fmt(d and num(d.Cash) or 0), S.ups))
-            setP(P.stand, ("%s\n%s\n%s"):format(S.stand, S.rebirth, tostring(S.cos or "-")))
+            setP(P.stand, ("%s\n%s\n%s\n%s"):format(S.stand, S.rebirth, tostring(S.cos or "-"), tostring(S.pet or "สัตว์เลี้ยง: -")))
             setP(P.reward, S.reward)
             setP(P.ore, ("%s\nถือแร่ %d/%d"):format(S.ore, ORE.carried(), ORE.capacity()))
             setP(P.save, canFile and ("บันทึกอัตโนมัติทุกครั้งที่เปลี่ยน • ล่าสุด " .. tostring(SAVE.at or "-")) or "ตัวรันนี้บันทึกไฟล์ไม่ได้")
