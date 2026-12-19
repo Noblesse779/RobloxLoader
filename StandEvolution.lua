@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.5 • 20/12"
+local VERSION = "v1.7 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -55,13 +55,16 @@ M.PetCfg = req("Shared.Config.PetConfig")
 M.PetRules = req("Shared.Rules.Pets")
 M.ArmorCfg = req("Shared.Config.ArmorConfig")
 M.Potion = req("Shared.Config.PotionConfig")
+M.BossMoves = req("Shared.Config.BossMoves")
+M.BossZones = req("Shared.Combat.BossZones")
+M.BossCasts = req("Client.Core.BossCasts")
 local Remotes = RS:WaitForChild("Remotes", 20)
 
 ---------------------------------------------------------------- ตั้งค่า (บันทึกแยกตามไอดี)
 local cfg = {
     kaitun = false,
     -- ไก่ตันทำอะไรบ้าง (เปิดเป็นค่าเริ่มต้น)
-    autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
+    autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, dodge = true, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
     equipBest = true, pets = true, auras = true, trails = true, traits = true, spendFirst = "ออร่าก่อน (เก็บเงินรอ)", rewards = true, ores = true, sell = true, antiAfk = true,
     -- ฟาร์ม
     farmMode = "สลับ (ฝึก + ตีมอน)", trainMin = 4, mobMin = 3, mobMargin = 0,
@@ -805,6 +808,69 @@ end
 ---------------------------------------------------------------- ไก่ตัน: ฟาร์ม -> พร้อมตีบอส -> ตีบอส -> เกิดใหม่
 local SKILL = { fighting = false, used = 0 } -- กดสกิลเฉพาะตอนตีมอน / บอส (ฟังก์ชันอยู่ด้านล่าง)
 local KT = { phase = "farm", phaseUntil = 0, mixTrain = true }
+-- หลบสกิลบอส: ฟังคำเตือนท่าบอสเดียวกับที่เกมใช้วาดวงแดงบนพื้น (EnemyTelegraph) -> คำนวณพื้นที่โดนด้วยสูตรของเกม (BossZones)
+-- -> ถ้าจุดที่ยืนอยู่ในพื้นที่ วาร์ปไปจุดปลอดภัยที่ใกล้สุดรอบบอส จนท่าจบแล้วค่อยกลับไปยืนใต้บอส
+local DODGE = { list = {}, count = 0 }
+function DODGE.onTelegraph(model, abilityId, aim, _, _, origin, cast, extra)
+    if not (cfg.dodge and typeof(model) == "Instance" and type(abilityId) == "string" and typeof(aim) == "Vector3") then return end
+    local ok = pcall(function()
+        local ab = M.Ability.Get(abilityId)
+        local mv = ab and ab.BossMove and M.BossMoves.Moves[ab.BossMove]
+        local pp = model.PrimaryPart
+        if not (mv and pp) then return end
+        local from = typeof(origin) == "Vector3" and origin or pp.Position
+        local castInfo
+        pcall(function() local _, c = M.BossCasts.Get(model); castInfo = c end)
+        local facing = (type(extra) == "table" and extra.TideFacing) or pp.CFrame.LookVector
+        local zones = M.BossZones.Resolve(mv, from, aim, facing, castInfo, extra)
+        local last = tonumber(M.BossMoves.LastHit(mv)) or 2
+        table.insert(DODGE.list, { zones = zones, untilT = os.clock() + last + 0.5, model = model })
+    end)
+    return ok
+end
+-- จุดนี้อยู่ในพื้นที่สกิลที่ยังไม่จบไหม
+function DODGE.danger(pos)
+    local now, hit = os.clock(), false
+    for i = #DODGE.list, 1, -1 do
+        local e = DODGE.list[i]
+        if now > e.untilT then
+            table.remove(DODGE.list, i)
+        elseif not hit then
+            for _, z in ipairs(e.zones or {}) do
+                local ok, inside = pcall(M.BossZones.Contains, z, pos, 3, 12)
+                if ok and inside then hit = true; break end
+            end
+        end
+    end
+    return hit
+end
+-- จุดปลอดภัยใกล้ตัวเราที่สุด รอบตัวบอส (ไกลสุด 60 สตัด)
+function DODGE.safeSpot(center, from)
+    local best, bd
+    for _, r in ipairs({ 0, 8, 14, 20, 28, 38, 50, 60 }) do
+        for k = 0, (r == 0 and 0 or 15) do
+            local a = k / 16 * math.pi * 2
+            local p = Vector3.new(center.X + math.cos(a) * r, from.Y, center.Z + math.sin(a) * r)
+            if not DODGE.danger(p) then
+                local d = (p - from).Magnitude
+                if not bd or d < bd then best, bd = p, d end
+            end
+        end
+        if best then return best end
+    end
+    return nil
+end
+pcall(function()
+    local ev = Remotes:FindFirstChild("EnemyTelegraph")
+    if ev and ev:IsA("RemoteEvent") then
+        local con
+        con = ev.OnClientEvent:Connect(function(...)
+            if not alive() then con:Disconnect(); return end
+            local args = table.pack(...)
+            task.defer(function() DODGE.onTelegraph(table.unpack(args, 1, args.n)) end)
+        end)
+    end
+end)
 -- เลเวลที่ต้องมีก่อนไปตีบอส: เลเวลบอส x % ที่ตั้ง + แพ้ครั้งละ +% (กันไปแพ้ซ้ำ)
 function KT.bossNeed(b)
     local fails = S.bossFail[b.gate] or 0
@@ -850,17 +916,29 @@ function KT.fightBoss(b, manual)
         end
         local hrp, hum = root()
         if not hum or hum.Health <= 0 or LocalPlayer:GetAttribute("Downed") then break end
-        local bm = cfg.hugBoss and KT.bossModel(b)
+        local bm = (cfg.hugBoss or cfg.dodge) and KT.bossModel(b)
+        if hrp and bm and not cfg.hugBoss and (hrp.Position - bm:GetPivot().Position).Magnitude > 45 then
+            -- ปิดยืนใต้บอส แต่เปิดหลบ: เข้าไปใกล้บอสก่อน
+            MOVE.to(bm:GetPivot().Position, 12)
+        end
         if hrp and bm then
             -- ยืนใต้บอส: ตำแหน่งเดียวกับบอส (แกน X/Z) ที่ความสูงเดิมของเรา • ท่าบอสส่วนใหญ่ยิงออกไปข้างหน้า/รอบตัว
             local bp = bm:GetPivot().Position
-            local target = Vector3.new(bp.X, hrp.Position.Y, bp.Z)
-            if (cfg.hugOffset or 0) > 0 then target = target + Vector3.new(cfg.hugOffset, 0, 0) end
+            local target = cfg.hugBoss and Vector3.new(bp.X, hrp.Position.Y, bp.Z) or hrp.Position
+            if cfg.hugBoss and (cfg.hugOffset or 0) > 0 then target = target + Vector3.new(cfg.hugOffset, 0, 0) end
+            -- ท่าบอสกำลังมา และจุดยืนโดน -> วาร์ปไปจุดปลอดภัยที่ใกล้สุด
+            if cfg.dodge and #DODGE.list > 0 and DODGE.danger(target) then
+                local safe = DODGE.safeSpot(target, hrp.Position)
+                if safe then
+                    if (safe - target).Magnitude > 1 then DODGE.count += 1 end
+                    target = safe
+                end
+            end
             if (hrp.Position - target).Magnitude > 1.5 then
                 hrp.CFrame = CFrame.lookAt(target, Vector3.new(bp.X, hrp.Position.Y, bp.Z + 0.01))
                 hrp.AssemblyLinearVelocity = Vector3.zero
             end
-            S.state = ("ตีบอส %s (ยืนใต้บอส) • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
+            S.state = ("ตีบอส %s (%s) • หลบแล้ว %d ครั้ง • %d วิ"):format(tostring(b.id), (#DODGE.list > 0 and DODGE.danger(hrp.Position)) and "หลบสกิล" or "ยืนใต้บอส", DODGE.count, math.floor(os.clock() - t0))
             task.wait(0.15)
         elseif hrp and cfg.ores and os.clock() - (KT.lastPick or 0) > 2 then
             -- บอสยังไม่เกิด / ตายรอเกิดใหม่: เก็บของที่ตกอยู่ใกล้ๆ
@@ -901,6 +979,41 @@ function KT.train(untilT)
     end
     return true
 end
+-- มอนที่ใกล้สุดรอบจุดเกิด (ไม่เอาบอส / ตัวที่ตายแล้ว / มอนของคนอื่น) • Auto Attack ของเกมตีได้แค่ในระยะหมัด ต้องเข้าไปประชิด
+function KT.mobTarget(center, range)
+    local best, bd
+    local hrp = root()
+    if not hrp then return nil end
+    for _, m in ipairs(game:GetService("CollectionService"):GetTagged("Enemy")) do
+        local r = m:FindFirstChild("HumanoidRootPart")
+        local own = m:GetAttribute("Owner")
+        if r and m:GetAttribute("Boss") ~= true and not (m:GetAttribute("Dead") or m:GetAttribute("DeadLocal"))
+            and (own == nil or own == LocalPlayer.UserId) and (r.Position - center).Magnitude <= range then
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if not (h and h.Health <= 0) then
+                local d = (r.Position - hrp.Position).Magnitude
+                if not bd or d < bd then best, bd = r, d end
+            end
+        end
+    end
+    return best, bd
+end
+-- ประชิดมอน: ไกล = เดิน/วาร์ปตามที่ตั้ง • ใกล้ (ไม่เกิน 40) = วาร์ปไปยืนข้างมอนทันที
+function KT.hugMob(r)
+    local hrp = root()
+    if not (hrp and r) then return end
+    local d = (r.Position - hrp.Position).Magnitude
+    if d <= 4 then return end
+    local away = Vector3.new(hrp.Position.X - r.Position.X, 0, hrp.Position.Z - r.Position.Z)
+    away = away.Magnitude > 0.1 and away.Unit or Vector3.new(1, 0, 0)
+    local spot = r.Position + away * 3
+    if d > 40 then MOVE.to(spot, 4) end
+    hrp = root()
+    if hrp then
+        hrp.CFrame = CFrame.lookAt(spot, Vector3.new(r.Position.X, spot.Y, r.Position.Z))
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end
+end
 function KT.mobs(untilT)
     local d = data()
     local pad = MAP.bestMobPad(d)
@@ -910,14 +1023,23 @@ function KT.mobs(untilT)
     MOVE.to(pad.part.Position, 10)
     SKILL.fighting = true
     while alive() and cfg.kaitun and os.clock() < untilT do
-        if cfg.ores then
+        if cfg.ores and os.clock() - (KT.mobPick or 0) > 1.5 then
+            KT.mobPick = os.clock()
             ORE.pickup(45)
             if ORE.carried() >= ORE.capacity() then ORE.bank(); MOVE.area(pad.area, pad.part.Position, pad.world); MOVE.to(pad.part.Position, 10) end
         end
-        local h = root()
-        if h and (h.Position - pad.part.Position).Magnitude > 60 then MOVE.to(pad.part.Position, 10) end
-        S.state = S.farm .. (" • อีก %d วิ"):format(math.max(0, math.floor(untilT - os.clock())))
-        task.wait(1)
+        local tgt = KT.mobTarget(pad.part.Position, 90)
+        if tgt then
+            KT.hugMob(tgt)
+            S.state = S.farm .. (" • ตีมอน • อีก %d วิ"):format(math.max(0, math.floor(untilT - os.clock())))
+            task.wait(0.25)
+        else
+            -- ไม่มีมอน (รอเกิด): กลับไปรอที่จุดเกิด + เก็บแร่ที่ตก
+            local h = root()
+            if h and (h.Position - pad.part.Position).Magnitude > 15 then MOVE.to(pad.part.Position, 10) end
+            S.state = S.farm .. (" • รอมอนเกิด • อีก %d วิ"):format(math.max(0, math.floor(untilT - os.clock())))
+            task.wait(1)
+        end
         if KT.readyBoss() then break end
     end
     SKILL.fighting = false
@@ -1336,6 +1458,7 @@ do
     slider(s2, "bossPct", "ไปตีบอสเมื่อเลเวลถึงกี่ % ของเลเวลบอส", "100 = เลเวลเท่าบอส", 50, 200)
     slider(s2, "bossRetryAdd", "แพ้แล้วรอบหน้าบวกเพิ่มกี่ %", nil, 0, 50)
     slider(s2, "bossTimeout", "ตีบอสนานสุดกี่วินาที", "เกินนี้นับว่าแพ้ กลับไปฟาร์ม", 60, 600)
+    toggle(s2, "dodge", "วาร์ปหลบสกิลบอส", "อ่านคำเตือนท่าบอส (วงแดงบนพื้น) ด้วยสูตรเดียวกับเกม • จุดยืนโดน = วาร์ปไปจุดปลอดภัยใกล้สุด ท่าจบแล้วกลับใต้บอส")
     toggle(s2, "hugBoss", "ยืนใต้บอส (หลบสกิลบอส)", "ล็อกตัวเราไว้ใต้บอสตลอด ขยับตามบอสทุก 0.15 วิ • ท่าบอสส่วนใหญ่ยิงออกข้างหน้า/รอบตัว")
     slider(s2, "hugOffset", "ห่างจากกลางตัวบอสกี่สตัด", "0 = ใต้บอสพอดี", 0, 15)
     slider(s2, "skillGap", "กดสกิลทุกกี่วินาที", "เกมเช็กคูลดาวน์เอง กดถี่ได้", 0.1, 3, 0.1)
