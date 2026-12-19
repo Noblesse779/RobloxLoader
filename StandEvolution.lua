@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.0 • 20/12"
+local VERSION = "v1.1 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -48,13 +48,14 @@ M.Big = req("Shared.Util.Big")
 M.Daily = req("Shared.Rules.Daily")
 M.Worlds = req("Shared.WorldFolders")
 M.Settings = req("Client.Controllers.SettingsController")
+M.Ability = req("Shared.Config.AbilityConfig")
 local Remotes = RS:WaitForChild("Remotes", 20)
 
 ---------------------------------------------------------------- ตั้งค่า (บันทึกแยกตามไอดี)
 local cfg = {
     kaitun = false,
     -- ไก่ตันทำอะไรบ้าง (เปิดเป็นค่าเริ่มต้น)
-    autoAttack = true, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
+    autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
     equipBest = true, pets = true, rewards = true, ores = true, sell = true, antiAfk = true,
     -- ฟาร์ม
     farmMode = "สลับ (ฝึก + ตีมอน)", trainMin = 4, mobMin = 3, mobMargin = 0,
@@ -496,11 +497,28 @@ function SYS.rewards()
 end
 
 ---------------------------------------------------------------- ไก่ตัน: ฟาร์ม -> พร้อมตีบอส -> ตีบอส -> เกิดใหม่
+local SKILL = { fighting = false, used = 0 } -- กดสกิลเฉพาะตอนตีมอน / บอส (ฟังก์ชันอยู่ด้านล่าง)
 local KT = { phase = "farm", phaseUntil = 0, mixTrain = true }
 -- เลเวลที่ต้องมีก่อนไปตีบอส: เลเวลบอส x % ที่ตั้ง + แพ้ครั้งละ +% (กันไปแพ้ซ้ำ)
 function KT.bossNeed(b)
     local fails = S.bossFail[b.gate] or 0
     return math.ceil((b.lvl or 0) * (cfg.bossPct + fails * cfg.bossRetryAdd) / 100)
+end
+-- โมเดลบอสในแมพ: workspace.Enemies / OwnedEnemies (ค่า Boss = true, Gate = โซน)
+function KT.bossModel(b)
+    local c = KT.bossCache
+    if c and c.Parent and c:GetAttribute("Gate") == b.gate then return c end
+    KT.bossCache = nil
+    for _, fname in ipairs({ "Enemies", "OwnedEnemies" }) do
+        local f = workspace:FindFirstChild(fname)
+        for _, m in ipairs(f and f:GetChildren() or {}) do
+            if m:IsA("Model") and m:GetAttribute("Boss") == true and m:GetAttribute("Gate") == b.gate then
+                KT.bossCache = m
+                return m
+            end
+        end
+    end
+    return nil
 end
 function KT.fightBoss(b, manual)
     local sp = b.spawn
@@ -510,6 +528,7 @@ function KT.fightBoss(b, manual)
     MOVE.area(sp.area, sp.part.Position, sp.world)
     MOVE.to(sp.part.Position + Vector3.new(0, 3, 0), 10)
     local t0 = os.clock()
+    SKILL.fighting = true
     while alive() and (manual or cfg.kaitun) and os.clock() - t0 < cfg.bossTimeout do
         local d = data()
         if d and MAP.beaten(d, b.gate) then
@@ -517,15 +536,31 @@ function KT.fightBoss(b, manual)
             S.boss = ("ชนะ %s แล้ว! โซนถัดไปเปิด"):format(tostring(b.id))
             log(S.boss)
             S.bossFail[b.gate] = nil
+            SKILL.fighting = false
             return true
         end
         local hrp, hum = root()
         if not hum or hum.Health <= 0 or LocalPlayer:GetAttribute("Downed") then break end
-        -- อยู่ใกล้จุดบอสตลอด (Auto Attack ของเกมตีให้)
-        if hrp and (hrp.Position - sp.part.Position).Magnitude > 45 then MOVE.to(sp.part.Position, 12) end
-        S.state = ("ตีบอส %s • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
-        task.wait(0.5)
+        local bm = cfg.hugBoss and KT.bossModel(b)
+        if hrp and bm then
+            -- ยืนใต้บอส: ตำแหน่งเดียวกับบอส (แกน X/Z) ที่ความสูงเดิมของเรา • ท่าบอสส่วนใหญ่ยิงออกไปข้างหน้า/รอบตัว
+            local bp = bm:GetPivot().Position
+            local target = Vector3.new(bp.X, hrp.Position.Y, bp.Z)
+            if (cfg.hugOffset or 0) > 0 then target = target + Vector3.new(cfg.hugOffset, 0, 0) end
+            if (hrp.Position - target).Magnitude > 1.5 then
+                hrp.CFrame = CFrame.lookAt(target, Vector3.new(bp.X, hrp.Position.Y, bp.Z + 0.01))
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end
+            S.state = ("ตีบอส %s (ยืนใต้บอส) • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
+            task.wait(0.15)
+        else
+            -- บอสยังไม่เกิด / ปิดโหมดยืนใต้บอส: อยู่ใกล้จุดบอส (Auto Attack ของเกมตีให้)
+            if hrp and (hrp.Position - sp.part.Position).Magnitude > 45 then MOVE.to(sp.part.Position, 12) end
+            S.state = ("ตีบอส %s • %d วิ"):format(tostring(b.id), math.floor(os.clock() - t0))
+            task.wait(0.5)
+        end
     end
+    SKILL.fighting = false
     -- ปิดไก่ตันกลางทาง = ไม่นับว่าแพ้
     if not manual and not cfg.kaitun then S.boss = "หยุดตีบอส (ปิดไก่ตัน)"; return false end
     S.bossFail[b.gate] = (S.bossFail[b.gate] or 0) + 1
@@ -560,6 +595,7 @@ function KT.mobs(untilT)
     S.farm = ("ตีมอน %s Lv %d (%s)"):format(tostring(pad.enemy), pad.lvl, tostring(pad.area))
     MOVE.area(pad.area, pad.part.Position, pad.world)
     MOVE.to(pad.part.Position, 10)
+    SKILL.fighting = true
     while alive() and cfg.kaitun and os.clock() < untilT do
         if cfg.ores then
             ORE.pickup(45)
@@ -571,6 +607,7 @@ function KT.mobs(untilT)
         task.wait(1)
         if KT.readyBoss() then break end
     end
+    SKILL.fighting = false
     return true
 end
 function KT.readyBoss()
@@ -636,6 +673,35 @@ task.spawn(function()
             end
         end
         task.wait(1)
+    end
+end)
+-- ใช้สกิล: Auto Attack ของเกมกดแค่ท่าหลัก (M1) • สกิลผูกไว้กับปุ่ม AbilityConfig.Keys (E F R Q G T Z X C V = ช่อง 1-10)
+--   กดปุ่มเฉพาะช่องที่เกมผูกไว้จริง (ContextActionService "Ability<n>") • เกมเช็กคูลดาวน์ + เล็งศัตรูใกล้สุดให้เอง
+--   กดเฉพาะตอนตีมอน / ตีบอส (ตอนฝึกกระสอบไม่กด)
+function SKILL.press()
+    if not (M.Ability and M.Ability.Keys) then return 0 end
+    local CAS = game:GetService("ContextActionService")
+    local VIM = game:GetService("VirtualInputManager")
+    local n = 0
+    for i, key in ipairs(M.Ability.Keys) do
+        local bound = false
+        pcall(function() local info = CAS:GetBoundActionInfo("Ability" .. i); bound = type(info) == "table" and next(info) ~= nil end)
+        if bound then
+            pcall(function()
+                VIM:SendKeyEvent(true, key, false, game)
+                task.wait(0.03)
+                VIM:SendKeyEvent(false, key, false, game)
+            end)
+            n += 1; SKILL.used += 1
+            task.wait(0.05)
+        end
+    end
+    return n
+end
+task.spawn(function()
+    while alive() do
+        if cfg.kaitun and cfg.skills and SKILL.fighting then pcall(SKILL.press) end
+        task.wait(math.clamp(tonumber(cfg.skillGap) or 0.4, 0.1, 5))
     end
 end)
 -- กันหลุด AFK
@@ -727,6 +793,7 @@ do
     end)
     local s2 = section(T.kt, "2. สิ่งที่ไก่ตันทำ (เปิดให้แล้วทั้งหมด)")
     toggle(s2, "autoAttack", "เปิด Auto Attack ของเกม", "ตีมอน/บอสใกล้ตัวให้เอง (ตั้งค่าเดียวกับในเกม)")
+    toggle(s2, "skills", "ใช้สกิลทุกช่อง", "Auto Attack ของเกมกดแค่ M1 • อันนี้กดสกิล E F R Q G T Z X C V ให้ตอนตีมอน/บอส")
     toggle(s2, "boss", "ไปตีบอสเมื่อเลเวลถึง", "ชนะ = โซนถัดไปเปิด • แพ้ = กลับไปฟาร์มเพิ่ม")
     toggle(s2, "rebirth", "เกิดใหม่อัตโนมัติ", "เลเวลถึงเกณฑ์เกิดใหม่เมื่อไหร่กดให้ (ได้ตัวคูณพลัง + กระสอบแรงขึ้น)")
     toggle(s2, "upgrade", "อัปเกรดด้วยเหรียญ", "Cash / Luck / Health / Carry ตัวที่ถูกสุดก่อน")
@@ -751,6 +818,9 @@ do
     slider(s2, "bossPct", "ไปตีบอสเมื่อเลเวลถึงกี่ % ของเลเวลบอส", "100 = เลเวลเท่าบอส", 50, 200)
     slider(s2, "bossRetryAdd", "แพ้แล้วรอบหน้าบวกเพิ่มกี่ %", nil, 0, 50)
     slider(s2, "bossTimeout", "ตีบอสนานสุดกี่วินาที", "เกินนี้นับว่าแพ้ กลับไปฟาร์ม", 60, 600)
+    toggle(s2, "hugBoss", "ยืนใต้บอส (หลบสกิลบอส)", "ล็อกตัวเราไว้ใต้บอสตลอด ขยับตามบอสทุก 0.15 วิ • ท่าบอสส่วนใหญ่ยิงออกข้างหน้า/รอบตัว")
+    slider(s2, "hugOffset", "ห่างจากกลางตัวบอสกี่สตัด", "0 = ใต้บอสพอดี", 0, 15)
+    slider(s2, "skillGap", "กดสกิลทุกกี่วินาที", "เกมเช็กคูลดาวน์เอง กดถี่ได้", 0.1, 3, 0.1)
     s2:Button({ Title = "ไปตีบอสถัดไปเดี๋ยวนี้", Desc = "ไม่รอเลเวล", Callback = function()
         task.spawn(function() local d = data(); local b = d and MAP.nextBoss(d); if b then KT.fightBoss(b, true) end end)
     end })
