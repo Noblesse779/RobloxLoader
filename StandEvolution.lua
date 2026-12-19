@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v2.0 • 20/12"
+local VERSION = "v2.1 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -55,6 +55,7 @@ M.PetCfg = req("Shared.Config.PetConfig")
 M.PetRules = req("Shared.Rules.Pets")
 M.ArmorCfg = req("Shared.Config.ArmorConfig")
 M.Potion = req("Shared.Config.PotionConfig")
+M.ForgeCfg = req("Shared.Config.ForgeConfig")
 M.BossMoves = req("Shared.Config.BossMoves")
 M.BossZones = req("Shared.Combat.BossZones")
 M.BossCasts = req("Client.Core.BossCasts")
@@ -75,7 +76,7 @@ local cfg = {
     -- อัปเกรด (ลำดับความสำคัญ)
     upCash = true, upLuck = true, upHealth = true, upCarry = true,
     -- เดิน
-    moveMode = "เดิน + วาร์ปทะลุถ้าติด", flySpeed = 70,
+    moveMode = "วาร์ปทันที", flySpeed = 70, mvVer = 0,
     codes = "",
     tutorial = true, petHatch = true, petMax = 20, armor = true, potions = true,
     hud = true,
@@ -91,7 +92,12 @@ pcall(function()
     end
 end)
 -- ค่าเก่าจาก v1.0-1.1 ที่ไม่มีในตัวเลือกใหม่แล้ว -> ค่าเริ่มต้น
-if cfg.moveMode ~= "เดิน + วาร์ปทะลุถ้าติด" and cfg.moveMode ~= "เดินอย่างเดียว" and cfg.moveMode ~= "วาร์ปทะลุทุกอย่าง" then cfg.moveMode = "เดิน + วาร์ปทะลุถ้าติด" end
+if cfg.moveMode ~= "วาร์ปทันที" and cfg.moveMode ~= "เดิน + วาร์ปทะลุถ้าติด" and cfg.moveMode ~= "เดินอย่างเดียว" and cfg.moveMode ~= "วาร์ปทะลุทุกอย่าง" then cfg.moveMode = "วาร์ปทันที" end
+-- v2.1: ค่าเริ่มต้นเดิม (เดิน/บิน) -> วาร์ปทันที (ขอไว้ 20/12) • ทำครั้งเดียว ถ้าเปลี่ยนเองทีหลังจะไม่ทับ
+if (tonumber(cfg.mvVer) or 0) < 2 then
+    if cfg.moveMode == "เดิน + วาร์ปทะลุถ้าติด" then cfg.moveMode = "วาร์ปทันที" end
+    cfg.mvVer = 2
+end
 local function save()
     if not canFile or SAVE.pending then return end
     SAVE.pending = true
@@ -356,12 +362,39 @@ function MOVE.walkPath(pos, tol)
     return (hrp.Position - pos).Magnitude <= tol + 2
 end
 -- ไปจุดหมาย: เดินหาเส้นทางเป็นหลัก • ติด/หาทางไม่ได้ -> วาร์ปทะลุ (ตามที่ตั้ง)
+-- วาร์ปทันที: ขอให้เกมโหลดแมพปลายทางก่อน -> ย้ายตัวไปเลย -> พื้นยังไม่โหลดก็ล็อกตัวไว้กลางอากาศ (สูงสุด 2 วิ) กันตกแมพ
+function MOVE.tp(pos)
+    local hrp = root()
+    if not hrp then return false end
+    pcall(function() LocalPlayer:RequestStreamAroundAsync(pos, 2) end)
+    local dest = pos + Vector3.new(0, 3, 0)
+    hrp.CFrame = CFrame.new(dest)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    local ok = pcall(function()
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.FilterDescendantsInstances = { hrp.Parent }
+        if not workspace:Raycast(dest, Vector3.new(0, -40, 0), rp) then
+            hrp.Anchored = true
+            local t = os.clock() + 2
+            while os.clock() < t and not workspace:Raycast(dest, Vector3.new(0, -40, 0), rp) do task.wait(0.1) end
+            hrp.Anchored = false
+        end
+    end)
+    if not ok then pcall(function() hrp.Anchored = false end) end
+    task.wait(0.3)
+    return (hrp.Position - pos).Magnitude <= 15
+end
 function MOVE.to(pos, tol)
     tol = tol or 6
     local hrp, hum = root()
     if not (hrp and hum) then return false end
     if (hrp.Position - pos).Magnitude <= tol then return true end
     if cfg.moveMode == "วาร์ปทะลุทุกอย่าง" then return MOVE.fly(pos) end
+    if cfg.moveMode == "วาร์ปทันที" then
+        if MOVE.tp(pos) then return true end
+        return MOVE.fly(pos) -- เกมดึงตัวกลับ -> บินทะลุไปแทน
+    end
     for _ = 1, 2 do
         if MOVE.walkPath(pos, tol) then return true end
         hum.Jump = true
@@ -528,23 +561,60 @@ function ORE.sweep(range, secs, back)
         task.wait(0.3)
     end
 end
+-- ระดับของแร่ (Common=0, Rare=1, ...) จากตารางแร่ของเกม
+function ORE.tier(key)
+    local r
+    pcall(function() r = M.Economy.ORES[key].rarity end)
+    local t = r and M.ForgeCfg and M.ForgeCfg.TIER and M.ForgeCfg.TIER[r]
+    return t or 0, r
+end
+-- ค่าคาดหวังระดับที่จะได้ (สูตรโอกาสของเตาเกม ForgeConfig.Odds)
+function ORE.expect(rarities)
+    local ok, o = pcall(M.ForgeCfg.Odds, rarities)
+    if not (ok and type(o) == "table" and type(o.chances) == "table") then return -1 end
+    local e = 0
+    for r, c in pairs(o.chances) do e += (M.ForgeCfg.TIER[r] or 0) * c end
+    return e
+end
+-- เลือกแร่ที่ให้โอกาสได้ระดับสูงสุด: เรียงแร่ดีสุดก่อน แล้วลองใส่ 4-10 ก้อน (ไม่เกิน 4 ชนิด) เทียบโอกาสด้วยสูตรเกม
+-- แร่ระดับเดียวกันยิ่งเยอะยิ่งดี (เกมให้โบนัส) • แร่ต่ำผสมเข้าไปจะดึงระดับเฉลี่ยลง -> ไม่ใส่
+function ORE.bestPick(d)
+    local kinds = {}
+    for k, v in pairs(type(d.ForgeShards) == "table" and d.ForgeShards or {}) do
+        local c = math.floor(tonumber(v) or 0)
+        if c > 0 then
+            local t, r = ORE.tier(k)
+            table.insert(kinds, { k = k, c = c, t = t, r = r })
+        end
+    end
+    table.sort(kinds, function(a, b) if a.t ~= b.t then return a.t > b.t end return a.c > b.c end)
+    local units = {}
+    for i = 1, math.min(4, #kinds) do
+        for _ = 1, math.min(kinds[i].c, 10) do table.insert(units, kinds[i]) end
+    end
+    if #units < 4 then return {}, #units end
+    local bestK, bestE = 4, -math.huge
+    if M.ForgeCfg and M.ForgeCfg.Odds then
+        for k = 4, math.min(10, #units) do
+            local rs = {}
+            for i = 1, k do table.insert(rs, units[i].r or "Common") end
+            local e = ORE.expect(rs)
+            if e > bestE + 1e-6 then bestK, bestE = k, e end
+        end
+    else
+        bestK = math.min(10, #units)
+    end
+    local pick = {}
+    for i = 1, bestK do pick[units[i].k] = (pick[units[i].k] or 0) + 1 end
+    return pick, bestK
+end
 -- ตีเหล็ก: แร่ที่ฝากไว้ ครั้งละ 4-10 ก้อน ไม่เกิน 4 ชนิด (กติกาเตาของเกม) วนจนแร่ไม่พอ
 function ORE.forgeAll()
     local n, last = 0, "-"
     for _ = 1, 30 do
         local d = data()
         if not d then break end
-        local kinds = {}
-        for k, v in pairs(type(d.ForgeShards) == "table" and d.ForgeShards or {}) do
-            local c = math.floor(tonumber(v) or 0)
-            if c > 0 then table.insert(kinds, { k = k, c = c }) end
-        end
-        table.sort(kinds, function(a, b) return a.c > b.c end)
-        local pick, total = {}, 0
-        for i = 1, math.min(4, #kinds) do
-            local take = math.min(kinds[i].c, 10 - total)
-            if take > 0 then pick[kinds[i].k] = take; total += take end
-        end
+        local pick, total = ORE.bestPick(d)
         if total < 4 then last = "แร่เหลือไม่ถึง 4"; break end
         local r, e = invoke("Forge", pick, false)
         if not okOf(r) then last = msgOf(r, e); break end
@@ -1663,7 +1733,7 @@ end
 -- ตั้งค่า
 do
     local s1 = section(T.misc, "1. การเคลื่อนที่")
-    dropdown(s1, "moveMode", "วิธีไปจุดหมาย", "เดินหาเส้นทางอ้อมกำแพงเป็นหลัก • ติดแล้ววาร์ปทะลุ (ปิดการชนชั่วคราว พุ่งตรงไป ทะลุกำแพง)", { "เดิน + วาร์ปทะลุถ้าติด", "เดินอย่างเดียว", "วาร์ปทะลุทุกอย่าง" })
+    dropdown(s1, "moveMode", "วิธีไปจุดหมาย", "เดินหาเส้นทางอ้อมกำแพงเป็นหลัก • ติดแล้ววาร์ปทะลุ (ปิดการชนชั่วคราว พุ่งตรงไป ทะลุกำแพง)", { "วาร์ปทันที", "เดิน + วาร์ปทะลุถ้าติด", "เดินอย่างเดียว", "วาร์ปทะลุทุกอย่าง" })
     slider(s1, "flySpeed", "ความเร็ววาร์ป (สตัด/วิ)", nil, 20, 200)
     local s2 = section(T.misc, "2. อื่นๆ")
     toggle(s2, "antiAfk", "กันหลุด AFK")
