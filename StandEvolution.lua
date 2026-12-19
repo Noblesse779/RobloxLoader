@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.8 • 20/12"
+local VERSION = "v1.9 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -64,7 +64,7 @@ local Remotes = RS:WaitForChild("Remotes", 20)
 local cfg = {
     kaitun = false,
     -- ไก่ตันทำอะไรบ้าง (เปิดเป็นค่าเริ่มต้น)
-    autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, dodge = true, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
+    autoAttack = true, skills = true, skillGap = 0.4, hugBoss = true, hugOffset = 0, dodge = true, bossFarm = true, rebirth = true, boss = true, upgrade = true, standLevel = true, arrows = true,
     equipBest = true, pets = true, auras = true, trails = true, traits = true, spendFirst = "ออร่าก่อน (เก็บเงินรอ)", rewards = true, ores = true, sell = true, antiAfk = true,
     -- ฟาร์ม
     farmMode = "สลับ (ฝึก + ตีมอน)", trainMin = 4, mobMin = 3, mobMargin = 0,
@@ -243,6 +243,21 @@ function MAP.nextBoss(d)
         end
     end
     return nil, "ผ่านบอสครบทุกตัวแล้ว"
+end
+-- บอสที่ผ่านแล้ว (เกิดใหม่ได้ ตีซ้ำได้ของ) เรียงจากหลังสุด/แรงสุดลงมา • เอาเฉพาะที่เลเวลเราถึง
+function MAP.farmBosses(d)
+    local out = {}
+    for _, b in ipairs(MAP.bosses()) do
+        if MAP.beaten(d, b.gate) then
+            local sp = MAP.bossSpawn(b.gate)
+            if sp and (sp.lvl or 0) > 0 then
+                b.lvl, b.spawn = sp.lvl, sp
+                table.insert(out, b)
+            end
+        end
+    end
+    table.sort(out, function(a, c) return a.lvl > c.lvl end)
+    return out
 end
 -- โซนที่ไปได้: โซนที่ตีบอสผ่านแล้ว + โซนถัดไป (บอสยังไม่ผ่าน)
 function MAP.openAreas(d)
@@ -922,7 +937,7 @@ function KT.bossModel(b)
     end
     return nil
 end
-function KT.fightBoss(b, manual)
+function KT.fightBoss(b, manual, farm)
     local sp = b.spawn
     if not sp then
         S.boss = "หาจุดบอส " .. tostring(b.id) .. " ไม่เจอ -> ไปตีมอนก่อน 1 นาที"
@@ -935,19 +950,33 @@ function KT.fightBoss(b, manual)
     MOVE.to(sp.part.Position + Vector3.new(0, 3, 0), 10)
     local t0 = os.clock()
     local seen = os.clock() -- เห็นบอสล่าสุดเมื่อไหร่
+    local everSeen = false
     SKILL.fighting = true
     while alive() and (manual or cfg.kaitun) and os.clock() - t0 < cfg.bossTimeout do
+        -- โหมดไล่ตีบอสที่ผ่านแล้ว: เห็นบอสแล้วบอสหาย/ตาย = ฆ่าได้ -> เก็บของ -> ไปบอสตัวถัดไป (บอสเกิดใหม่ 90 วิ)
+        if farm then
+            if KT.bossModel(b) then everSeen = true end
+            if everSeen and not KT.bossModel(b) and os.clock() - seen > 1.5 then
+                SKILL.fighting = false
+                KT.bossWait[b.gate] = os.clock() + 85
+                if cfg.ores then ORE.sweep(80, 10, function() MOVE.area(sp.area, sp.part.Position, sp.world) end) end
+                S.bossWins += 1
+                S.boss = ("ล้มบอส %s แล้ว -> ไปบอสตัวถัดไป"):format(tostring(b.id))
+                log(S.boss)
+                return true
+            end
+        end
         -- บอสยังไม่เกิด / รอเกิดใหม่ เกิน 12 วิ -> ไปตีมอนที่ดีสุดก่อน 60 วิ แล้วค่อยกลับมา (ไม่นับว่าแพ้)
         if KT.bossModel(b) then seen = os.clock() end
-        if not manual and os.clock() - seen > 12 and not MAP.beaten(data() or {}, b.gate) then
+        if not manual and os.clock() - seen > 12 and (farm or not MAP.beaten(data() or {}, b.gate)) then
             SKILL.fighting = false
-            KT.bossWait[b.gate] = os.clock() + 60
-            S.boss = ("บอส %s ยังไม่เกิด -> ไปตีมอนก่อน แล้วกลับมาเช็กใหม่"):format(tostring(b.id))
+            KT.bossWait[b.gate] = os.clock() + (farm and 30 or 60)
+            S.boss = ("บอส %s ยังไม่เกิด -> %s"):format(tostring(b.id), farm and "ไปบอสตัวถัดไป / ตีมอน" or "ไปตีมอนก่อน แล้วกลับมาเช็กใหม่")
             log(S.boss)
             return false
         end
         local d = data()
-        if d and MAP.beaten(d, b.gate) then
+        if not farm and d and MAP.beaten(d, b.gate) then
             -- บอสตาย: กวาดเก็บของที่ตกแถวนั้นก่อนไป
             SKILL.fighting = false
             if cfg.ores then ORE.sweep(80, 10, function() MOVE.area(sp.area, sp.part.Position, sp.world) end) end
@@ -998,6 +1027,14 @@ function KT.fightBoss(b, manual)
     SKILL.fighting = false
     -- ปิดไก่ตันกลางทาง = ไม่นับว่าแพ้
     if not manual and not cfg.kaitun then S.boss = "หยุดตีบอส (ปิดไก่ตัน)"; return false end
+    if farm then
+        -- ไล่ตีบอสแล้วแพ้/นานเกิน: ข้ามบอสตัวนี้ 5 นาที
+        KT.bossWait[b.gate] = os.clock() + 300
+        S.boss = ("ตีบอส %s ไม่ลง -> ข้ามไป 5 นาที"):format(tostring(b.id))
+        log(S.boss)
+        task.wait(3)
+        return false
+    end
     S.bossFail[b.gate] = (S.bossFail[b.gate] or 0) + 1
     S.boss = ("แพ้/หมดเวลา %s (ครั้งที่ %d) -> กลับไปฟาร์ม รอบหน้าต้องเลเวล %d"):format(tostring(b.id), S.bossFail[b.gate], KT.bossNeed(b))
     log(S.boss)
@@ -1318,6 +1355,21 @@ function KT.step()
         KT.eggAt = os.clock()
         if SYS.eggPlan(d) then SYS.hatch(); return end
     end
+    -- 2.8) ไล่ตีบอสที่ผ่านแล้ว จากตัวหลังสุดลงมา • ตัวที่ตายรอเกิด/ตีไม่ลงข้ามไป • หมดทุกตัว = ตีมอนจนกว่าบอสตัวแรกจะเกิด
+    if cfg.bossFarm and cfg.boss then
+        local list, soonest = MAP.farmBosses(d), nil
+        for _, b in ipairs(list) do
+            if level(d) >= KT.bossNeed(b) then
+                local w = KT.bossWait[b.gate] or 0
+                if os.clock() >= w then KT.fightBoss(b, false, true); return end
+                if not soonest or w < soonest then soonest = w end
+            end
+        end
+        if soonest then
+            S.boss = ("ไล่ตีบอส: ทุกตัวรอเกิด • ตัวแรกเกิดอีก %d วิ -> ตีมอนไปก่อน"):format(math.ceil(soonest - os.clock()))
+            if KT.mobs(math.min(soonest, os.clock() + cfg.mobMin * 60)) then return end
+        end
+    end
     -- 3) ฟาร์ม: ฝึก / ตีมอน / สลับ
     local mode = cfg.farmMode
     if mode == "ฝึกกระสอบอย่างเดียว" then
@@ -1514,6 +1566,7 @@ do
     slider(s2, "bossPct", "ไปตีบอสเมื่อเลเวลถึงกี่ % ของเลเวลบอส", "100 = เลเวลเท่าบอส", 50, 200)
     slider(s2, "bossRetryAdd", "แพ้แล้วรอบหน้าบวกเพิ่มกี่ %", nil, 0, 50)
     slider(s2, "bossTimeout", "ตีบอสนานสุดกี่วินาที", "เกินนี้นับว่าแพ้ กลับไปฟาร์ม", 60, 600)
+    toggle(s2, "bossFarm", "ไล่ตีบอสที่ผ่านแล้ว (หลังสุดลงมา)", "วาร์ปไปบอสตัวหลังสุดที่เลเวลถึง -> ล้มแล้วไล่ลงมาทีละตัว • ตัวที่ตายรอเกิดข้ามไป • บอสหมด = ไปตีมอนจนกว่าจะเกิดใหม่")
     toggle(s2, "dodge", "วาร์ปหลบสกิลบอส", "อ่านคำเตือนท่าบอส (วงแดงบนพื้น) ด้วยสูตรเดียวกับเกม • จุดยืนโดน = วาร์ปไปจุดปลอดภัยใกล้สุด ท่าจบแล้วกลับใต้บอส")
     toggle(s2, "hugBoss", "ยืนใต้บอส (หลบสกิลบอส)", "ล็อกตัวเราไว้ใต้บอสตลอด ขยับตามบอสทุก 0.15 วิ • ท่าบอสส่วนใหญ่ยิงออกข้างหน้า/รอบตัว")
     slider(s2, "hugOffset", "ห่างจากกลางตัวบอสกี่สตัด", "0 = ใต้บอสพอดี", 0, 15)
