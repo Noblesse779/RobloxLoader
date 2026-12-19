@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.9 • 20/12"
+local VERSION = "v2.0 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -71,7 +71,7 @@ local cfg = {
     -- บอส
     bossPct = 100, bossRetryAdd = 10, bossTimeout = 180,
     -- แร่
-    keepRarity = "Legendary",
+    keepRarity = "Legendary", forge = true,
     -- อัปเกรด (ลำดับความสำคัญ)
     upCash = true, upLuck = true, upHealth = true, upCarry = true,
     -- เดิน
@@ -411,12 +411,18 @@ end
 
 -- วงกลมเปิดร้าน (ShopPart ของร้านที่มีแท็ก ShopStand + ค่า Shop) • เกมเปิดร้านเมื่อยืนอยู่ในวงนี้
 function MOVE.shopPart(shop)
+    local hrp = root()
+    local best, bd
     for _, m in ipairs(game:GetService("CollectionService"):GetTagged("ShopStand")) do
         if m:GetAttribute("Shop") == shop and m:IsDescendantOf(workspace) then
             local p = m:FindFirstChild("ShopPart")
-            if p and p:IsA("BasePart") then return p end
+            if p and p:IsA("BasePart") then
+                local d = hrp and (p.Position - hrp.Position).Magnitude or 0
+                if not bd or d < bd then best, bd = p, d end -- เอาวงที่ใกล้สุด (โลกเดียวกัน)
+            end
         end
     end
+    if best then return best end
     if shop == "Forge" then
         local fs = workspace:FindFirstChild("ForgeStation")
         local p = fs and fs:FindFirstChild("ShopPart")
@@ -522,25 +528,65 @@ function ORE.sweep(range, secs, back)
         task.wait(0.3)
     end
 end
+-- ตีเหล็ก: แร่ที่ฝากไว้ ครั้งละ 4-10 ก้อน ไม่เกิน 4 ชนิด (กติกาเตาของเกม) วนจนแร่ไม่พอ
+function ORE.forgeAll()
+    local n, last = 0, "-"
+    for _ = 1, 30 do
+        local d = data()
+        if not d then break end
+        local kinds = {}
+        for k, v in pairs(type(d.ForgeShards) == "table" and d.ForgeShards or {}) do
+            local c = math.floor(tonumber(v) or 0)
+            if c > 0 then table.insert(kinds, { k = k, c = c }) end
+        end
+        table.sort(kinds, function(a, b) return a.c > b.c end)
+        local pick, total = {}, 0
+        for i = 1, math.min(4, #kinds) do
+            local take = math.min(kinds[i].c, 10 - total)
+            if take > 0 then pick[kinds[i].k] = take; total += take end
+        end
+        if total < 4 then last = "แร่เหลือไม่ถึง 4"; break end
+        local r, e = invoke("Forge", pick, false)
+        if not okOf(r) then last = msgOf(r, e); break end
+        n += 1
+        last = "ได้ " .. tostring(type(r) == "table" and r.rarity or "ลูกศร")
+        task.wait(1.5)
+    end
+    return n, last
+end
 -- กระเป๋าเต็ม -> กลับบ้านเข้า SafeZone ให้เกมฝาก -> ขาย (เก็บระดับที่ตั้งไว้ขึ้นไป)
 function ORE.bank()
     if ORE.carried() <= 0 then return end
-    S.ore = "กระเป๋าแร่เต็ม -> กลับบ้านฝาก"
+    S.ore = "กระเป๋าแร่เต็ม -> เอาแร่ไปเตาตีเหล็ก"
     local w = MOVE.world()
     MOVE.home(w)
-    local zone
-    pcall(function()
-        local wf = M.Worlds.Find(w)
-        local sz = wf and wf:FindFirstChild("SafeZones")
-        zone = sz and sz:FindFirstChildWhichIsA("BasePart", true)
-    end)
-    if zone then MOVE.to(zone.Position, 8) end
+    -- ฝากที่วงเตาตีเหล็ก (ที่เดียวกับบทสอน "Bring Ores To The Forge") • เดิมเดินไปจุดปลอดภัยหลังเตา เลยทะลุวงเตาออกไปข้างหลัง
+    local forge = MOVE.shopPart("Forge")
+    if forge then MOVE.toShop(forge) end
     local t = os.clock() + 6
     while ORE.carried() > 0 and os.clock() < t do task.wait(0.3) end
+    if ORE.carried() > 0 then
+        -- สำรอง: ฝากไม่เข้า -> เข้า SafeZone ของโลกนี้
+        local zone
+        pcall(function()
+            local wf = M.Worlds.Find(w)
+            local sz = wf and wf:FindFirstChild("SafeZones")
+            zone = sz and sz:FindFirstChildWhichIsA("BasePart", true)
+        end)
+        if zone then MOVE.to(zone.Position, 8) end
+        t = os.clock() + 6
+        while ORE.carried() > 0 and os.clock() < t do task.wait(0.3) end
+    end
     local inTut = false
     pcall(function() inTut = M.Tutorial.Protected(data()) end)
     if inTut then
         S.ore = "ฝากแร่แล้ว (อยู่ในบทสอน ไม่ขาย เก็บไว้ตีเหล็ก)"
+    elseif cfg.forge then
+        -- ตีเหล็กแร่ทั้งหมดเป็นลูกศรสแตนด์ -> ใช้ลูกศร + ใส่ตัวดีสุด (พลังขึ้น) • แร่ที่เหลือไม่ถึง 4 เก็บไว้รอบหน้า
+        if forge and not MOVE.inShop(forge) then MOVE.toShop(forge) end
+        local n, last = ORE.forgeAll()
+        S.ore = ("ฝากแร่แล้ว • ตีเหล็กได้ลูกศร %d ครั้ง (%s)"):format(n, last)
+        if n > 0 and ORE.onForged then task.spawn(ORE.onForged) end
     elseif cfg.sell then
         local keep = cfg.keepRarity ~= "ขายหมด" and cfg.keepRarity or false
         local r, e = invoke("SellAll", keep)
@@ -708,7 +754,11 @@ function SYS.eggPlan(d)
     local owned = 0
     for _ in pairs(type(d.Pets) == "table" and type(d.Pets.Owned) == "table" and d.Pets.Owned or {}) do owned += 1 end
     if owned >= (M.PetCfg.STORAGE or 50) then return nil, "ช่องเก็บสัตว์เลี้ยงเต็ม" end
-    local spare = num(d.Cash) - SYS.reserve(d)
+    -- ทีมสัตว์เลี้ยงยังไม่เต็มช่อง -> ไม่ต้องกันเงินออร่า (ไข่ถูก พลังขึ้นทันที) • ทีมเต็มแล้วค่อยกันเงินตามที่ตั้ง
+    local slots, equipped = (M.PetCfg.FREE_SLOTS or 3), 0
+    pcall(function() slots = M.PetRules.SlotCount(d) or slots end)
+    pcall(function() equipped = #d.Pets.Equipped end)
+    local spare = num(d.Cash) - ((equipped < slots or owned < slots) and 0 or SYS.reserve(d))
     local best
     for _, egg in ipairs(M.PetCfg.EGGS or {}) do
         local ok = pcall(function()
@@ -732,7 +782,7 @@ function SYS.hatch()
     local n, last = 0, "-"
     while alive() and cfg.kaitun and n < cfg.petMax do
         d = data()
-        if not d or num(d.Cash) - SYS.reserve(d) < egg.price then last = "เงินหมด"; break end
+        if not d or num(d.Cash) < egg.price or (not SYS.eggPlan(d)) then last = "เงินหมด / ถึงเงินที่กันไว้"; break end
         local r, e = invoke("Pets", "Hatch", { Egg = egg.id, Count = 1 })
         if not okOf(r) then last = msgOf(r, e); break end
         n += 1
@@ -810,6 +860,7 @@ function SYS.potions()
         end
     end
 end
+ORE.onForged = function() SYS.stands() end -- ตีเหล็กได้ลูกศร -> ใช้ลูกศร + อัปเลเวล + ใส่ตัวดีสุดทันที
 -- รางวัล: พลังออฟไลน์ / รายวัน / เควส / สมุดสแตนด์ / ของขวัญกลุ่ม / โค้ด
 SYS.codesDone = {}
 function SYS.rewards()
@@ -1551,6 +1602,7 @@ do
     toggle(s2, "traits", "สุ่มเทรท (ใช้แต้มสุ่มที่มี)", "โหมด Auto ของเกม สุ่มจนได้ Legendary แล้วหยุด • ไม่ใช้ Robux")
     toggle(s2, "rewards", "รับรางวัล", "พลังออฟไลน์ • รายวัน • เควส • สมุดสแตนด์ • ของขวัญกลุ่ม • โค้ด")
     toggle(s2, "ores", "เก็บแร่ + ฝาก", "แร่ตกพื้นเก็บให้ • กระเป๋าเต็มกลับบ้านฝาก")
+    toggle(s2, "forge", "ตีเหล็กแร่เป็นลูกศร (พลังขึ้น)", "ฝากแร่ที่วงเตา -> ตีเหล็กทั้งหมด -> ใช้ลูกศร + ใส่สแตนด์ดีสุด • เปิดอันนี้จะไม่ขายแร่")
     toggle(s2, "sell", "ขายแร่หลังฝาก", "ได้เหรียญไว้อัปเกรด (เก็บระดับที่ตั้งไว้ในแท็บรางวัล/แร่)")
 end
 
