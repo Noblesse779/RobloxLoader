@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.26 • 18/12"
+local VERSION = "v9.27 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -1665,7 +1665,7 @@ end
 local SHARE = { kt = "APL/kaitun_shared.json", ui = "APL/ui_shared.json" }
 function SHARE.isMain() return cfg.mainNames[LocalPlayer.Name:lower()] == true end
 function SHARE.skip(id)
-    return tostring(id):find("^APLTrade") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainAuto2" or id == "APLMainNames"
+    return tostring(id):find("^APLTrade") ~= nil or tostring(id):find("^APLAuc") ~= nil or id == "APLMainRaid" or id == "APLMainAuto" or id == "APLMainAuto2" or id == "APLMainNames"
         or id == "APLKaitun" or id == "APLKtAutoStart" -- เปิด/ปิดไก่ตันของตัวหลักไม่ลามไปไอดีรอง (ไอดีรองดู kt.altKaitun แทน)
         or tostring(id):find("^APLRaid") ~= nil or id == "APLGameRaidAuto" -- Raid ของตัวหลัก (ระดับโหดสุด ไม่เลิก) ห้ามลามไปไอดีรอง ไอดีรองให้ไก่ตันคุม
 end
@@ -3649,6 +3649,141 @@ local function para(t, title)
     return p
 end
 
+---------------------------------------------------------------- ประมูล (ดั้ม 14/12: Shared.Auction / Client.AuctionUI)
+-- คำสั่งเดียวกับหน้าประมูลของเกม: Func("Auction"):InvokeServer(op, a, b)
+--   "browse", {cat, sort, page, q, buy} -> {ok, list = {{id, g, sp, cur, nb, e, bo, mine, top, bn}}, pages, closed, wait}
+--   "bid", id, จำนวน (ต้องเท่ากับ Auction.BidAt(รายการ, 1..3) = ขึ้น 10/20/30% พอดี)   "buynow", id, ราคา
+--   "list", {k = "gear", id, n = 1}, {p = ราคาเริ่ม, h = ชั่วโมง, b = ซื้อทันที}   "claim", "all" (รับกล่องจดหมาย: ของที่ชนะ / เพชรคืน / เงินขาย)
+-- กติกาเกม: เลเวล 50+ • ลงขายได้ Auction.Slots(data) ชิ้นพร้อมกัน (ปกติ 1) • ค่าลงขาย ListFee (Mythic 2,500 ...) • เสนอราคาได้พร้อมกัน MaxBids รายการ
+--   เสนอราคาห่างกัน BidGap 1 วิ • ลงขายห่าง ListGap 2 วิ • ดูรายการห่าง BrowseGap 0.3 วิ
+X.AUC = {
+    mod = req(Shared, "Auction"), mail = req(Shared, "Mail"),
+    cfg = {
+        bidOn = false, cap = 500000, keep = 100000, minGearR = 5, minPetR = 4, minStars = 7, pages = 3, buyNow = false,
+        kinds = { gear = true, pet = false, char = true, skin = true, other = false },
+        sellOn = false, sellMinR = 5, sellMaxR = 5, sellPrice = 0, sellHours = 2, sellBuyNow = 0, claimOn = true,
+    },
+    stat = "-", sellStat = "-", bids = 0, listed = 0, claimed = 0,
+}
+-- รายการนี้เข้าเงื่อนไขที่เลือกไหม (ชนิด + ระดับ) • คืน true, ชื่อชนิด
+function X.AUC.match(g)
+    local A, c = X.AUC.mod, X.AUC.cfg
+    if type(g) ~= "table" then return false end
+    local kind = A.Kind(g)
+    if kind == "gear" then return c.kinds.gear and (tonumber(g.r) or 0) >= c.minGearR, "เกียร์" end
+    if kind == "pet" then
+        local def = Pets and Pets.Def and Pets.Def(g.t)
+        return c.kinds.pet and (tonumber(def and def.rarity) or 0) >= c.minPetR, "สัตว์เลี้ยง"
+    end
+    local st = Pets and Pets.Stack and Pets.Stack[g.t]
+    if st and st.char then return c.kinds.char and SUMT.stars(st.char) >= c.minStars, "ตัวละคร" end
+    if st and (st.fskin or st.pskin) then return c.kinds.skin, "ชุด" end
+    return c.kinds.other, "ไอเทม"
+end
+function X.AUC.ready()
+    local d = data()
+    if not (X.AUC.mod and d) then return nil, "ยังไม่ได้ข้อมูลประมูล" end
+    if X.AUC.mod.Enabled == false then return nil, "เกมปิดระบบประมูลอยู่" end
+    if X.AUC.mod.Open and not X.AUC.mod.Open(d) then return nil, ("เลเวลยังไม่ถึง %d"):format(tonumber(X.AUC.mod.MinLevel) or 50) end
+    return d
+end
+-- ประมูลซื้อ: เสนอราคาเฉพาะรายการที่เข้าเงื่อนไข ที่เรายังไม่ได้นำ (โดนแซง / ยังไม่มีใครเสนอ) ขึ้นทีละขั้นต่ำ (10%) ไม่เกินเพดานที่ตั้ง
+function X.AUC.bidTick()
+    local d, why = X.AUC.ready()
+    if not d then X.AUC.stat = why; return end
+    local A, c = X.AUC.mod, X.AUC.cfg
+    local made, seen, skipCap = 0, 0, 0
+    for page = 1, math.max(1, c.pages) do
+        if not (alive() and c.bidOn) then return end
+        local r, err = invoke("Auction", "browse", { cat = "all", sort = "end", page = page, q = "", buy = false })
+        if type(r) ~= "table" or r.wait then X.AUC.stat = "รอเกมโหลดรายการ: " .. msgOf(r, err); return end
+        if r.closed then X.AUC.stat = "ห้องประมูลปิดอยู่ตอนนี้"; return end
+        if not r.ok then X.AUC.stat = "ดูรายการไม่ได้: " .. msgOf(r, err); return end
+        for _, e in ipairs(r.list or {}) do
+            local ok = X.AUC.match(e.g)
+            if ok and not e.mine then
+                seen += 1
+                local gems = tonumber((data() or d).gems) or 0
+                if c.buyNow and tonumber(e.bo) and tonumber(e.bo) <= c.cap and gems - tonumber(e.bo) >= c.keep then
+                    local rb, eb = invoke("Auction", "buynow", e.id, tonumber(e.bo))
+                    log(("ประมูล: ซื้อทันที %s %d เพชร: %s"):format(tostring(A.Name(e.g)), tonumber(e.bo), msgOf(rb, eb)))
+                    if okOf(rb) then made += 1 end
+                    task.wait(1.1)
+                elseif not e.top then
+                    local amt = A.BidAt(e, 1)
+                    if amt and amt <= c.cap and gems - amt >= c.keep then
+                        local rb, eb = invoke("Auction", "bid", e.id, amt)
+                        if okOf(rb) then
+                            made += 1; X.AUC.bids += 1
+                            log(("ประมูล: เสนอ %s %d เพชร"):format(tostring(A.Name(e.g)), amt))
+                        else
+                            X.AUC.stat = ("เสนอ %s ไม่ได้: %s"):format(tostring(A.Name(e.g)), msgOf(rb, eb))
+                        end
+                        task.wait(1.1)
+                    elseif amt and amt > c.cap then
+                        skipCap += 1
+                    end
+                end
+            end
+        end
+        if page >= (tonumber(r.pages) or 1) then break end
+        task.wait(0.4)
+    end
+    X.AUC.stat = ("%s เข้าเงื่อนไข %d รายการ • เสนอราคารอบนี้ %d • เกินเพดาน %d • รวม %d ครั้ง"):format(os.date("%H:%M:%S"), seen, made, skipCap, X.AUC.bids)
+end
+-- ลงขาย: ช่องลงขายว่าง -> เอาเกียร์ระดับที่เลือก (ไม่ได้ใส่ / ไม่ล็อก / Auction.Pick ผ่าน) ลงขาย
+function X.AUC.sellTick()
+    local d, why = X.AUC.ready()
+    if not d then X.AUC.sellStat = why; return end
+    local A, c = X.AUC.mod, X.AUC.cfg
+    local out = 0
+    for _ in pairs(type(d.ah) == "table" and type(d.ah.out) == "table" and d.ah.out or {}) do out += 1 end
+    local slots = 1
+    pcall(function() slots = A.Slots(d) end)
+    if out >= slots then X.AUC.sellStat = ("ลงขายอยู่ %d/%d ชิ้น (รอขายได้ / หมดเวลา)"):format(out, slots); return end
+    local pick, pickG
+    for gid, g in pairs(d.gear or {}) do
+        local r = tonumber(g.r) or 0
+        if r >= c.sellMinR and r <= c.sellMaxR then
+            local item = A.Pick(d, { k = "gear", id = gid })
+            if item and (not pickG or (tonumber(g.r) or 0) < (tonumber(pickG.r) or 0)) then pick, pickG = gid, g end
+        end
+    end
+    if not pick then X.AUC.sellStat = "ไม่มีเกียร์ระดับที่เลือกให้ลงขาย (ต้องไม่ได้ใส่ / ไม่ล็อก)"; return end
+    local lo = A.UnitRange and select(1, A.UnitRange(pickG)) or 1
+    local price = c.sellPrice > 0 and c.sellPrice or (tonumber(lo) or 1)
+    local fee = 0
+    pcall(function() fee = A.Fee(price, pickG) end)
+    if (tonumber(d.gems) or 0) < fee then X.AUC.sellStat = ("เพชรไม่พอค่าลงขาย (%d)"):format(fee); return end
+    local b = c.sellBuyNow > price and c.sellBuyNow or nil
+    local r, err = invoke("Auction", "list", { k = "gear", id = pick, n = 1 }, { p = price, h = c.sellHours, b = b })
+    if okOf(r) then
+        X.AUC.listed += 1
+        X.AUC.sellStat = ("%s ลงขาย %s เริ่ม %d เพชร (ค่าลง %s) • รวม %d ชิ้น"):format(os.date("%H:%M:%S"), tostring(A.Name(pickG)), price, tostring(r.fee or fee), X.AUC.listed)
+        log("ประมูล: " .. X.AUC.sellStat)
+    else
+        X.AUC.sellStat = "ลงขายไม่ได้: " .. msgOf(r, err)
+    end
+end
+-- กล่องจดหมายประมูล (ของที่ชนะ / เพชรคืนตอนโดนแซง / เงินที่ขายได้) -> รับทั้งหมด
+function X.AUC.claimTick()
+    local d = data()
+    if not (d and X.AUC.mail and X.AUC.mail.Count) then return end
+    if X.AUC.mail.Count(d) <= 0 then return end
+    local r = invoke("Auction", "claim", "all")
+    if okOf(r) then X.AUC.claimed += 1; log("ประมูล: รับกล่องจดหมายแล้ว") end
+end
+task.spawn(function()
+    local nextBid, nextSell, nextClaim = 0, 0, 0
+    while alive() do
+        local now = os.clock()
+        if X.AUC.cfg.bidOn and now >= nextBid then nextBid = now + 5; pcall(X.AUC.bidTick) end
+        if X.AUC.cfg.sellOn and now >= nextSell then nextSell = now + 10; pcall(X.AUC.sellTick) end
+        if X.AUC.cfg.claimOn and (X.AUC.cfg.bidOn or X.AUC.cfg.sellOn) and now >= nextClaim then nextClaim = now + 30; pcall(X.AUC.claimTick) end
+        task.wait(1)
+    end
+end)
+
 local Tabs = {
     kaitun = tab("ไก่ตัน", "zap"),
     story = tab("ด่าน Story", "map"),
@@ -3658,6 +3793,7 @@ local Tabs = {
     reward = tab("รางวัล", "gift"),
     extra = tab("ฟาร์มเสริม", "package"),
     trade = tab("เทรด", "repeat"),
+    auction = tab("ประมูล", "gavel"),
     misc = tab("ตั้งค่า", "settings"),
     status = tab("สถานะ", "activity"),
 }
@@ -4250,6 +4386,57 @@ buildTab("ฟาร์มเสริม", function()
     button(sS, "ซื้อของตอนนี้", nil, function() doShop() end)
 end)
 ------------------------------------------------ อื่นๆ
+------------------------------------------------ ประมูล
+buildTab("ประมูล", function()
+    local T = Tabs.auction
+    local aPara = para(T, "สถานะประมูล")
+    local sB = T:AddSection("1. ประมูลซื้อ (ตั้งเพดานราคา)")
+    local sS = T:AddSection("2. ลงขายเกียร์")
+    local c = X.AUC.cfg
+    toggle(sB, "APLAucBid", "▶ ประมูลซื้ออัตโนมัติ", "เสนอราคาเฉพาะรายการที่เข้าเงื่อนไข ตอนเรายังไม่ได้นำ • ขึ้นทีละขั้นต่ำของเกม (10%) • ถึงเพดานแล้วเลิก", false, function(v) c.bidOn = v end)
+    input(sB, "APLAucCap", "เพดานราคาต่อชิ้น (เพชร)", "เสนอไม่เกินเท่านี้ เช่น 500000", "500000", true, function(v) c.cap = tonumber(v) or 0 end)
+    input(sB, "APLAucKeep", "เก็บเพชรไว้อย่างน้อย", "เพชรเหลือต่ำกว่านี้หลังเสนอ = ไม่เสนอ", "100000", true, function(v) c.keep = tonumber(v) or 0 end)
+    toggle(sB, "APLAucKGear", "ซื้อ: เกียร์", nil, true, function(v) c.kinds.gear = v end)
+    dropdown(sB, "APLAucGearR", "เกียร์ระดับตั้งแต่", "ห้องประมูลมีเฉพาะ Mythic ขึ้นไป", { "Mythic", "Limited", "Secret", "Divine" }, 1, function(v)
+        c.minGearR = ({ Mythic = 5, Limited = 6, Secret = 7, Divine = 8 })[v] or 5
+    end)
+    toggle(sB, "APLAucKChar", "ซื้อ: ตัวละคร", nil, true, function(v) c.kinds.char = v end)
+    dropdown(sB, "APLAucStars", "ตัวละครดาวตั้งแต่", nil, { "5★", "6★", "7★", "8★", "9★" }, 3, function(v) c.minStars = tonumber(tostring(v):match("%d+")) or 7 end)
+    toggle(sB, "APLAucKSkin", "ซื้อ: ชุด (สกิน)", nil, true, function(v) c.kinds.skin = v end)
+    toggle(sB, "APLAucKPet", "ซื้อ: สัตว์เลี้ยง", nil, false, function(v) c.kinds.pet = v end)
+    dropdown(sB, "APLAucPetR", "สัตว์เลี้ยงระดับตั้งแต่", nil, { "Legendary", "Mythic", "Secret", "Divine" }, 2, function(v)
+        c.minPetR = ({ Legendary = 3, Mythic = 4, Secret = 5, Divine = 6 })[v] or 4
+    end)
+    toggle(sB, "APLAucKOther", "ซื้อ: ไอเทมอื่นๆ (ไข่ / กระเป๋า / โทเค็น)", nil, false, function(v) c.kinds.other = v end)
+    toggle(sB, "APLAucBuyNow", "กด BUY NOW เมื่อราคาซื้อทันทีไม่เกินเพดาน", "ซื้อจบทันที ไม่ต้องรอประมูล", false, function(v) c.buyNow = v end)
+    slider(sB, "APLAucPages", "ดูรายการกี่หน้า (เรียงใกล้หมดเวลาก่อน)", "หน้าละ 10 รายการ", 3, 1, 10, 0, function(v) c.pages = v end)
+    toggle(sB, "APLAucClaim", "รับกล่องจดหมายประมูลอัตโนมัติ", "ของที่ชนะ / เพชรคืนตอนโดนแซง / เงินที่ขายได้", true, function(v) c.claimOn = v end)
+
+    toggle(sS, "APLAucSell", "▶ ลงขายเกียร์อัตโนมัติ", "ช่องลงขายว่างเมื่อไหร่ ลงชิ้นต่อไปให้ (เกมให้ลงพร้อมกัน 1 ชิ้น) • ไม่เอาชิ้นที่ใส่อยู่ / ล็อก • เสียค่าลงขายทุกครั้ง", false, function(v) c.sellOn = v end)
+    local rn = { "Mythic", "Limited", "Secret", "Divine" }
+    local rv = { Mythic = 5, Limited = 6, Secret = 7, Divine = 8 }
+    dropdown(sS, "APLAucSellMin", "ขายระดับตั้งแต่", nil, rn, 1, function(v) c.sellMinR = rv[v] or 5 end)
+    dropdown(sS, "APLAucSellMax", "ขายระดับไม่เกิน", "กันขายของดีโดยไม่ตั้งใจ", rn, 1, function(v) c.sellMaxR = rv[v] or 5 end)
+    input(sS, "APLAucSellPrice", "ราคาเริ่ม (เพชร)", "0 = ราคาต่ำสุดที่เกมให้ของระดับนั้น", "0", true, function(v) c.sellPrice = tonumber(v) or 0 end)
+    input(sS, "APLAucSellBuyNow", "ราคาซื้อทันที (BUY NOW)", "0 = ไม่ตั้ง • ต้องมากกว่าราคาเริ่ม", "0", true, function(v) c.sellBuyNow = tonumber(v) or 0 end)
+    local hrs = {}
+    for _, h in ipairs(X.AUC.mod and X.AUC.mod.Hours or { 0.25, 0.5, 1, 2 }) do table.insert(hrs, tostring(h * 60) .. " นาที") end
+    dropdown(sS, "APLAucHours", "ระยะเวลาประมูล", nil, hrs, #hrs, function(v)
+        local list = X.AUC.mod and X.AUC.mod.Hours or { 0.25, 0.5, 1, 2 }
+        c.sellHours = list[indexIn(hrs, v)] or list[#list]
+    end)
+    button(sS, "ลงขาย 1 ชิ้นตอนนี้", nil, function() X.AUC.sellTick() end)
+    task.spawn(function()
+        while alive() do
+            pcall(function()
+                local d = data()
+                aPara:SetDesc(("เพชร: %s\nซื้อ: %s\nขาย: %s\nรับกล่องจดหมายแล้ว %d ครั้ง"):format(
+                    tostring(d and d.gems or "-"), tostring(X.AUC.stat), tostring(X.AUC.sellStat), X.AUC.claimed))
+            end)
+            task.wait(2)
+        end
+    end)
+end)
 ------------------------------------------------ เทรด
 buildTab("เทรด", function()
     local tradePara = para(Tabs.trade, "สถานะเทรด")
