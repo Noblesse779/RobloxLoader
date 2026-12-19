@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v1.2 • 20/12"
+local VERSION = "v1.3 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -70,6 +70,7 @@ local cfg = {
     -- เดิน
     moveMode = "เดิน + วาร์ปทะลุถ้าติด", flySpeed = 70,
     codes = "",
+    tutorial = true,
     hud = true,
 }
 local SAVE = { dir = "SEHub", file = "SEHub/cfg_" .. tostring(LocalPlayer.UserId) .. ".json", pending = false }
@@ -369,8 +370,8 @@ function ORE.capacity()
     return cap
 end
 -- เก็บแร่ที่ตกอยู่ใกล้ๆ (ปุ่ม "Pick up" ของเกม ระยะ 10)
-function ORE.pickup(range)
-    if not cfg.ores or ORE.carried() >= ORE.capacity() then return 0 end
+function ORE.pickup(range, force)
+    if (not cfg.ores and not force) or ORE.carried() >= ORE.capacity() then return 0 end
     local hrp = root()
     if not hrp then return 0 end
     local n = 0
@@ -410,7 +411,11 @@ function ORE.bank()
     if zone then MOVE.to(zone.Position, 8) end
     local t = os.clock() + 6
     while ORE.carried() > 0 and os.clock() < t do task.wait(0.3) end
-    if cfg.sell then
+    local inTut = false
+    pcall(function() inTut = M.Tutorial.Protected(data()) end)
+    if inTut then
+        S.ore = "ฝากแร่แล้ว (อยู่ในบทสอน ไม่ขาย เก็บไว้ตีเหล็ก)"
+    elseif cfg.sell then
         local keep = cfg.keepRarity ~= "ขายหมด" and cfg.keepRarity or false
         local r, e = invoke("SellAll", keep)
         S.ore = "ฝากแร่แล้ว • ขาย: " .. msgOf(r, e)
@@ -740,6 +745,178 @@ function KT.readyBoss()
     local b = d and MAP.nextBoss(d)
     return b and level(d) >= KT.bossNeed(b) or false
 end
+---------------------------------------------------------------- บทสอนของเกม (ไอดีใหม่): ทำตามขั้นให้จนจบ UI ถึงจะเปิดครบ
+-- ขั้น: Train (เลเวล 2) -> Fight (ตีมอนบทสอน) -> Collect (เก็บแร่ 4) -> Bank (เอาแร่ไปเตาตีเหล็ก)
+--      -> Forge (ตีเหล็กได้ลูกศร) -> Arrow (ใช้ลูกศร) -> Equip (ใส่สแตนด์ใหม่แทนตัวเริ่มต้น)
+-- เกมเช็กแต่ละขั้นจากข้อมูลเอง แล้วส่ง TutorialStep (เหมือนที่ตัวเกมส่งเองตอนผ่านขั้น)
+local TUT = { ores = 4, last = nil }
+pcall(function() TUT.ores = M.Tutorial.Ores or 4 end)
+function TUT.banked(d)
+    local ok, n = pcall(M.Tutorial.Banked, d)
+    return ok and tonumber(n) or 0
+end
+function TUT.noobs()
+    local out, hrp = {}, root()
+    local noob = (M.Tutorial and M.Tutorial.NoobType) or "SchoolDelinquent"
+    for _, m in ipairs(game:GetService("CollectionService"):GetTagged("Enemy")) do
+        if m:IsA("Model") and m:GetAttribute("EnemyType") == noob then
+            local own = m:GetAttribute("Owner")
+            if (own == nil or own == LocalPlayer.UserId) and not (m:GetAttribute("Dead") or m:GetAttribute("DeadLocal")) and m.PrimaryPart and m.PrimaryPart.Position.Y < 100000 then
+                table.insert(out, m.PrimaryPart)
+            end
+        end
+    end
+    if hrp then table.sort(out, function(a, b) return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude end) end
+    return out
+end
+function TUT.pad()
+    local f = RS:FindFirstChild("EnemyPads")
+    for _, v in ipairs(f and f:GetChildren() or {}) do
+        if v:GetAttribute("Name") == ((M.Tutorial and M.Tutorial.FightPad) or "Tutorial Noobs") then
+            local cf = v:GetAttribute("PadCFrame")
+            if typeof(cf) == "CFrame" then return cf.Position end
+        end
+    end
+    return nil
+end
+function TUT.forgePart()
+    local fs = workspace:FindFirstChild("ForgeStation")
+    local p = fs and fs:FindFirstChild("ShopPart")
+    return p and p:IsA("BasePart") and p or nil
+end
+-- ตีมอนบทสอน (Auto Attack ของเกมตี) + เก็บแร่ที่ตก
+function TUT.fight(untilT)
+    SKILL.fighting = true
+    while alive() and cfg.kaitun and os.clock() < untilT do
+        if ORE.carried() + TUT.banked(data() or {}) < TUT.ores then ORE.pickup(60, true) end
+        local list = TUT.noobs()
+        local e = list[1]
+        if e then
+            local hrp = root()
+            if hrp and (hrp.Position - e.Position).Magnitude > 6 then MOVE.to(e.Position, 5) end
+        else
+            local pad = TUT.pad()
+            local hrp = root()
+            if pad and hrp and (hrp.Position - pad).Magnitude > 40 then MOVE.to(pad, 10) end
+            break
+        end
+        task.wait(0.3)
+    end
+    SKILL.fighting = false
+end
+function TUT.forge(d)
+    -- เลือกแร่ที่ฝากไว้: อย่างน้อย 4 ก้อน สูงสุด 10 ก้อน ไม่เกิน 4 ชนิด (กติกาเตาของเกม)
+    local pick, total, kinds = {}, 0, 0
+    for k, v in pairs(type(d.ForgeShards) == "table" and d.ForgeShards or {}) do
+        local n = math.floor(tonumber(v) or 0)
+        if n > 0 and kinds < 4 and total < 10 then
+            n = math.min(n, 10 - total)
+            pick[k] = n; total += n; kinds += 1
+        end
+    end
+    if total < 4 then return nil, "แร่ไม่พอ (" .. total .. "/4)" end
+    return invoke("Forge", pick, false)
+end
+function TUT.step(d)
+    local i = math.clamp(tonumber(d.Tutorial) or 8, 1, 8)
+    local name = M.Tutorial.Steps[i] or "?"
+    if TUT.last ~= i then TUT.last = i; log(("บทสอนขั้น %d/7: %s"):format(i, name)) end
+    S.boss = ("ทำบทสอนให้อยู่ • ขั้น %d/7: %s • จบแล้วประตูบอสเปิด"):format(i, name)
+    local hrp = root()
+    if not hrp then task.wait(1); return end
+    local done = false
+    if name == "Train" then
+        S.state = "บทสอน: ฝึกกระสอบจนเลเวล 2"
+        local bag
+        pcall(function()
+            for _, st in ipairs(M.Training.StationsFolder():GetChildren()) do
+                local tz = st:FindFirstChild("TrainZone")
+                local fl = tz and tz:FindFirstChild("Floor")
+                if st:GetAttribute("Multiplier") == 1 and fl and fl:IsA("BasePart") then bag = fl; break end
+            end
+        end)
+        if not bag then local _, _, hit = MAP.bestBag(d); bag = hit end
+        if bag then MOVE.to(bag.Position, 3) end
+        local t = os.clock() + 20
+        while alive() and cfg.kaitun and os.clock() < t and level() < ((M.Tutorial.TrainLevel) or 2) do task.wait(0.5) end
+        done = level() >= ((M.Tutorial.TrainLevel) or 2)
+    elseif name == "Fight" or name == "Collect" then
+        S.state = ("บทสอน: ตีมอนบทสอน + เก็บแร่ %d/%d"):format(math.min(ORE.carried() + TUT.banked(d), TUT.ores), TUT.ores)
+        local pad = TUT.pad()
+        if pad and #TUT.noobs() == 0 then MOVE.to(pad, 10) end
+        TUT.fight(os.clock() + 20)
+        ORE.pickup(80, true)
+        if name == "Fight" then
+            done = (tonumber(d.TutorialOreDrops) or 0) >= 1 and #TUT.noobs() == 0
+        else
+            done = ORE.carried() + TUT.banked(d) >= TUT.ores
+        end
+    elseif name == "Bank" or (name == "Forge" and (tonumber(d.ForgeCount) or 0) == 0 and TUT.banked(d) < TUT.ores) then
+        if ORE.carried() + TUT.banked(d) < TUT.ores then
+            S.state = "บทสอน: แร่ยังไม่ครบ -> ตีมอนเก็บเพิ่ม"
+            TUT.fight(os.clock() + 20)
+            ORE.pickup(80, true)
+        else
+            S.state = "บทสอน: เอาแร่ไปเตาตีเหล็ก (ฝากแร่)"
+            local fp = TUT.forgePart()
+            if fp then MOVE.to(fp.Position, 6) end
+            local t = os.clock() + 10
+            while alive() and os.clock() < t and TUT.banked(data() or d) < TUT.ores do task.wait(0.3) end
+            if TUT.banked(data() or d) < TUT.ores then ORE.bank() end -- สำรอง: เข้า SafeZone ที่บ้าน (บทสอนไม่ขาย)
+        end
+        done = TUT.banked(data() or d) >= TUT.ores
+    elseif name == "Forge" then
+        S.state = "บทสอน: ตีเหล็กแร่ -> ลูกศรสแตนด์"
+        local fp = TUT.forgePart()
+        if fp then MOVE.to(fp.Position, 6) end
+        local r, e = TUT.forge(d)
+        log("บทสอน: ตีเหล็ก " .. msgOf(r, e))
+        task.wait(3)
+        done = (tonumber((data() or d).ForgeCount) or 0) > 0
+    elseif name == "Arrow" then
+        S.state = "บทสอน: ใช้ลูกศรสแตนด์"
+        for key, c in pairs(type(d.Arrows) == "table" and d.Arrows or {}) do
+            if (tonumber(c) or 0) > 0 then
+                local r, e = invoke("UseArrow", key)
+                log(("บทสอน: ใช้ลูกศร %s %s"):format(tostring(key), msgOf(r, e)))
+                task.wait(4)
+                break
+            end
+        end
+        done = (tonumber((data() or d).ArrowsUsed) or 0) > 0
+    elseif name == "Equip" then
+        S.state = "บทสอน: ใส่สแตนด์ใหม่"
+        invoke("EquipBest")
+        task.wait(1.5)
+        local d2 = data() or d
+        local eq = type(d2.Equipped) == "table" and d2.Equipped or {}
+        if eq[1] == nil or eq[1] == d2.StarterStand then
+            -- ใส่ตัวใหม่ให้อยู่ช่องแรก (ถอดตัวเริ่มต้นออกก่อน)
+            for key in pairs(type(d2.Cards) == "table" and d2.Cards or {}) do
+                if key ~= d2.StarterStand then
+                    if eq[1] == d2.StarterStand then invoke("Unequip", d2.StarterStand); task.wait(0.5) end
+                    invoke("Equip", key)
+                    break
+                end
+            end
+            task.wait(1.5)
+        end
+        d2 = data() or d
+        done = type(d2.Equipped) == "table" and d2.Equipped[1] ~= nil and d2.Equipped[1] ~= d2.StarterStand
+    else
+        task.wait(1)
+    end
+    -- ผ่านขั้นแล้ว: แจ้งเซิร์ฟเหมือนตัวเกม (เกมก็ส่งเองอยู่แล้ว ส่งซ้ำไม่เป็นไร)
+    if done then
+        fire("TutorialStep", i)
+        task.wait(1.5)
+        local d3 = data()
+        if d3 and math.clamp(tonumber(d3.Tutorial) or 8, 1, 8) >= 8 then
+            invoke("TutorialFinish")
+            log("บทสอนจบแล้ว! UI เปิดครบ ไปตีบอสต่อได้")
+        end
+    end
+end
 function KT.step()
     local d = data()
     if not d then S.state = "รอข้อมูลผู้เล่น..."; task.wait(1); return end
@@ -749,6 +926,7 @@ function KT.step()
     if inTut then
         local step = M.Tutorial.Steps[tonumber(d.Tutorial) or 1]
         S.boss = ("ยังอยู่ในบทสอน (ขั้น %s: %s) • ทำบทสอนในเกมให้จบ ประตูบอสถึงจะเปิด • ระหว่างนี้ฟาร์มให้"):format(tostring(d.Tutorial), tostring(step))
+        if cfg.tutorial then TUT.step(d); return end
     end
     -- 1) พร้อมตีบอส -> ไปตี
     if cfg.boss and not inTut then
@@ -923,6 +1101,7 @@ do
         if v then S.start = os.clock() end
     end)
     local s2 = section(T.kt, "2. สิ่งที่ไก่ตันทำ (เปิดให้แล้วทั้งหมด)")
+    toggle(s2, "tutorial", "ทำบทสอนของเกมให้ (ไอดีใหม่)", "ฝึก -> ตีมอน -> เก็บแร่ -> เอาแร่ไปเตา -> ตีเหล็กได้ลูกศร -> ใช้ลูกศร -> ใส่สแตนด์ใหม่ • จบแล้ว UI เปิดครบ + ประตูบอสเปิด")
     toggle(s2, "autoAttack", "เปิด Auto Attack ของเกม", "ตีมอน/บอสใกล้ตัวให้เอง (ตั้งค่าเดียวกับในเกม)")
     toggle(s2, "skills", "ใช้สกิลทุกช่อง", "Auto Attack ของเกมกดแค่ M1 • อันนี้กดสกิล E F R Q G T Z X C V ให้ตอนตีมอน/บอส")
     toggle(s2, "boss", "ไปตีบอสเมื่อเลเวลถึง", "ชนะ = โซนถัดไปเปิด • แพ้ = กลับไปฟาร์มเพิ่ม")
