@@ -6,7 +6,7 @@
 --   บอสแต่ละโซน: workspace.Worlds.WorldN.Areas.<โซน>.EnemySpawns (Part มี Gate + Level) • ชนะแล้ว Data.Gates[Gate] = true -> โซนถัดไปเปิด
 --   ตีมอน/บอส = เปิด Auto Attack ของเกมเอง (SettingsController) แล้วพาไปยืนใกล้ • แร่ตกพื้นกด E เก็บ -> เดินเข้า SafeZone ฝาก -> ขายเป็นเหรียญ
 --   เหรียญ (Data.Cash) -> อัปเกรดแร่ (BuyOreUpgrade: Cash/Luck/Health/Carry) + อัปเลเวลสแตนด์ (LevelStand)
-local VERSION = "v2.1 • 20/12"
+local VERSION = "v2.2 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.SERun = (env.SERun or 0) + 1
 local RUN = env.SERun
@@ -507,10 +507,24 @@ function ORE.pickup(range, force)
     local hrp = root()
     if not hrp then return 0 end
     local n = 0
+    -- เก็บแร่ราคาสูงสุดก่อน (ชื่อแร่บนปุ่มเก็บ -> ราคาขายจากตารางแร่ของเกม) • ราคาเท่ากันเอาตัวใกล้ก่อน
+    if not ORE.values then
+        ORE.values = {}
+        pcall(function() for _, o in pairs(M.Economy.ORES) do ORE.values[o.name] = tonumber(o.sellValue) or 0 end end)
+    end
+    local list = {}
     for _, pp in ipairs(workspace:GetDescendants()) do
         if pp:IsA("ProximityPrompt") and pp.ActionText == "Pick up" and pp.Enabled and pp.Parent and pp.Parent:IsA("BasePart") then
             local d = (pp.Parent.Position - hrp.Position).Magnitude
-            if d <= (range or 40) then
+            if d <= (range or 40) then table.insert(list, { pp = pp, d = d, v = ORE.values[pp.ObjectText] or 0 }) end
+        end
+    end
+    table.sort(list, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.d < b.d end)
+    for _, it in ipairs(list) do
+        local pp = it.pp
+        if pp.Enabled and pp.Parent then
+            local d = (pp.Parent.Position - hrp.Position).Magnitude
+            do
                 if d > 8 then MOVE.to(pp.Parent.Position, 5) end
                 if typeof(fireproximityprompt) == "function" then
                     pcall(fireproximityprompt, pp)
