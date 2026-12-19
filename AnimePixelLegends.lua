@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.31 • 19/12"
+local VERSION = "v9.32 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3129,6 +3129,108 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- Bond + Skill Tree (ไก่ตันทำให้เอง)
+-- Bond (ดั้ม 14/12 Shared.Bond): XP สะสมเข้าตัวที่ focus ไว้ (data.bondOn) -> ถึงขั้นเซิร์ฟให้รางวัลเอง (เพชร / โทเค็น / ไข่ / ม้วน XP)
+--   ขั้น 5 = HP/ATK +5% • ขั้น 10 = HP/ATK +10% พลังงาน +3% (ถาวรของตัวนั้น นับในพลังทีม)
+--   ฝั่งเราเลือกตัว focus: Func("Bond"):InvokeServer("focus", ตัว) • ใช้ Bond.Focus(data, รายชื่อ) ของเกม = ตัวเดิมยังไม่ตันก็คงไว้ ตันแล้วไปตัวถัดไป
+-- Skill Tree (Shared.SkillTree): ตัวเลเวล 80 ขึ้นไป ได้แต้มจาก XP (สูงสุด 12) • 3 สาย สายละ 8 โหนด ต้องลงเรียงในสาย
+--   Func("Skill"):InvokeServer("spend", ตัว, สาย) ทีละ 1 แต้ม • เกมยังปิดระบบอยู่ (SkillTree.Enabled = false) -> รอจนเกมเปิดค่อยลง
+--   เลือกสาย: ลองทุกแบบที่รวมได้ 12 แต้ม (ไม่ต่ำกว่าที่ลงไปแล้ว) วัดด้วยพลังจริงของเกม (Meta.Power) เลือกแบบแรงสุด แล้วลงตามนั้น
+X.BOND = req(Shared, "Bond")
+X.SKILL = req(Shared, "SkillTree")
+function X.bondTick()
+    local B, d = X.BOND, data()
+    if not (B and B.Focus and d and d.team) then stat.bond = "ยังไม่ได้ข้อมูล Bond"; return end
+    -- ตัวในทีม เรียงพลังสูงก่อน (โบนัส % ลงตัวแรงสุดได้พลังเพิ่มมากสุด)
+    local list = {}
+    for _, k in ipairs(d.team) do if k and k ~= "" then table.insert(list, k) end end
+    table.sort(list, function(a, b) return powerOf(d, a) > powerOf(d, b) end)
+    local want = B.Focus(d, list)
+    if not want then stat.bond = "ตัวในทีม Bond ตันหมดแล้ว (ขั้น 10)"; return end
+    local lv = 1
+    pcall(function() lv = B.Level(B.Xp(d, want)) end)
+    if d.bondOn ~= want then
+        local r, err = invoke("Bond", "focus", want)
+        stat.bond = ("ตั้ง Bond ให้ %s (ขั้น %d): %s"):format(nameOf(want), lv, msgOf(r, err))
+        if okOf(r) then log(stat.bond) end
+    else
+        stat.bond = ("สะสม Bond ให้ %s ขั้น %d/%d (XP %d/%d)"):format(nameOf(want), lv, tonumber(B.Max) or 10,
+            tonumber(B.Xp(d, want)) or 0, tonumber(B.Need and B.Need[B.Max]) or 0)
+    end
+end
+-- แบบลงแต้มที่ดีที่สุดเมื่อครบ 12 แต้ม (ไม่ต่ำกว่าที่ลงไปแล้วในแต่ละสาย)
+function X.skillTarget(d, key)
+    local T = X.SKILL
+    local cur = T.Counts(d, key)
+    local maxP, per = tonumber(T.MaxPoints) or 12, tonumber(T.PerBranch) or 8
+    local base = table.clone(d)
+    base.skill = table.clone(d.skill or {})
+    local entry = table.clone(base.skill[key] or {})
+    base.skill[key] = entry
+    local best, bestP
+    for a = cur[1], per do
+        for b = cur[2], per do
+            local c = maxP - a - b
+            if c >= cur[3] and c <= per then
+                entry.n = { a, b, c }
+                local p = powerOf(base, key)
+                if not bestP or p > bestP then best, bestP = { a, b, c }, p end
+            end
+        end
+    end
+    return best, cur
+end
+function X.skillTick()
+    local T, d = X.SKILL, data()
+    if not (T and T.Counts and T.Free and d) then stat.skill = "ยังไม่ได้ข้อมูล Skill Tree"; return end
+    if T.Enabled ~= true then stat.skill = "เกมยังปิดระบบ Skill Tree อยู่ (เปิดเมื่อไหร่ลงแต้มให้เอง)"; return end
+    local spent, info = 0, {}
+    for _, key in ipairs(d.team or {}) do
+        if key ~= "" and T.Unlocked(d, key) then
+            for _ = 1, tonumber(T.MaxPoints) or 12 do
+                if not alive() then return end
+                d = data() or d
+                if T.Free(d, key) < 1 then break end
+                local target, cur = X.skillTarget(d, key)
+                if not target then break end
+                -- สายที่ยังไม่ถึงเป้า: ลงสายที่ได้พลังเพิ่มมากสุดก่อน
+                local pick, pickP
+                for br = 1, 3 do
+                    if cur[br] < target[br] then
+                        local c2 = table.clone(d)
+                        c2.skill = table.clone(d.skill or {})
+                        local e2 = table.clone(c2.skill[key] or {})
+                        e2.n = { cur[1], cur[2], cur[3] }
+                        e2.n[br] += 1
+                        c2.skill[key] = e2
+                        local p = powerOf(c2, key)
+                        if not pickP or p > pickP then pick, pickP = br, p end
+                    end
+                end
+                if not pick then break end
+                local r, err = invoke("Skill", "spend", key, pick)
+                if not okOf(r) then info[#info + 1] = ("%s: %s"):format(nameOf(key), msgOf(r, err)); break end
+                spent += 1
+                task.wait(0.3)
+            end
+            local cnt = T.Counts(data() or d, key)
+            info[#info + 1] = ("%s %d/%d/%d"):format(nameOf(key), cnt[1], cnt[2], cnt[3])
+        end
+    end
+    stat.skill = ("%s ลงแต้มสกิล %d แต้ม • %s"):format(os.date("%H:%M"), spent, #info > 0 and table.concat(info, " • ") or "ยังไม่มีตัวเลเวล 80 ในทีม")
+    if spent > 0 then log(stat.skill) end
+end
+-- ไก่ตันเปิด + ติ๊ก "จัดทีม + เกียร์" = ทำให้เอง ทุก 30 วิ (ไม่มีปุ่มแยก)
+task.spawn(function()
+    while alive() do
+        if kt.on and kt.hero then
+            pcall(X.bondTick)
+            pcall(X.skillTick)
+        end
+        task.wait(30)
+    end
+end)
+
 ---------------------------------------------------------------- เทรดให้ตัวหลัก (ระหว่างบัญชีของเราเอง)
 -- ระบบเทรดของเกม (ดั้ม 14/12):  Func("Trade"):InvokeServer(...)   Event("TradeEv") -> (ชนิด, ข้อมูล)
 --   "players" -> {list = {{id, name}}}      "ask", UserId      "yes"/"no", fromId
@@ -3922,7 +4024,7 @@ buildTab("ไก่ตัน", function()
     end
     sub("APLKtStory", "story", "ดันด่าน Story", "เล่นด่านที่ยังไม่ผ่านไปเรื่อยๆ (เกมเลือกด่านต่อให้)")
     sub("APLKtSummon", "summon", "สุ่มตัวละครเมื่อเพชรพอ", "ใช้แบนเนอร์/จำนวนจากแท็บสุ่ม")
-    sub("APLKtHero", "hero", "จัดทีม + เกียร์ทั้งชุด + ม้วน XP + เพิ่มเกรด", "เปิดให้เองครบ: ใส่เกียร์ดีสุด • ตีบวกทองทุกชิ้น A ขึ้นไป (+1..+5 เพชร → +6..+10 กิน B/C/D) • Reforge ทำชิ้น A / หา S • คราฟต์ทอง • ย่อยขยะ + ทองส่วนเกิน • ล็อกเกียร์สีรุ้ง (ไอดีหลักไม่เปลี่ยนทีม/ไม่สลับเกียร์)")
+    sub("APLKtHero", "hero", "จัดทีม + เกียร์ทั้งชุด + ม้วน XP + เพิ่มเกรด", "เปิดให้เองครบ: Bond สะสมให้ตัวแรงสุดในทีม + Skill Tree ลงแต้มให้ (เมื่อเกมเปิดระบบ) • ใส่เกียร์ดีสุด • ตีบวกทองทุกชิ้น A ขึ้นไป (+1..+5 เพชร → +6..+10 กิน B/C/D) • Reforge ทำชิ้น A / หา S • คราฟต์ทอง • ย่อยขยะ + ทองส่วนเกิน • ล็อกเกียร์สีรุ้ง (ไอดีหลักไม่เปลี่ยนทีม/ไม่สลับเกียร์)")
     sub("APLKtAwaken", "awaken", "ปลุกพลัง (Awaken)", "⚠ ใช้เพชร")
     sub("APLKtClaim", "claim", "รับรางวัลตามรอบ", "")
     sub("APLKtTavern", "tavern", "เก็บภารกิจ Tavern", "")
@@ -4741,7 +4843,7 @@ task.spawn(function()
                 .. (SHARE.isMain() and "\nตัวหลัก: ไอดีอื่นใช้ค่าจากจอนี้" or ((SHARE.usedKt or SHARE.usedUi) and "\nใช้ค่าจากตัวหลัก" or "\nยังไม่มีค่าจากตัวหลัก (เปิดสคริปต์บนตัวหลักก่อน)"))))
         setP(heroPara, ("ทีม: %s\nเกียร์: %s\nอัปตัว: %s\n%s\nตีบวกชิ้นหลัก: %s\n%s • บอสลับโผล่ %d ครั้ง สู้ %d ครั้ง"):format(
             stat.hero, stat.gear, stat.level, tostring(stat.dupe or ("ตัวซ้ำ: " .. (cfg.dupeAuto and "รอรอบแรก (ทุก 30 วิ)" or "ยังไม่เปิด ▶ เพิ่มเกรดด้วยตัวซ้ำ"))),
-            tostring(stat.gearStack or "-") .. "\nตีเหล็ก: " .. tostring(stat.smith or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
+            tostring(stat.gearStack or "-") .. "\nตีเหล็ก: " .. tostring(stat.smith or "-") .. "\nBond: " .. tostring(stat.bond or "-") .. "\nSkill Tree: " .. tostring(stat.skill or "-") .. "\nรอบอัปตัวล่าสุด: " .. tostring(stat.upAt or "ยังไม่รัน") .. "\n" .. tostring(stat.scrollInfo or ("ม้วน XP: " .. (cfg.scrollAuto and "รอรอบแรก" or "ยังไม่เปิด ▶ อัปเลเวลจนตัน"))) .. (stat.scrollMsg and ("\nม้วน XP ใช้ไม่ได้: " .. stat.scrollMsg) or "")
                 .. (stat.awakenMsg and ("\nAwaken ไม่ได้: " .. stat.awakenMsg) or "") .. (stat.heroErr and ("\nข้อผิดพลาด: " .. stat.heroErr) or ""),
             stat.secret, stat.secretSeen, stat.secretFought))
         setP(ktPara, ("%s • %s\nกำลังทำ: %s\nชนะ %d แพ้ %d • ดันผ่าน %d ด่าน • แพ้ติด %d/%d%s\nเพชร %d • สุ่มแล้ว %d • บอสลับ %d" .. (kt.gearPlan and ktState.gear and ("\n" .. ktState.gear) or "") .. (kt.raidPlan and ktState.raid and ("\n" .. ktState.raid .. "\nRaid ล่าสุด: " .. tostring(stat.raid):gsub("%%", "%%%%")) or "")):format(
