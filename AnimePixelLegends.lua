@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.27 • 19/12"
+local VERSION = "v9.28 • 19/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -3662,6 +3662,7 @@ X.AUC = {
         bidOn = false, cap = 500000, keep = 100000, minGearR = 5, minPetR = 4, minStars = 7, pages = 3, buyNow = false,
         kinds = { gear = true, pet = false, char = true, skin = true, other = false },
         sellOn = false, sellMinR = 5, sellMaxR = 5, sellPrice = 0, sellHours = 2, sellBuyNow = 0, claimOn = true,
+        picks = {},
     },
     stat = "-", sellStat = "-", bids = 0, listed = 0, claimed = 0,
 }
@@ -3731,7 +3732,67 @@ function X.AUC.bidTick()
     end
     X.AUC.stat = ("%s เข้าเงื่อนไข %d รายการ • เสนอราคารอบนี้ %d • เกินเพดาน %d • รวม %d ครั้ง"):format(os.date("%H:%M:%S"), seen, made, skipCap, X.AUC.bids)
 end
--- ลงขาย: ช่องลงขายว่าง -> เอาเกียร์ระดับที่เลือก (ไม่ได้ใส่ / ไม่ล็อก / Auction.Pick ผ่าน) ลงขาย
+-- ลงขาย: ช่องลงขายว่าง -> หาของชิ้นถัดไปตามที่ติ๊ก (เกียร์ -> สัตว์เลี้ยง -> ของในกระเป๋า) แล้วลงขาย
+--   ทุกชิ้นต้องผ่าน Auction.Pick ของเกม (ไม่ได้ใส่ / ไม่ล็อก / ไม่ใช่ของผูกบัญชี / ไม่ใช่สัตว์ตัวที่ใช้อยู่)
+--   ของในกระเป๋า: data ผ่าน Pets.Stacks + Pets.Eggs(data, ชนิด) • ตัวละครแบบไอเทม = Pets.Stack[ชนิด].char • ชุด = fskin / pskin • คูปองเกมพาส = voucher
+-- สแกนของที่ลงขายได้ทั้งหมด (เกียร์ / สัตว์เลี้ยง / ของในกระเป๋า) แบบเดียวกับหน้า SELL ของเกม -> รายการให้ติ๊กเอง
+--   คืน { {key, label} ... } • key: "g:<เกียร์>" / "p:<สัตว์>" / "s:<ชนิดของ>"
+function X.AUC.scan()
+    local d = data()
+    local A, out = X.AUC.mod, {}
+    if not (d and A and A.Pick) then return out end
+    local function rname(r) return ({ [5] = "Mythic", [6] = "Limited", [7] = "Secret", [8] = "Divine" })[r] or tostring(r) end
+    for gid, g in pairs(d.gear or {}) do
+        local item = A.Pick(d, { k = "gear", id = gid })
+        if item then
+            local q = 0
+            pcall(function() q = math.floor((tonumber(Equip.Quality(g)) or 0) * 100) end)
+            table.insert(out, { key = "g:" .. gid, o = 1, s = tonumber(g.r) or 0,
+                label = ("เกียร์ • %s [%s %d%% +%d] #%s"):format(tostring(A.Name(item)), rname(tonumber(g.r) or 0), q, tonumber(g.l) or 0, tostring(gid):sub(-4)) })
+        end
+    end
+    for pid, v in pairs(d.petBag or {}) do
+        local item = A.Pick(d, { k = "pet", id = pid })
+        if item then
+            local def = Pets and Pets.Def and Pets.Def(v.k)
+            table.insert(out, { key = "p:" .. pid, o = 2, s = tonumber(def and def.rarity) or 0,
+                label = ("สัตว์เลี้ยง • %s%s #%s"):format(tostring(A.Name(item)), v.sh ~= nil and " ✨Shiny" or "", tostring(pid):sub(-4)) })
+        end
+    end
+    for _, sv in ipairs(Pets and Pets.Stacks or {}) do
+        local have = 0
+        pcall(function() have = tonumber(Pets.Eggs(d, sv.key)) or 0 end)
+        if have >= 1 and A.Pick(d, { k = "stack", id = sv.key, n = 1 }) then
+            local st = Pets.Stack[sv.key] or {}
+            local kind = st.char and ("ตัวละคร " .. SUMT.stars(st.char) .. "★") or ((st.fskin or st.pskin) and "ชุด") or (st.voucher and "คูปอง") or "ไอเทม"
+            table.insert(out, { key = "s:" .. sv.key, o = 0, s = 0, label = ("%s • %s (มี %d)"):format(kind, tostring(st.name or sv.key), have) })
+        end
+    end
+    table.sort(out, function(a, b) if a.o ~= b.o then return a.o < b.o end if a.s ~= b.s then return a.s > b.s end return a.label < b.label end)
+    return out
+end
+-- ชิ้นถัดไปที่จะลงขาย: เฉพาะที่ติ๊กไว้ และยังลงได้ (ยังมีอยู่ / ไม่ได้ใส่ / ไม่ล็อก) • ของในกระเป๋าลงทีละสูงสุด 100
+function X.AUC.sellPick(d)
+    local A = X.AUC.mod
+    for key in pairs(X.AUC.cfg.picks or {}) do
+        local k, id = tostring(key):match("^(%a):(.+)$")
+        if k == "g" or k == "p" then
+            local ref = { k = k == "g" and "gear" or "pet", id = id, n = 1 }
+            local item = A.Pick(d, ref)
+            if item then return ref, item, 1 end
+        elseif k == "s" then
+            local have = 0
+            pcall(function() have = tonumber(Pets.Eggs(d, id)) or 0 end)
+            local n = math.min(have, tonumber(A.MaxQty) or 100)
+            if n >= 1 then
+                local ref = { k = "stack", id = id, n = n }
+                local item = A.Pick(d, ref)
+                if item then return ref, item, n end
+            end
+        end
+    end
+    return nil
+end
 function X.AUC.sellTick()
     local d, why = X.AUC.ready()
     if not d then X.AUC.sellStat = why; return end
@@ -3741,25 +3802,21 @@ function X.AUC.sellTick()
     local slots = 1
     pcall(function() slots = A.Slots(d) end)
     if out >= slots then X.AUC.sellStat = ("ลงขายอยู่ %d/%d ชิ้น (รอขายได้ / หมดเวลา)"):format(out, slots); return end
-    local pick, pickG
-    for gid, g in pairs(d.gear or {}) do
-        local r = tonumber(g.r) or 0
-        if r >= c.sellMinR and r <= c.sellMaxR then
-            local item = A.Pick(d, { k = "gear", id = gid })
-            if item and (not pickG or (tonumber(g.r) or 0) < (tonumber(pickG.r) or 0)) then pick, pickG = gid, g end
-        end
-    end
-    if not pick then X.AUC.sellStat = "ไม่มีเกียร์ระดับที่เลือกให้ลงขาย (ต้องไม่ได้ใส่ / ไม่ล็อก)"; return end
-    local lo = A.UnitRange and select(1, A.UnitRange(pickG)) or 1
-    local price = c.sellPrice > 0 and c.sellPrice or (tonumber(lo) or 1)
+    local ref, item, n = X.AUC.sellPick(d)
+    if not ref then X.AUC.sellStat = "ของที่ติ๊กไว้ลงขายหมดแล้ว / ยังไม่ได้ติ๊ก (ติ๊กในช่อง ของที่จะส่งประมูล)"; return end
+    -- ราคาเริ่ม: ตั้งเอง (ต่อชิ้น) x จำนวน • 0 = ราคาแนะนำต่ำสุดของเกมต่อชิ้น x จำนวน
+    local lo = 1
+    pcall(function() lo = tonumber((A.UnitRange(item))) or 1 end)
+    local price = math.max(1, math.floor((c.sellPrice > 0 and c.sellPrice or lo) * n))
     local fee = 0
-    pcall(function() fee = A.Fee(price, pickG) end)
+    pcall(function() fee = tonumber(A.Fee(price, item)) or 0 end)
     if (tonumber(d.gems) or 0) < fee then X.AUC.sellStat = ("เพชรไม่พอค่าลงขาย (%d)"):format(fee); return end
-    local b = c.sellBuyNow > price and c.sellBuyNow or nil
-    local r, err = invoke("Auction", "list", { k = "gear", id = pick, n = 1 }, { p = price, h = c.sellHours, b = b })
+    local b = c.sellBuyNow > 0 and math.floor(c.sellBuyNow * n) or nil
+    if b and b <= price then b = nil end
+    local r, err = invoke("Auction", "list", ref, { p = price, h = c.sellHours, b = b })
     if okOf(r) then
         X.AUC.listed += 1
-        X.AUC.sellStat = ("%s ลงขาย %s เริ่ม %d เพชร (ค่าลง %s) • รวม %d ชิ้น"):format(os.date("%H:%M:%S"), tostring(A.Name(pickG)), price, tostring(r.fee or fee), X.AUC.listed)
+        X.AUC.sellStat = ("%s ลงขาย %s เริ่ม %d เพชร (ค่าลง %s) • รวม %d รายการ"):format(os.date("%H:%M:%S"), tostring(A.Name(item)), price, tostring(r.fee or fee), X.AUC.listed)
         log("ประมูล: " .. X.AUC.sellStat)
     else
         X.AUC.sellStat = "ลงขายไม่ได้: " .. msgOf(r, err)
@@ -4412,13 +4469,45 @@ buildTab("ประมูล", function()
     slider(sB, "APLAucPages", "ดูรายการกี่หน้า (เรียงใกล้หมดเวลาก่อน)", "หน้าละ 10 รายการ", 3, 1, 10, 0, function(v) c.pages = v end)
     toggle(sB, "APLAucClaim", "รับกล่องจดหมายประมูลอัตโนมัติ", "ของที่ชนะ / เพชรคืนตอนโดนแซง / เงินที่ขายได้", true, function(v) c.claimOn = v end)
 
-    toggle(sS, "APLAucSell", "▶ ลงขายเกียร์อัตโนมัติ", "ช่องลงขายว่างเมื่อไหร่ ลงชิ้นต่อไปให้ (เกมให้ลงพร้อมกัน 1 ชิ้น) • ไม่เอาชิ้นที่ใส่อยู่ / ล็อก • เสียค่าลงขายทุกครั้ง", false, function(v) c.sellOn = v end)
-    local rn = { "Mythic", "Limited", "Secret", "Divine" }
-    local rv = { Mythic = 5, Limited = 6, Secret = 7, Divine = 8 }
-    dropdown(sS, "APLAucSellMin", "ขายระดับตั้งแต่", nil, rn, 1, function(v) c.sellMinR = rv[v] or 5 end)
-    dropdown(sS, "APLAucSellMax", "ขายระดับไม่เกิน", "กันขายของดีโดยไม่ตั้งใจ", rn, 1, function(v) c.sellMaxR = rv[v] or 5 end)
-    input(sS, "APLAucSellPrice", "ราคาเริ่ม (เพชร)", "0 = ราคาต่ำสุดที่เกมให้ของระดับนั้น", "0", true, function(v) c.sellPrice = tonumber(v) or 0 end)
-    input(sS, "APLAucSellBuyNow", "ราคาซื้อทันที (BUY NOW)", "0 = ไม่ตั้ง • ต้องมากกว่าราคาเริ่ม", "0", true, function(v) c.sellBuyNow = tonumber(v) or 0 end)
+    toggle(sS, "APLAucSell", "▶ ส่งประมูลอัตโนมัติ (ของที่ติ๊ก)", "ช่องลงขายว่างเมื่อไหร่ ลงชิ้นที่ติ๊กถัดไปให้ (เกมให้ลงพร้อมกัน 1 รายการ) • ขายไม่ออกกลับมา = ลงใหม่ • เสียค่าลงขายทุกครั้ง", false, function(v) c.sellOn = v end)
+    -- สแกนของที่ลงขายได้จริงตอนเปิดหน้าต่าง (เกียร์ Mythic+ / สัตว์เลี้ยง / ตัวละคร / ชุด / ไข่ / กระเป๋า / โทเค็น ...) ให้ติ๊กเลือกเอง
+    local scanned = X.AUC.scan()
+    local labels, keyOf, def = {}, {}, {}
+    local saved = UIS.get("APLAucPicks", {})
+    c.picks = {}
+    local function fill(list)
+        labels, keyOf = {}, {}
+        for _, it in ipairs(list) do table.insert(labels, it.label); keyOf[it.label] = it.key end
+    end
+    fill(scanned)
+    for _, it in ipairs(scanned) do if saved[it.key] then def[it.label] = true; c.picks[it.key] = true end end
+    local pickDD
+    safe("ของที่จะส่งประมูล", function()
+        pickDD = sS:AddDropdown("APLAucPickDD", { Title = "ของที่จะส่งประมูล", Description = ("สแกนแล้ว %d รายการ • ติ๊กได้หลายชิ้น (จำไว้ให้)"):format(#labels),
+            Values = #labels > 0 and labels or { "(ไม่มีของที่ลงขายได้)" }, Multi = true, Default = def })
+        pickDD:OnChanged(function(v)
+            local t = {}
+            for label, on in pairs(v or {}) do if on and keyOf[label] then t[keyOf[label]] = true end end
+            -- ของที่ติ๊กไว้แต่ตอนนี้ไม่อยู่ในรายการ (ลงขายอยู่ / ส่งไปแล้ว) ยังจำไว้ ขายไม่ออกกลับมาจะลงใหม่
+            for k in pairs(c.picks) do if not t[k] then local still = false for _, x in pairs(keyOf) do if x == k then still = true end end if not still then t[k] = true end end end
+            c.picks = t
+            UIS.set("APLAucPicks", t)
+        end)
+    end)
+    for k in pairs(saved) do c.picks[k] = true end
+    button(sS, "🔄 สแกนกระเป๋าใหม่", "ได้ของใหม่มา กดอันนี้ให้รายการอัปเดต", function()
+        local list = X.AUC.scan()
+        fill(list)
+        pcall(function() pickDD:SetValues(#labels > 0 and labels or { "(ไม่มีของที่ลงขายได้)" }) end)
+        log(("ประมูล: สแกนกระเป๋าใหม่ %d รายการ"):format(#labels))
+    end)
+    button(sS, "ล้างที่ติ๊กทั้งหมด", nil, function()
+        c.picks = {}
+        UIS.set("APLAucPicks", {})
+        pcall(function() pickDD:SetValue({}) end)
+    end)
+    input(sS, "APLAucSellPrice", "ราคาเริ่มต่อชิ้น (ไม่ต้องใส่ก็ได้)", "0 = ราคาแนะนำต่ำสุดของเกม • ของในกระเป๋าคูณจำนวนให้", "0", true, function(v) c.sellPrice = tonumber(v) or 0 end)
+    input(sS, "APLAucSellBuyNow", "ราคาซื้อทันทีต่อชิ้น (ไม่ต้องใส่ก็ได้)", "0 = ไม่ตั้ง BUY NOW", "0", true, function(v) c.sellBuyNow = tonumber(v) or 0 end)
     local hrs = {}
     for _, h in ipairs(X.AUC.mod and X.AUC.mod.Hours or { 0.25, 0.5, 1, 2 }) do table.insert(hrs, tostring(h * 60) .. " นาที") end
     dropdown(sS, "APLAucHours", "ระยะเวลาประมูล", nil, hrs, #hrs, function(v)
