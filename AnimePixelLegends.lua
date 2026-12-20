@@ -28,7 +28,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local LocalPlayer = Players.LocalPlayer
 
-local VERSION = "v9.32 • 19/12"
+local VERSION = "v9.33 • 20/12"
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 env.APLRun = (env.APLRun or 0) + 1
 local RUN = env.APLRun
@@ -45,8 +45,18 @@ local function setToggle(id, v)
     pcall(function() env.APLFluent.Options[id]:SetValue(v) end)
 end
 
+-- อัปเดต 20/12: เกมย้ายโมดูลหน้าจอ (StoryUI / RaidUI / BossRushUI / ...) ไปไว้ใน Client.Screens
+--   เดิมหาใน Client ตรงๆ ไม่เจอ -> เช็ก "กำลังตี Boss Rush / Raid" ไม่ได้ -> ไก่ตันวาร์ปไปสตอรี่ทั้งที่บอสยังไม่ตาย
+--   ตอนนี้ของใน Client: หาใน Client.Screens ก่อน ไม่เจอค่อยหาใน Client (ใช้ได้ทั้งเกมเวอร์ชันเก่าและใหม่)
 local function req(parent, name)
-    local ok, m = pcall(function() return require(parent:WaitForChild(name, 10)) end)
+    local ok, m = pcall(function()
+        local inst = parent:FindFirstChild(name)
+        if not inst and parent.Name == "Client" and parent.Parent == RS then
+            local scr = parent:FindFirstChild("Screens") or parent:WaitForChild("Screens", 5)
+            inst = scr and (scr:FindFirstChild(name) or scr:WaitForChild(name, 5))
+        end
+        return require(inst or parent:WaitForChild(name, 10))
+    end)
     if ok then return m end
     log("โหลด " .. name .. " ไม่ได้: " .. tostring(m))
     return nil
