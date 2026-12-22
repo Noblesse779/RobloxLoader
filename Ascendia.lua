@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.2"
+local VERSION = "1.3"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -26,7 +26,7 @@ local Cfg = {
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
     m1 = true, skills = false, skillsOff = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
-    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5,
+    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, weak = {},
     -- เควส
     quest = false, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
     -- ของ
@@ -468,7 +468,28 @@ end
 function F.lowAt(h) -- % เลือดที่ต้องถอย: ตามที่ตั้ง หรือเร็วกว่านั้นถ้าโดนทีเดียวหนักมาก
     return math.max(Cfg.hpLow, math.min(65, (F.big or 0) / h.MaxHealth * 140))
 end
-function F.rest(e) -- หนีออกนอกระยะยิงแล้วพักจนเลือดกลับมา คืน false = ให้หยุด
+-- คุ้มไหมที่จะตีบอสตัวนี้ต่อ: เทียบเลือดบอสรอบนี้กับรอบก่อน (วัดตอนพักเสร็จ/เกิดใหม่ หรือทุก 90 วิถ้ายังไม่เคยพัก)
+F.prog = {}
+function F.pct(e) return e.h.Health / math.max(1, e.h.MaxHealth) * 100 end
+function F.hopeless(e) -- true = ตีไม่ไหว ให้เลิก
+    local P, p, t = F.prog[e.t], F.pct(e), os.clock()
+    local gain = P.p - p
+    if gain <= 0.5 or p / gain * (t - P.at) > 1200 then P.bad += 1 else P.bad = 0 end -- ไม่ลดเลย หรือต้องใช้เกิน 20 นาที
+    P.p, P.at, P.wait = p, t, nil
+    return P.bad >= P.max
+end
+function F.round(e)
+    local P = F.prog[e.t]
+    if P and os.clock() - P.seen < 600 then
+        P.seen = os.clock()
+        if P.wait then return P, F.hopeless(e) end
+        P.p, P.at = F.pct(e), os.clock(); return P, false
+    end
+    local d = W.data(e.t); local reset = d and type(d.leashReset) == "table" and d.leashReset.heal -- ตัวนี้ออกจากห้อง = ฟื้นเต็ม พักรอบเดียวก็รู้ผล
+    P = { p = F.pct(e), at = os.clock(), seen = os.clock(), bad = 0, max = reset and 1 or 2 }
+    F.prog[e.t] = P; return P, false
+end
+function F.rest(e, P) -- หนีออกนอกระยะยิงแล้วพักจนเลือดกลับมา คืน false = ให้หยุด
     local epoch = X.epoch
     F.native(false, false)
     local _, h0, r0 = char(); if not r0 then return false end
@@ -496,6 +517,7 @@ function F.rest(e) -- หนีออกนอกระยะยิงแล้�
         local _, h, r = char(); if not r then return false end
         local pct = h.Health / h.MaxHealth * 100
         if pct >= back then return true end
+        if P and P.bad + 1 >= P.max and e.r.Parent and F.pct(e) >= P.p - 0.5 then return true end -- บอสฟื้นกลับมาเท่าเดิมแล้ว ไม่ต้องรอพักต่อ
         local gap = goal - r.Position
         if h.Health < hp - 0.5 and gap.Magnitude < 5 then far += 80; turn += 0.7; goal = pick(); gap = goal - r.Position end -- ยังโดนอยู่ = หนีไกลขึ้นอีก
         hp = h.Health
@@ -507,7 +529,7 @@ function F.rest(e) -- หนีออกนอกระยะยิงแล้�
     end
     return X.alive and X.epoch == epoch
 end
-function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck"
+function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck" | "weak"
     local epoch, startHp, hpAt, swapped = X.epoch, e.h.Health, os.clock(), false
     local nm = W.name(e.t)
     if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
@@ -516,9 +538,11 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
     do local _, h = char(); if Cfg.retreat and h and h.Health / h.MaxHealth * 100 < Cfg.hpLow and not F.rest(e) then return "stop" end end
     if not e.r.Parent then return "lost" end
     if not Mv.go(F.spot(e).Position, 3) then return "stop" end
+    local P, no; if boss and Cfg.bossGiveUp and e.r.Parent then P, no = F.round(e); if no then return "weak" end end
     while X.alive do
         if X.epoch ~= epoch or gameBusy() then return "stop" end
-        local _, h = char(); if not h then return "stop" end
+        local _, h = char(); if not h then if P then P.wait, P.rests = true, true end return "stop" end -- ตาย = จบรอบ เกิดใหม่ค่อยเทียบ
+        if P then P.seen = os.clock(); if not P.rests and P.seen - P.at > 90 and F.hopeless(e) or P.rests and P.seen - P.at > 240 and P.p - F.pct(e) <= 0.5 then return "weak" end end
         if not e.m.Parent or not e.r.Parent then return e.h.Health <= 0 and "dead" or "lost" end
         if e.h.Health <= 0 then return "dead" end
         if valid and not valid() then return "stop" end
@@ -530,8 +554,10 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
             if rg and F.hp - h.Health > h.MaxHealth * 0.04 and os.clock() - (F.cast or -9) > 1 then F.cast = os.clock() end -- โดนระยะประชิดจนมองลูกไม่ทัน ก็นับเป็นจังหวะยิง
         end; F.hp = h.Health
         if Cfg.retreat and h.Health / h.MaxHealth * 100 < F.lowAt(h) then
-            if not F.rest(e) then return "stop" end
+            if P then P.wait, P.rests = true, true end
+            if not F.rest(e, P) then return "stop" end
             F.hp = nil; hpAt = os.clock()
+            if P then P.seen = hpAt; if e.r.Parent and F.hopeless(e) then return "weak" end end
         end
         if not e.r.Parent then continue end
         local spot = F.spot(e)
@@ -604,7 +630,7 @@ function F.collect(secs)
 end
 function F.killed(e, boss)
     F.kills += 1
-    if boss then F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
+    if boss then F.prog[e.t] = nil; if Cfg.weak[e.t] then Cfg.weak[e.t] = nil; Store.dirty = true end; F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
     F.collect(boss and 10 or 4)
 end
 function F.nearest(set, boss)
@@ -669,6 +695,17 @@ function F.mobSet()
 end
 ---------------------------------------------------------------- บอส
 local B = { skip = {} }
+function B.power() -- แรงอาวุธที่ถืออยู่
+    local id, f = DV("", "Equipment", "WeaponId"), D("Inventory", "Weapons")
+    local o = f and id ~= "" and f:FindFirstChild(id); if not o then return 0 end
+    local _, _, d = X.I.item(DV("", "Inventory", "Weapons", id, "ItemId")); return d and X.I.scoreWeapon(d, o) or 0
+end
+function B.weak(t) -- ตัวที่เพิ่งตีไม่ไหว: ข้ามจนเลเวล +2 / อาวุธแรงขึ้น 15% / ครบเวลา
+    local w = Cfg.bossGiveUp and Cfg.weak[t]; if type(w) ~= "table" then return false end
+    local gone = os.time() - (tonumber(w.at) or 0)
+    if gone >= 0 and gone < Cfg.bossRetry * 60 and level() < (tonumber(w.lv) or 0) + 2 and B.power() < math.max(1, tonumber(w.pow) or 0) * 1.15 then return true end
+    Cfg.weak[t] = nil; Store.dirty = true; F.prog[t] = nil; return false
+end
 function B.wanted(b)
     local any = false; for _, v in Cfg.bosses do if v then any = true end end
     if any then return Cfg.bosses[b.key] == true end
@@ -676,7 +713,7 @@ function B.wanted(b)
 end
 function B.next()
     local list = {}
-    for _, b in W.bosses() do if b.alive and B.wanted(b) and (B.skip[b.key] or 0) < os.clock() then table.insert(list, b) end end
+    for _, b in W.bosses() do if b.alive and B.wanted(b) and not B.weak(b.t) and (B.skip[b.key] or 0) < os.clock() then table.insert(list, b) end end
     local _, _, r = char(); if not r then return nil end
     table.sort(list, function(a, b)
         if Cfg.bossOrder == "ใกล้ก่อน" then return (a.pos - r.Position).Magnitude < (b.pos - r.Position).Magnitude end
@@ -698,6 +735,10 @@ function B.run(b)
     if not e then B.skip[b.key] = os.clock() + 60; log("ยังไม่เห็นตัวบอส " .. b.name .. " พัก 1 นาที"); return true end
     local r = F.fight(e, true)
     if r == "dead" then F.killed(e, true)
+    elseif r == "weak" then
+        F.native(false, false)
+        Cfg.weak[b.t] = { at = os.time(), lv = level(), pow = B.power() }; Store.dirty = true; F.prog[b.t] = nil
+        log(("บอส %s ฟื้นทันเราตี ข้ามไปก่อน (ลองใหม่เมื่อเลเวล %d หรืออีก %d นาที)"):format(b.name, level() + 2, Cfg.bossRetry), "gold"); notify("ข้ามบอสไปก่อน", b.name .. " ยังตีไม่ไหว ไปทำอย่างอื่นก่อน")
     elseif r == "stuck" then B.skip[b.key] = os.clock() + 120; log("บอส " .. b.name .. " ตีไม่เข้า พัก 2 นาที") end
     return true
 end
@@ -717,7 +758,7 @@ function Q.active()
 end
 function Q.canHunt(mob)
     if W.isBoss(mob) then
-        if not Cfg.questBoss then return false end
+        if not Cfg.questBoss or B.weak(mob) then return false end
         for _, b in W.bosses() do if b.t == mob and not b.dungeon then return true end end
         return false
     end
@@ -1314,7 +1355,7 @@ function L.starter() -- ไก่ตัน: ตัวใหม่ยังไม
     if r and r.ok then log("เลือกอาวุธเริ่มต้น " .. pick, "gold"); g:Destroy() else log("เลือกอาวุธเริ่มต้นไม่ได้: " .. tostring(r and r.message or err)) end
 end
 ---------------------------------------------------------------- ตัวคุมงานหลัก (ทำทีละอย่าง ไม่แย่งตัวละครกัน)
-local MOVEKEYS = { farm = true, boss = true, quest = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, questTiers = true, questBoss = true }
+local MOVEKEYS = { farm = true, boss = true, quest = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, bossGiveUp = true, questTiers = true, questBoss = true }
 X.hook, X.ui = {}, {}
 function X.set(k, v)
     Cfg[k] = v; Store.dirty = true
@@ -1371,8 +1412,9 @@ function Brain.step() -- true = ทำงานไปแล้ว
         say("ยังไม่ได้เลือกมอน (เลือกที่หน้า ฟาร์มมอน)"); return false
     end
     if Cfg.boss then
-        local soon
-        for _, b in W.bosses() do if B.wanted(b) and b.left and (not soon or b.left < soon.left) then soon = b end end
+        local soon, weak
+        for _, b in W.bosses() do if B.wanted(b) and B.weak(b.t) then weak = weak or b.name elseif B.wanted(b) and b.left and (not soon or b.left < soon.left) then soon = b end end
+        if weak and not soon then say("ยังตี " .. weak .. " ไม่ไหว • เปิดฟาร์มมอนไว้เก็บเลเวลได้"); return false end
         if Cfg.bossHop and (not soon or soon.left > Cfg.bossHopMin * 60) and I.due("hop", 45) then log("บอสหมดเซิร์ฟ ย้ายเซิร์ฟ"); H.hop(); return true end
         say(soon and ("รอบอส " .. soon.name .. (soon.left > 0 and " เกิดใน " .. clock(soon.left) or " ถึงเวลาเกิดแล้ว")) or "รอบอสเกิด"); return false
     end
@@ -1804,13 +1846,15 @@ do
         local a = Ui.card(P, 1, "ล่าบอส")
         Ui.toggle(a, "boss", "ออโต้ล่าบอส", "เกิดเมื่อไหร่ไปตีทันที"); Ui.slider(a, "bossGap", "ตีบอสสูงกว่าเราได้", 0, 60, 1, " เลเวล"); Ui.choice(a, "bossOrder", "ลำดับ", { "เลเวลสูงก่อน", "เลเวลต่ำก่อน", "ใกล้ก่อน" })
         Ui.toggle(a, "bossHop", "บอสหมดแล้วย้ายเซิร์ฟ"); Ui.slider(a, "bossHopMin", "ย้ายเมื่อต้องรอเกิน", 1, 30, 1, " นาที")
+        Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
+        Ui.button(a, "ลองบอสที่ข้ามไว้ใหม่ตอนนี้", function() local n = 0; for t in Cfg.weak do n += 1; Cfg.weak[t] = nil; F.prog[t] = nil end; Store.dirty = true; X.epoch += 1; notify("บอสที่ข้ามไว้", n > 0 and ("กลับไปลอง " .. n .. " ตัว") or "ไม่มีตัวที่ข้ามไว้") end)
         local b = Ui.card(P, 1, "เลือกเฉพาะตัว"); Ui.note(b, "ไม่เลือกเลย = ตีทุกตัวที่เลเวลถึง", 1)
         local build = Ui.chips(b, "bosses", function() local t = {}; for _, m in W.bosses() do table.insert(t, { m.key, "Lv." .. m.lv .. " " .. m.name }) end; return t end, 2)
         local c = Ui.card(P, 2, "เวลาเกิด"); local ln = Ui.lines(c, 12)
         P.show = build
         P.tick = function()
             local l = W.bosses()
-            for i = 1, 12 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = q.alive and "เกิดอยู่" or q.left and clock(q.left) or "ยังไม่เกิด"; ln[i].b.TextColor3 = q.alive and Th.ok or Th.dim; ln[i].d.BackgroundColor3 = q.alive and Th.ok or Th.line end end
+            for i = 1, 12 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = B.weak(q.t) and "ข้ามไว้ก่อน" or q.alive and "เกิดอยู่" or q.left and clock(q.left) or "ยังไม่เกิด"; ln[i].b.TextColor3 = q.alive and Th.ok or Th.dim; ln[i].d.BackgroundColor3 = q.alive and Th.ok or Th.line end end
         end
     end
     ---- เควส
