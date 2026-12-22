@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.4"
+local VERSION = "1.5"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -1239,7 +1239,7 @@ function T.spin(k) -- หมุนเฉพาะสิทธิ์ฟรีท�
         task.wait(1.2)
     else X.set(k, false); log("สุ่ม" .. s.th .. "ไม่ได้: " .. tostring(r and r.message or err)); notify("สุ่มไม่ได้", tostring(r and r.message or err), "bad") end
 end
-local CODES = { "Wrath", "400CCU", "500CCU", "Rework", "Sunshine", "WhoDecidedThat", "FADE", "100CCU", "Floor2", "IceDragon", "Subaru", "GLOOMWEAVER", "RELEASE", "IBY", "TACO" }
+local CODES = { "FLOOR3NEW", "ANUBIS", "TUSKDUNGEON", "AURAFIXMONDAY", "LOVEYAGUYS", "LOVEUGUYS", "FORTHECOM", "Wrath", "400CCU", "500CCU", "Rework", "Sunshine", "WhoDecidedThat", "FADE", "100CCU", "Floor2", "IceDragon", "Subaru", "GLOOMWEAVER", "RELEASE", "IBY", "TACO" }
 function T.redeem(code)
     local r, err = G.req("Settings", { Action = "Redeem", Code = code })
     return r and r.ok == true, r and r.message or err
