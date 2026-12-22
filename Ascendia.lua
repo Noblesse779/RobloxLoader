@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.1"
+local VERSION = "1.2"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -702,7 +702,7 @@ function B.run(b)
     return true
 end
 ---------------------------------------------------------------- เควส
-local Q = { fail = {}, tries = {} }
+local Q = { fail = {}, tries = {}, again = {} }
 function Q.active()
     local out, n = {}, 0
     local QD = G.mod("Data.Quests"); local f = D("Quests", "Active")
@@ -793,14 +793,45 @@ function Q.take() -- รับเควสให้เต็ม 3 อัน
     Q.wait = os.clock() + 3
     return true
 end
+function Q.loot(p, tier, old) -- ยืนรอของกระเด็นออกจากกล่อง (เกมเล่นท่าเปิด 0.45-2.4 วิก่อน) แล้วเก็บให้ครบ
+    local Qd = G.mod("Data.Quests")
+    local build = Qd and Qd.ChestBuild and Qd.ChestBuild[tier] or 2.4
+    local epoch, t0, got, quiet, tried, last = X.epoch, os.clock(), 0, nil, {}, {}
+    while X.alive and X.epoch == epoch and os.clock() - t0 < build + 14 do
+        local pick, wait
+        for _, d in F.drops() do
+            local f, at = d[1], d[2].Position
+            if not old[f] and (tried[f] or 0) < 3 and (at - p).Magnitude < 45 then
+                if last[f] and (at - last[f]).Magnitude < 1 then pick = pick or { f, at } else wait = true end -- ยังลอยอยู่ = รอตกพื้นก่อน
+                last[f] = at
+            end
+        end
+        if pick then
+            quiet, tried[pick[1]] = nil, (tried[pick[1]] or 0) + 1
+            say("เก็บของจากกล่อง")
+            if Mv.go(pick[2] + V3(0, 2.5, 0), 1) then
+                local t = os.clock() + 1
+                while pick[1].Parent and os.clock() < t do task.wait(0.05) end
+            end
+            if not pick[1].Parent then got += 1 end
+        else
+            say("รอของออกจากกล่อง")
+            if wait then quiet = nil
+            elseif next(last) then quiet = quiet or os.clock(); if os.clock() - quiet > 0.8 then break end
+            elseif os.clock() - t0 > build + 2.5 then break end
+            task.wait(0.1)
+        end
+    end
+    return got
+end
 function Q.chest() -- กล่องของเราเอง
     local f = workspace:FindFirstChild("QuestChests"); if not f then return false end
     local best, bd = nil, math.huge
     for _, m in f:GetChildren() do
         local id = m:GetAttribute("ChestId")
-        if id and m:GetAttribute("OwnerUserId") == LP.UserId and m:GetAttribute("OpenedAt") == nil and not m:GetAttribute("Gone") and (Q.tries[id] or 0) < 3 then
+        if id and m:GetAttribute("OwnerUserId") == LP.UserId and m:GetAttribute("OpenedAt") == nil and not m:GetAttribute("Gone") and (Q.tries[id] or 0) < 6 and (Q.again[id] or 0) < os.clock() then
             local ok, cf = pcall(function() return m:GetPivot() end)
-            if ok then local d = distTo(cf.Position); if d < bd then best, bd = { id = id, p = cf.Position, m = m }, d end end
+            if ok then local d = distTo(cf.Position); if d < bd then best, bd = { id = id, p = cf.Position, m = m, tier = m:GetAttribute("Tier") }, d end end
         end
     end
     if not best then return false end
@@ -808,9 +839,16 @@ function Q.chest() -- กล่องของเราเอง
     Q.tries[best.id] = (Q.tries[best.id] or 0) + 1
     if bd > 9 and not Mv.go(best.p + V3(3, 3, 3), 2) then return true end
     task.wait(0.25)
+    local old = {}; for _, d in F.drops() do old[d[1]] = true end
     local r, err = G.req("QuestChest", { Id = best.id })
-    if r and r.ok ~= false then log("เปิดกล่องเควสแล้ว", "gold"); Q.tries[best.id] = 9 else log("เปิดกล่องไม่ได้: " .. tostring(r and r.message or err)) end
-    F.collect(4)
+    if r and r.ok ~= false then
+        Q.tries[best.id] = 9
+        local n = Q.loot(best.p, best.tier, old)
+        log("เปิดกล่องเควสแล้ว" .. (n > 0 and (" เก็บของ " .. n .. " ชิ้น") or ""), "gold")
+    else
+        Q.again[best.id] = os.clock() + 1.5
+        log("เปิดกล่องไม่ได้: " .. tostring(r and r.message or err))
+    end
     return true
 end
 ---------------------------------------------------------------- ของในกระเป๋า
