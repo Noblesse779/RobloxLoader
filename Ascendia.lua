@@ -1,0 +1,1700 @@
+--[[
+    Ascendia ออนไลน์ • สคริปต์รวมฟังก์ชัน (ไทย)
+    ใช้ได้ทั้ง 3 ชั้น: 99739404483021 / 72325233440614 / 73099464682298
+    ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
+    ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
+]]
+local VERSION = "1.0"
+
+local env = (getgenv and getgenv()) or _G
+if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Sv = setmetatable({}, { __index = function(t, k) local s = game:GetService(k); rawset(t, k, s); return s end })
+local LP = Sv.Players.LocalPlayer
+while not LP do task.wait(); LP = Sv.Players.LocalPlayer end
+
+local X = { alive = true, conns = {}, undo = {}, epoch = 0, status = "ว่าง", log = {}, version = VERSION }
+env.__AscendiaTH = X
+local function on(sig, fn) local c = sig:Connect(fn); table.insert(X.conns, c); return c end
+local function trim(e) return (tostring(e):gsub("^.-:%d+: ", "")) end
+local function V3(x, y, z) return Vector3.new(x, y, z) end
+
+---------------------------------------------------------------- ตั้งค่า (บันทึก/โหลด)
+local Cfg = {
+    -- ฟาร์ม
+    farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
+    m1 = true, skills = false, skillsOff = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
+    -- บอส
+    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5,
+    -- เควส
+    quest = false, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
+    -- ของ
+    equip = false, equipClass = false, sell = false, sellRar = { Common = true }, sellCat = { Weapons = true, Armors = true, Accessories = true },
+    sellAt = 10, keepHigh = true, mail = false, arrows = false, arrowMin = 50,
+    -- ตีบวก
+    upgrade = false, upTo = 5, reserve = 500, craft = false, craftId = "", dismantle = false, disRar = { Rare = true },
+    -- สกิล / สุ่ม
+    tree = false, treePick = { Weapon = true, Movement = false, Ki = false, Blessing = false, Race = false }, bind = false, pray = false,
+    spinRace = false, spinRaceMin = "Legendary", spinLineage = false, spinLineageMin = "Legendary", spinBlessing = false, spinBlessingMin = "Divine",
+    -- เดินทาง
+    moveMode = "บินลื่นๆ", speed = 120,
+    -- ผู้เล่น
+    walk = false, walkSpeed = 40, infJump = false, noclip = false, fly = false, flySpeed = 80,
+    espBoss = false, espMob = false, espPlayer = false, espChest = false,
+    -- ระบบ
+    antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false,
+}
+local DEFAULTS = {}
+for k, v in Cfg do DEFAULTS[k] = type(v) == "table" and table.clone(v) or v end
+local FILE = "AscendiaTH/" .. tostring(LP.UserId) .. ".json"
+local Store = { dirty = false }
+function Store.load()
+    local ok, t = pcall(function()
+        if not (isfile and isfile(FILE)) then return nil end
+        return Sv.HttpService:JSONDecode(readfile(FILE))
+    end)
+    if not ok or type(t) ~= "table" then return end
+    for k, v in t do
+        if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) then Cfg[k] = v end
+    end
+end
+function Store.save()
+    Store.dirty = false
+    return pcall(function()
+        if makefolder and not (isfolder and isfolder("AscendiaTH")) then pcall(makefolder, "AscendiaTH") end
+        writefile(FILE, Sv.HttpService:JSONEncode(Cfg))
+    end)
+end
+Store.load()
+
+---------------------------------------------------------------- เชื่อมกับโมดูลของเกม
+local G = { mods = {}, reqs = {}, last = {}, bad = {} }
+local setid = setthreadidentity or setidentity or (syn and syn.set_thread_identity)
+local getid = getthreadidentity or getidentity or (syn and syn.get_thread_identity)
+function G.call(fn, ...) -- เรียกฟังก์ชันของเกมด้วยสิทธิ์เดียวกับเกม แล้วคืนสิทธิ์เดิม
+    local old = getid and getid() or 8
+    if setid then pcall(setid, 2) end
+    local r = table.pack(pcall(fn, ...))
+    if setid then pcall(setid, old) end
+    return table.unpack(r, 1, r.n)
+end
+local RS = Sv.ReplicatedStorage
+function G.mod(path)
+    local m = G.mods[path]
+    if m ~= nil then return m or nil end
+    local at = RS:FindFirstChild("Modules")
+    for seg in string.gmatch(path, "[^.]+") do at = at and at:FindFirstChild(seg) end
+    if not at then G.bad[path] = "ไม่มีโมดูลนี้"; return nil end -- อาจยังโหลดไม่มา ไม่จำค่า
+    local ok, res = G.call(require, at)
+    if not ok and getrenv then ok, res = G.call(getrenv().require, at) end
+    if not ok then G.bad[path] = trim(res); G.mods[path] = false; task.delay(20, function() G.mods[path] = nil end); return nil end
+    G.bad[path] = nil; G.mods[path] = res
+    return res
+end
+function G.req(name, body, wait_) -- ส่งคำสั่งแบบเดียวกับปุ่มในเกม -> ตาราง | nil, เหตุผล
+    local gap = os.clock() - (G.last[name] or -9)
+    if gap < 0.3 then task.wait(0.3 - gap) end
+    G.last[name] = os.clock()
+    local ev = G.reqs[name]
+    if not ev then
+        local net = G.mod("Packages.NetRay")
+        if not net then return nil, "ต่อระบบของเกมไม่ได้" end
+        local ok, e = G.call(function() return net:RegisterRequestEvent(name, { timeout = 10 }) end)
+        if not ok or not e then return nil, "ไม่มีคำสั่ง " .. name end
+        ev = e; G.reqs[name] = ev
+    end
+    local done, res, err = false, nil, nil
+    local ok, e = G.call(function()
+        ev:Request(body):andThen(function(r) done, res = true, r end):catch(function(x) done, err = true, x end)
+    end)
+    if not ok then return nil, trim(e) end
+    local stop = os.clock() + (wait_ or 11)
+    while not done and os.clock() < stop do task.wait() end
+    if type(res) == "table" then return res end
+    return nil, done and "เซิร์ฟเวอร์ไม่ตอบ" or "หมดเวลา"
+end
+local function D(...) -- ค่าในข้อมูลผู้เล่น
+    local at = LP:FindFirstChild("Data")
+    for i = 1, select("#", ...) do at = at and at:FindFirstChild((select(i, ...))) end
+    return at
+end
+local function DV(def, ...) local o = D(...); if o and o:IsA("ValueBase") then return o.Value end return def end
+local function now() return workspace:GetServerTimeNow() end
+local function marks() return DV(0, "Currencies", "Marks") end
+local function level() return DV(1, "Progression", "Level") end
+local function char()
+    local c = LP.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local r = c and c:FindFirstChild("HumanoidRootPart")
+    if h and r and h.Health > 0 then return c, h, r end
+    return nil
+end
+local function gameBusy()
+    return LP:GetAttribute("InCreator") == true or LP:GetAttribute("InSlotMenu") == true or LP:GetAttribute("ChoosingSlot") == true or LP:GetAttribute("InCinematic") == true
+end
+local function comma(n) local s = tostring(math.floor(n + 0.5)); local k; repeat s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2") until k == 0; return s end
+local function clock(s) s = math.max(0, math.floor(s)); if s >= 3600 then return string.format("%d:%02d:%02d", s // 3600, s % 3600 // 60, s % 60) end return string.format("%d:%02d", s // 60, s % 60) end
+
+local notify = function() end
+local function say(s) if X.status ~= s then X.status = s end end
+local function log(s, kind) table.insert(X.log, 1, { os.date("%H:%M"), s, kind }); if #X.log > 40 then table.remove(X.log) end; X.logVer = (X.logVer or 0) + 1 end
+local function floorNo() local a = workspace:GetAttribute("Floor"); if type(a) == "number" and a >= 1 then return a end return ({ [72325233440614] = 2, [73099464682298] = 3, [105793393327713] = 2, [137565446609877] = 3 })[game.PlaceId] or 1 end
+local RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Divine = 6, Mythic = 7, ["Sacred Treasure"] = 8, Secret = 9 }
+
+---------------------------------------------------------------- เคลื่อนที่
+local Mv = { hold = nil, parts = {}, partsAt = 0 }
+local function applyHold()
+    local cf = Mv.hold; if not cf then return end
+    local _, _, r = char(); if not r then return end
+    r.CFrame = cf; r.AssemblyLinearVelocity = Vector3.zero; r.AssemblyAngularVelocity = Vector3.zero
+end
+on(Sv.RunService.Heartbeat, function() if Mv.hold then applyHold(); task.defer(applyHold) end end)
+on(Sv.RunService.Stepped, function()
+    if Mv.hold or Cfg.noclip then
+        local c = LP.Character; if not c then return end
+        if Mv.char ~= c or os.clock() - Mv.partsAt > 1 then
+            Mv.char, Mv.partsAt = c, os.clock()
+            for _, p in c:GetDescendants() do if p:IsA("BasePart") and p.CanCollide then Mv.parts[p] = true end end
+        end
+        for p in Mv.parts do if p.Parent then p.CanCollide = false else Mv.parts[p] = nil end end
+        Mv.ghost = true
+    elseif Mv.ghost then
+        Mv.ghost = false
+        for p in Mv.parts do if p.Parent then p.CanCollide = true end end
+        table.clear(Mv.parts); Mv.partsAt = 0
+    end
+end)
+local rayP = RaycastParams.new(); rayP.FilterType = Enum.RaycastFilterType.Exclude; rayP.IgnoreWater = true
+function Mv.ground(p, down)
+    rayP.FilterDescendantsInstances = { workspace:FindFirstChild("Alive") or LP.Character, LP.Character }
+    local h = workspace:Raycast(p + V3(0, 6, 0), V3(0, -(down or 80), 0), rayP)
+    return h and h.Position
+end
+function Mv.release()
+    if not Mv.hold then return end
+    local _, _, r = char()
+    if r then
+        local g = Mv.ground(r.Position, 400)
+        if g then
+            if r.Position.Y - g.Y > 8 then Mv.hold = CFrame.new(g + V3(0, 3.5, 0)); task.wait(0.1) end
+        elseif not Mv.forceDrop then return end -- ยังไม่มีพื้น (แมพยังโหลดไม่มา) ค้างไว้ก่อน กันตกแมพ
+    end
+    Mv.hold = nil
+end
+function Mv.go(target, near, face) -- ไปที่จุด คืน true เมื่อถึง
+    local epoch = X.epoch
+    local _, _, r = char(); if not r then return false end
+    near = near or 1
+    local from = r.Position
+    local flat = V3(target.X - from.X, 0, target.Z - from.Z)
+    local total = (target - from).Magnitude
+    if total > 250 then task.spawn(pcall, function() LP:RequestStreamAroundAsync(target, 5) end) end
+    local dir = flat.Magnitude > 0.5 and flat.Unit or r.CFrame.LookVector
+    if total > near then
+        if Cfg.moveMode == "วาร์ปทันที" then
+            Mv.hold = CFrame.lookAt(target, target + dir); applyHold(); task.wait(0.12)
+        else
+            local hump = math.min(70, total * 0.22); if total < 40 then hump = 0 end
+            local gone = 0
+            while X.alive do
+                local dt = task.wait()
+                local _, _, rr = char(); if not rr then Mv.hold = nil; return false end
+                if X.epoch ~= epoch or gameBusy() then return false end
+                gone = math.min(total, gone + math.max(20, Cfg.speed) * math.min(dt, 0.1))
+                local a = gone / total
+                local p = from:Lerp(target, a) + V3(0, hump * math.sin(math.pi * a), 0)
+                Mv.hold = CFrame.lookAt(p, p + dir)
+                if gone >= total - 0.01 then break end
+            end
+        end
+    end
+    Mv.hold = face or CFrame.lookAt(target, target + dir)
+    if total > 250 and X.alive then -- รอแมพตรงปลายทางโหลด
+        local stop = os.clock() + 4
+        while os.clock() < stop and X.alive and not Mv.ground(target, 120) do task.wait(0.1) end
+    end
+    return X.alive and X.epoch == epoch
+end
+function Mv.goGround(p, near) -- ไปยืนบนพื้นตรงจุดนั้น
+    if not Mv.go(p + V3(0, 4, 0), near) then return false end
+    local g = Mv.ground(p + V3(0, 6, 0), 60)
+    if g then Mv.hold = CFrame.new(g + V3(0, 3.5, 0)) * (Mv.hold and Mv.hold.Rotation or CFrame.identity); task.wait(0.05) end
+    return true
+end
+local function distTo(p) local _, _, r = char(); return r and (r.Position - p).Magnitude or math.huge end
+
+---------------------------------------------------------------- ข้อมูลมอน / บอส / แผนที่
+local W = { mobs = {}, at = 0, info = {} }
+function W.data(t)
+    local i = W.info[t]
+    if i == nil then
+        local M = G.mod("Data.Mobs"); if not M then return nil end
+        local ok, d = G.call(M.GetByName, t)
+        i = ok and type(d) == "table" and type(d.health) == "number" and d or false
+        W.info[t] = i
+    end
+    return i or nil
+end
+function W.name(t) local d = W.data(t); return d and d.displayName or t end
+function W.lv(t) local d = W.data(t); return d and d.level or 0 end
+function W.isBoss(t) local d = W.data(t); return t == "KingCrab" or (d ~= nil and (d.boss == true or d.miniboss == true or d.worldBoss == true)) end
+local SEA = { SeaMonster = true, Leviathankin = true }
+function W.scan()
+    if os.clock() - W.at < 0.2 then return W.mobs end
+    W.at = os.clock()
+    local list = {}
+    local alive = workspace:FindFirstChild("Alive"); alive = alive and alive:FindFirstChild("Mobs")
+    for _, m in alive and alive:GetChildren() or {} do
+        if m:IsA("Model") and m:GetAttribute("Summoned") ~= true and m:GetAttribute("Owner") == nil and m:GetAttribute("OwnerUserId") == nil then
+            local h, r = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
+            local t = m:GetAttribute("MobType") or m.Name:match("^(.-)%-") or m.Name
+            if m:GetAttribute("Swimmer") == true then SEA[t] = true end
+            if h and r and h.Health > 0 then table.insert(list, { m = m, h = h, r = r, t = t, lv = m:GetAttribute("Level") or W.lv(t) }) end
+        end
+    end
+    W.mobs = list
+    return list
+end
+function W.types() -- มอนธรรมดาที่มีในชั้นนี้ เรียงเลเวล
+    local seen, out = {}, {}
+    local function add(t) if not seen[t] and W.data(t) and not W.isBoss(t) then seen[t] = true; table.insert(out, t) end end
+    local q = RS:FindFirstChild("QuestAreas")
+    for _, f in q and q:GetChildren() or {} do if #f:GetChildren() > 0 then add(f.Name) end end
+    for _, e in W.scan() do add(e.t) end
+    table.sort(out, function(a, b) local x, y = W.lv(a), W.lv(b); if x == y then return a < b end return x < y end)
+    return out
+end
+function W.areas(t)
+    local out = {}
+    local q = RS:FindFirstChild("QuestAreas"); q = q and q:FindFirstChild(t)
+    for _, v in q and q:GetChildren() or {} do if v:IsA("Vector3Value") then table.insert(out, v.Value) end end
+    return out
+end
+function W.bosses() -- { key, t, lv, name, alive, pos, left }
+    local out, have = {}, {}
+    local f = RS:FindFirstChild("BossSpawns")
+    for _, c in f and f:GetChildren() or {} do
+        local t, p = c:GetAttribute("MobType"), c:GetAttribute("Position")
+        if type(t) == "string" and typeof(p) == "Vector3" then
+            have[t] = true
+            local ra = c:GetAttribute("RespawnAt") or 0
+            table.insert(out, { key = c.Name, t = t, lv = W.lv(t), name = W.name(t), alive = c:GetAttribute("Alive") == true, pos = p,
+                left = ra > 0 and math.max(0, ra - now()) or nil, dungeon = c.Name:find("^Dungeon") ~= nil or c.Name:find("^Sanct") ~= nil })
+        end
+    end
+    for _, e in W.scan() do
+        if not have[e.t] and W.isBoss(e.t) then have[e.t] = true; table.insert(out, { key = e.t, t = e.t, lv = e.lv, name = W.name(e.t), alive = true, pos = e.r.Position }) end
+    end
+    table.sort(out, function(a, b) if a.lv == b.lv then return a.key < b.key end return a.lv < b.lv end)
+    return out
+end
+-- จุดสำคัญของแต่ละชั้น (จากดัมป์จริง) ใช้ตอนแมพยังโหลดไม่มา
+local PLACES = {
+    { { "จัตุรัสเมือง", V3(1617, 5, -748) }, { "ร้านพ่อค้า", V3(1569, 7, -729) }, { "โรงตีเหล็ก", V3(1676.7, 5, -799) }, { "กระดานเควสเมือง", V3(1602.3, 5, -718) }, { "ชายหาดปู", V3(860, 4, 70) }, { "พ่อค้าทะเล", V3(798, 6, 59) },
+      { "ที่ราบสูง", V3(2380, 59, -30) }, { "สุสาน (จุดสวดมนต์)", V3(2860, 64, 760) }, { "Lazy Dave", V3(1594, 3.5, -165) }, { "ประตูหอคอย", V3(2560, 66, 1400) }, { "ประตูอาซูร์", V3(2246, 66, 843) } },
+    { { "Old Refuge", V3(-840, 229, 238) }, { "Tower Gate", V3(672, 56, -3432) }, { "Emberhold", V3(-718, 56, -1606) } },
+    { },
+}
+local BEACON_NAME = { Town = "จัตุรัสเมือง", Beach = "ชายหาดปู", Plateau = "ที่ราบสูง", TowerGate = "ประตูหอคอย", WorldGate = "ประตูโลก", WeepingYardGate = "ประตูสุสาน" }
+local BOARD_POS = { Town = V3(1602.3, 9.1, -728.9), Beach = V3(804.4, 7.6, 62.5), Plateau = V3(2409.5, 63.7, -75.6) }
+function W.beacons()
+    local out = {}
+    local f = workspace:FindFirstChild("Beacons")
+    for _, b in f and f:GetChildren() or {} do
+        local ok, cf = pcall(function() return b:GetPivot() end)
+        if ok and cf.Position.Magnitude > 1 then
+            local B = G.mod("Data.Beacons"); local d = B and B.List and B.List[b.Name]
+            table.insert(out, { id = b.Name, name = BEACON_NAME[b.Name] or (d and d.Name) or b.Name, pos = cf.Position, open = DV(false, "Travel", "Beacons", b.Name) == true or (d ~= nil and d.Default == true) })
+        end
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
+end
+function W.stall()
+    local best, bd = nil, math.huge
+    for _, v in Sv.CollectionService:GetTagged("MerchantStall") do
+        local s = v:FindFirstChild("ShopSpot")
+        if s and s:IsA("BasePart") then local d = distTo(s.Position); if d < bd then best, bd = s.Position, d end end
+    end
+    if best then return best end
+    return floorNo() == 1 and V3(1569.1, 7, -734.9) or nil
+end
+function W.forge()
+    local ts = workspace:FindFirstChild("TownSquare") or Sv.CollectionService:GetTagged("TownSquare")[1]
+    local b = ts and ts:FindFirstChild("blacksmith"); local s = b and b:FindFirstChild("ForgeSpot")
+    if s and s:IsA("BasePart") then return s.Position end
+    return floorNo() == 1 and V3(1676.7, 4.4, -804.7) or nil
+end
+
+---------------------------------------------------------------- ต่อสู้
+-- เกมนี้มีระบบ Auto M1 / Auto Skills ของตัวเอง สคริปต์แค่เปิดสวิตช์นั้นตอนอยู่ใกล้มอน การตี/คูลดาวน์/ดาเมจเป็นของเกมล้วนๆ
+local due = {}
+local function I_due(k, every) if (due[k] or 0) > os.clock() then return false end due[k] = os.clock() + every; return true end
+local F = { skip = {}, kills = 0, bossKills = 0, area = {} }
+function F.native(m1, sk)
+    if LP:GetAttribute("AutoM1") ~= m1 then LP:SetAttribute("AutoM1", m1) end
+    if LP:GetAttribute("AutoSkills") ~= sk then LP:SetAttribute("AutoSkills", sk) end
+    if sk then
+        local off = {}
+        for id, v in Cfg.skillsOff do if v then table.insert(off, id) end end
+        table.sort(off); local s = table.concat(off, ",")
+        if LP:GetAttribute("AutoSkillsOff") ~= s then LP:SetAttribute("AutoSkillsOff", s) end
+    end
+    F.nat = m1 or sk
+end
+function F.restore() -- คืนสวิตช์ตามที่ตั้งในเกม
+    for _, k in { "AutoM1", "AutoSkills", "AutoSkillsOff", "AttackWarnings" } do
+        local v = DV(nil, "Settings", k)
+        if v ~= nil and LP:GetAttribute(k) ~= v then LP:SetAttribute(k, v) end
+    end
+    F.nat = false
+end
+function F.reach()
+    local Wp = G.mod("Data.Weapons"); local n = DV("", "Equipment", "Weapon")
+    if not Wp or n == "" then return 11, false end
+    if F.rn ~= n then
+        local ok, d = G.call(Wp.GetByName, n)
+        if not ok or type(d) ~= "table" then local _, _, d2 = X.I.item(n); ok, d = d2 ~= nil, d2 end
+        F.rn, F.rv = n, (ok and type(d) == "table" and type(d.Projectile) == "table") and math.min((d.Projectile.Range or 120) * 0.7, 110) or false
+    end
+    if F.rv then return F.rv, true end
+    return 11, false
+end
+function F.spot(e) -- จุดยืน + หันหน้า
+    local r = e.r; local c = r.Position
+    local half = math.max(r.Size.X, r.Size.Z) / 2
+    local reach, ranged = F.reach()
+    if ranged then
+        local d = half + math.clamp(reach * 0.5, 12, 45)
+        local back = r.CFrame.LookVector * V3(1, 0, 1); back = back.Magnitude > 0.05 and back.Unit or V3(0, 0, 1)
+        local p = c - back * d + V3(0, 3, 0)
+        return CFrame.lookAt(p, V3(c.X, p.Y, c.Z))
+    end
+    local gap = math.clamp(Cfg.dist, 1, 6)
+    local pos = Cfg.pos
+    if F.alt then pos = pos == "ลอยเหนือหัว" and "ด้านหลัง" or "ลอยเหนือหัว" end
+    if pos == "ลอยเหนือหัว" then
+        local p = c + V3(0, r.Size.Y / 2 + math.clamp(Cfg.height, 2, 6.5), 0)
+        return CFrame.lookAt(p + V3(0.05, 0, 0.3), c)
+    end
+    local look = r.CFrame.LookVector * V3(1, 0, 1); look = look.Magnitude > 0.05 and look.Unit or V3(0, 0, 1)
+    if pos == "วนรอบตัว" then local a = os.clock() * 2.2; look = V3(math.cos(a), 0, math.sin(a)) end
+    local p = c - look * (half + gap)
+    p = V3(p.X, c.Y, p.Z)
+    return CFrame.lookAt(p, c)
+end
+-- วงแดงเตือนสกิลของเกม (workspace.AttackRings) -> หลบออกนอกวง
+function F.rings()
+    local f = workspace:FindFirstChild("AttackRings"); if not f then return {} end
+    local out = {}
+    for _, p in f:GetChildren() do
+        if p:IsA("BasePart") then
+            local round = true
+            local u = p:FindFirstChildWhichIsA("UICorner", true)
+            if u then round = u.CornerRadius.Scale > 0.01 elseif math.abs(p.Size.X - p.Size.Z) > 0.1 then round = false end
+            table.insert(out, { cf = p.CFrame, x = round and p.Size.X / 4 or p.Size.X / 2, z = round and p.Size.X / 4 or p.Size.Z / 2, round = round })
+        end
+    end
+    return out
+end
+function F.inside(rings, p, pad)
+    for _, g in rings do
+        local o = g.cf:PointToObjectSpace(p)
+        if math.abs(o.Y) < 60 then
+            if g.round then if (o * V3(1, 0, 1)).Magnitude < g.x + pad then return true end
+            elseif math.abs(o.X) < g.x + pad and math.abs(o.Z) < g.z + pad then return true end
+        end
+    end
+    return false
+end
+function F.safeSpot(rings, p)
+    for _, d in { 6, 10, 15, 21, 28, 36, 46, 58, 72, 90, 115, 150 } do
+        for i = 0, 11 do
+            local a = i / 12 * math.pi * 2
+            local q = p + V3(math.cos(a) * d, 0, math.sin(a) * d)
+            if not F.inside(rings, q, 3.5) then return q end
+        end
+    end
+    return p + V3(0, 160, 0)
+end
+function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck"
+    local epoch, startHp, hpAt, swapped = X.epoch, e.h.Health, os.clock(), false
+    local nm = W.name(e.t)
+    if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
+    if not Mv.go(F.spot(e).Position, 3) then return "stop" end
+    while X.alive do
+        if X.epoch ~= epoch or gameBusy() then return "stop" end
+        local _, h = char(); if not h then return "stop" end
+        if not e.m.Parent or not e.r.Parent then return e.h.Health <= 0 and "dead" or "lost" end
+        if e.h.Health <= 0 then return "dead" end
+        if valid and not valid() then return "stop" end
+        if e.h.Health < startHp - 0.01 then startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
+        if os.clock() - hpAt > (boss and 40 or 18) then return "stuck" end
+        if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > 7 then swapped = true; F.alt = not F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
+        -- เลือดน้อย: ลอยขึ้นไปพัก
+        if Cfg.retreat and h.Health / h.MaxHealth * 100 < Cfg.hpLow then
+            F.native(false, false)
+            local up = e.r.Position + V3(0, 90, 0)
+            Mv.go(up, 1)
+            while X.alive and X.epoch == epoch do
+                local _, hh = char(); if not hh then return "stop" end
+                if hh.Health / hh.MaxHealth * 100 >= Cfg.hpBack then break end
+                say(("พักเลือด %d%%"):format(hh.Health / hh.MaxHealth * 100)); task.wait(0.2)
+            end
+            hpAt = os.clock()
+        end
+        if not e.r.Parent then continue end
+        local spot = F.spot(e)
+        local dodging = false
+        if Cfg.dodge then
+            local rings = F.rings()
+            if #rings > 0 then
+                local _, _, r = char()
+                if F.inside(rings, spot.Position, 2.5) or (r and F.inside(rings, r.Position, 2.5)) then
+                    dodging = true
+                    if not F.dodgeAt or F.inside(rings, F.dodgeAt, 2.5) then F.dodgeAt = F.safeSpot(rings, V3(spot.Position.X, e.r.Position.Y + 2, spot.Position.Z)) end
+                    spot = CFrame.lookAt(F.dodgeAt, V3(e.r.Position.X, F.dodgeAt.Y, e.r.Position.Z))
+                end
+            end
+        end
+        if dodging then hpAt = math.max(hpAt, os.clock() - 5) else F.dodgeAt = nil end
+        local _, _, r = char(); if not r then return "stop" end
+        if (r.Position - spot.Position).Magnitude > 60 then
+            if not Mv.go(spot.Position, 3) then return "stop" end
+        else -- เลื่อนตามตัวแบบลื่น ไม่กระโดดทีเดียว
+            local gap, step = (spot.Position - r.Position), math.max(Cfg.speed, 100) * 0.06 * (dodging and 3 or 1.5)
+            if gap.Magnitude > step and Cfg.moveMode ~= "วาร์ปทันที" then Mv.hold = spot.Rotation + (r.Position + gap.Unit * step) else Mv.hold = spot end
+        end
+        if os.clock() - hpAt > 4 and I_due("menu", 4) then X.I.closeMenu() end -- เมนูเกมเปิดค้าง = เกมหยุดตีให้
+        F.native(Cfg.m1, Cfg.skills)
+        say((dodging and "หลบสกิล • " or "กำลังตี • ") .. nm .. " " .. math.ceil(e.h.Health / math.max(1, e.h.MaxHealth) * 100) .. "%")
+        task.wait(0.06)
+    end
+    return "stop"
+end
+function F.drops() -- ของที่ตกใกล้ๆ
+    local out = {}
+    local _, _, r = char(); if not r then return out end
+    for _, f in workspace:GetChildren() do
+        local n = f.Name
+        if (n == "ItemDrop" or n == "SkillDrop" or n == "Pickup") and f:IsA("Folder") then
+            local p = f:FindFirstChildWhichIsA("BasePart", true)
+            if p and (p.Position - r.Position).Magnitude < 160 then table.insert(out, { f, p }) end
+        end
+    end
+    return out
+end
+function F.collect(secs)
+    if not Cfg.loot then return end
+    local epoch, stop, tried = X.epoch, os.clock() + (secs or 6), {}
+    F.native(false, false); task.wait(0.35)
+    while X.alive and X.epoch == epoch and os.clock() < stop do
+        local pick
+        for _, d in F.drops() do if (tried[d[1]] or 0) < 2 then pick = d; break end end
+        if not pick then break end
+        tried[pick[1]] = (tried[pick[1]] or 0) + 1
+        say("เก็บของดรอป")
+        if not Mv.go(pick[2].Position + V3(0, 2.5, 0), 1) then break end
+        local t = os.clock() + 0.7
+        while pick[1].Parent and os.clock() < t do task.wait(0.05) end
+    end
+end
+function F.killed(e, boss)
+    F.kills += 1
+    if boss then F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
+    F.collect(boss and 10 or 4)
+end
+function F.nearest(set, boss)
+    local _, _, r = char(); if not r then return nil end
+    local best, bd = nil, math.huge
+    for _, e in W.scan() do
+        if set[e.t] and (F.skip[e.m] or 0) < os.clock() and e.h.Health > 0 and e.r.Parent then
+            local d = (e.r.Position - r.Position).Magnitude
+            if (e.m:GetAttribute("IFramesUntil") or 0) > now() + 3 then d += 500 end
+            if d < bd then best, bd = e, d end
+        end
+    end
+    return best, bd
+end
+function F.hunt(set, valid) -- หามอนในชุดที่ต้องการแล้วตี (มอนไม่โหลดมา = บินไปจุดเกิดเอง)
+    local e = F.nearest(set)
+    if e then
+        local r = F.fight(e, false, valid)
+        if r == "dead" then F.killed(e, false) elseif r == "stuck" then F.skip[e.m] = os.clock() + 60; log("ข้าม " .. W.name(e.t) .. " ตีไม่เข้า") elseif r == "lost" then task.wait(0.1) end
+        return true
+    end
+    -- วนไปตามจุดเกิด: ใกล้สุดที่ยังไม่เพิ่งไป
+    F.native(false, false)
+    local _, _, r = char(); if not r then return false end
+    local best, bs, bt = nil, math.huge, nil
+    for t in set do
+        for _, p in W.areas(t) do
+            local k = tostring(p)
+            local s = (p - r.Position).Magnitude + math.max(0, 25 - (os.clock() - (F.area[k] or -99))) * 400
+            if s < bs then best, bs, bt = p, s, t end
+        end
+    end
+    if not best then say("ไม่เจอมอนที่เลือกในชั้นนี้"); task.wait(1); return false end
+    F.area[tostring(best)] = os.clock()
+    say("ไปหา " .. W.name(bt))
+    if not Mv.go(best + V3(0, 14, 0), 6) then return true end
+    local stop = os.clock() + 3
+    while X.alive and os.clock() < stop and not F.nearest(set) do task.wait(0.1) end
+    return true
+end
+function F.autoSet() -- มอนเลเวลสูงสุดที่ไหว
+    local lv, best, bl = level() + Cfg.levelGap, nil, -1
+    local low, ll = nil, math.huge
+    for _, t in W.types() do
+        if (Cfg.swimmers or not SEA[t]) and (#W.areas(t) > 0 or F.nearest({ [t] = true })) then
+            local l = W.lv(t)
+            if l <= lv and l > bl and t ~= "Ghost" then best, bl = t, l end
+            if l < ll and t ~= "Ghost" then low, ll = t, l end
+        end
+    end
+    best = best or low
+    return best and { [best] = true } or {}
+end
+function F.mobSet()
+    if Cfg.autoLevel then
+        if not F.as or os.clock() - F.asAt > 8 or F.asLv ~= level() then F.as, F.asAt, F.asLv = F.autoSet(), os.clock(), level() end
+        return F.as
+    end
+    local s = {}
+    for t, v in Cfg.mobs do if v and (Cfg.swimmers or not SEA[t] or true) then s[t] = true end end
+    return s
+end
+---------------------------------------------------------------- บอส
+local B = { skip = {} }
+function B.wanted(b)
+    local any = false; for _, v in Cfg.bosses do if v then any = true end end
+    if any then return Cfg.bosses[b.key] == true end
+    return not b.dungeon and b.lv <= level() + Cfg.bossGap
+end
+function B.next()
+    local list = {}
+    for _, b in W.bosses() do if b.alive and B.wanted(b) and (B.skip[b.key] or 0) < os.clock() then table.insert(list, b) end end
+    local _, _, r = char(); if not r then return nil end
+    table.sort(list, function(a, b)
+        if Cfg.bossOrder == "ใกล้ก่อน" then return (a.pos - r.Position).Magnitude < (b.pos - r.Position).Magnitude end
+        if Cfg.bossOrder == "เลเวลต่ำก่อน" then return a.lv < b.lv end
+        return a.lv > b.lv
+    end)
+    return list[1]
+end
+function B.run(b)
+    say("ไปหาบอส " .. b.name)
+    F.native(false, false)
+    local set = { [b.t] = true }
+    local e = F.nearest(set)
+    if not e then
+        if not Mv.go(b.pos + V3(0, 25, 0), 6) then return true end
+        local stop = os.clock() + 5
+        repeat e = F.nearest(set); if e then break end; task.wait(0.15) until os.clock() > stop or not X.alive
+    end
+    if not e then B.skip[b.key] = os.clock() + 60; log("ยังไม่เห็นตัวบอส " .. b.name .. " พัก 1 นาที"); return true end
+    local r = F.fight(e, true)
+    if r == "dead" then F.killed(e, true)
+    elseif r == "stuck" then B.skip[b.key] = os.clock() + 120; log("บอส " .. b.name .. " ตีไม่เข้า พัก 2 นาที") end
+    return true
+end
+---------------------------------------------------------------- เควส
+local Q = { fail = {}, tries = {} }
+function Q.active()
+    local out, n = {}, 0
+    local QD = G.mod("Data.Quests"); local f = D("Quests", "Active")
+    for _, v in f and f:GetChildren() or {} do
+        local d = QD and QD.Definitions[v.Name]
+        if v:IsA("ValueBase") and d then
+            out[v.Name] = { got = tonumber(v.Value) or 0, def = d }
+            if not d.Outside then n += 1 end
+        end
+    end
+    return out, n
+end
+function Q.canHunt(mob)
+    if W.isBoss(mob) then
+        if not Cfg.questBoss then return false end
+        for _, b in W.bosses() do if b.t == mob and not b.dungeon then return true end end
+        return false
+    end
+    if SEA[mob] and not Cfg.swimmers then return false end
+    return #W.areas(mob) > 0
+end
+function Q.targets()
+    local set, boss, any = {}, nil, false
+    for _, a in Q.active() do
+        local o = a.def.Objective
+        if type(o) == "table" and o.Kind == "Defeat" and a.got < (o.Count or 1) and Q.canHunt(o.Mob) then
+            if W.isBoss(o.Mob) then boss = boss or o.Mob else set[o.Mob] = true; any = true end
+        end
+    end
+    return any and set or nil, boss
+end
+function Q.boards()
+    local QD = G.mod("Data.Quests"); if not QD then return {} end
+    local out = {}
+    local ok, models = G.call(QD.BoardModels)
+    for id, m in ok and models or {} do
+        if not (workspace:FindFirstChild("Dungeons") and m:IsDescendantOf(workspace.Dungeons)) and not (workspace:FindFirstChild("Sanctuaries") and m:IsDescendantOf(workspace.Sanctuaries)) then
+            local o2, cf = pcall(m.GetBoundingBox, m)
+            if o2 and cf.Position.Magnitude > 1 then out[id] = cf.Position end
+        end
+    end
+    if floorNo() == 1 then for id, p in BOARD_POS do out[id] = out[id] or p end end
+    return out
+end
+function Q.offers() -- เควสที่รับได้ตอนนี้ {id, board, pos, tier, lv}
+    local QD = G.mod("Data.Quests"); if not QD then return {} end
+    local t = now(); local win, hour = QD.Window(t), QD.MinibossHour(t)
+    local act = Q.active(); local taken = D("Quests", "Taken"); local out = {}
+    for bid, pos in Q.boards() do
+        local function add(list, mark)
+            for _, id in list or {} do
+                local d = QD.Definitions[id]
+                local tk = taken and taken:FindFirstChild(id)
+                if d and not act[id] and not (tk and tk.Value == mark) and type(d.Objective) == "table" and d.Objective.Kind == "Defeat"
+                    and Cfg.questTiers[d.Tier] and (d.LevelRequirement or 1) <= level() and Q.canHunt(d.Objective.Mob)
+                    and W.lv(d.Objective.Mob) <= level() + math.max(4, Cfg.levelGap) and (Q.fail[id] or 0) < os.clock() then
+                    table.insert(out, { id = id, board = bid, pos = pos, tier = d.Tier, name = d.Name, lv = W.lv(d.Objective.Mob) })
+                end
+            end
+        end
+        local ok, l = G.call(QD.Offers, win, bid); if ok then add(l, win) end
+        if Cfg.questBoss then local ok2, l2 = G.call(QD.MinibossOffers, hour, bid); if ok2 then add(l2, -hour) end end
+    end
+    local T = { F = 1, C = 2, B = 3, A = 4, S = 5 }
+    table.sort(out, function(a, b) if T[a.tier] ~= T[b.tier] then return (T[a.tier] or 0) > (T[b.tier] or 0) end if a.lv ~= b.lv then return a.lv > b.lv end return a.id < b.id end)
+    return out
+end
+function Q.take() -- รับเควสให้เต็ม 3 อัน
+    local QD = G.mod("Data.Quests"); if not QD then return false end
+    local _, n = Q.active()
+    local max = QD.MaxActive or 3
+    if n >= max or (Q.wait or 0) > os.clock() then return false end
+    local of = Q.offers()
+    if #of == 0 then Q.wait = os.clock() + 20; return false end
+    -- ไปกระดานของเควสที่ดีสุด แล้วรับทุกอันที่กระดานนั้น
+    local bid = of[1].board
+    F.native(false, false); say("ไปรับเควสที่กระดาน")
+    local p = of[1].pos
+    if distTo(p) > 20 then if not Mv.goGround(p + V3(0, -4, 10), 3) then return true end end
+    task.wait(0.4)
+    for _, o in of do
+        if o.board == bid and n < max and X.alive then
+            local r, err = G.req("Quests", { Action = "Take", Id = o.id })
+            if r and r.ok then n += 1; log("รับเควส " .. o.name .. " (" .. o.tier .. ")", "ok")
+            else Q.fail[o.id] = os.clock() + 120; log("รับเควสไม่ได้: " .. tostring(r and r.message or err)) end
+        end
+    end
+    Q.wait = os.clock() + 3
+    return true
+end
+function Q.chest() -- กล่องของเราเอง
+    local f = workspace:FindFirstChild("QuestChests"); if not f then return false end
+    local best, bd = nil, math.huge
+    for _, m in f:GetChildren() do
+        local id = m:GetAttribute("ChestId")
+        if id and m:GetAttribute("OwnerUserId") == LP.UserId and m:GetAttribute("OpenedAt") == nil and not m:GetAttribute("Gone") and (Q.tries[id] or 0) < 3 then
+            local ok, cf = pcall(function() return m:GetPivot() end)
+            if ok then local d = distTo(cf.Position); if d < bd then best, bd = { id = id, p = cf.Position, m = m }, d end end
+        end
+    end
+    if not best then return false end
+    F.native(false, false); say("เปิดกล่องเควส")
+    Q.tries[best.id] = (Q.tries[best.id] or 0) + 1
+    if bd > 9 and not Mv.go(best.p + V3(3, 3, 3), 2) then return true end
+    task.wait(0.25)
+    local r, err = G.req("QuestChest", { Id = best.id })
+    if r and r.ok ~= false then log("เปิดกล่องเควสแล้ว", "gold"); Q.tries[best.id] = 9 else log("เปิดกล่องไม่ได้: " .. tostring(r and r.message or err)) end
+    F.collect(4)
+    return true
+end
+---------------------------------------------------------------- ของในกระเป๋า
+local I = { next = {} }
+function I.due(k, every) if (I.next[k] or 0) > os.clock() then return false end I.next[k] = os.clock() + every; return true end
+local function val(o, n) local v = o:FindFirstChild(n); if v and v:IsA("ValueBase") then return v.Value end return nil end
+function I.item(id) -- category, rarity, data
+    local R = G.mod("Data.Rarities"); if not R or not id then return nil end
+    local ok, c, r, d = G.call(R.FindItem, id); if ok then return c, r, d end
+    return nil
+end
+function I.equipped()
+    local s = {}
+    local e = D("Equipment"); if not e then return s end
+    for _, n in { "WeaponId", "Armor", "Aura" } do local v = val(e, n); if v and v ~= "" then s[v] = true end end
+    for _, n in { "Accessories", "Vanity" } do local f = e:FindFirstChild(n); for _, v in f and f:GetChildren() or {} do if v:IsA("StringValue") and v.Value ~= "" then s[v.Value] = true end end end
+    return s
+end
+function I.scoreWeapon(d, o)
+    local U = G.mod("Data.Upgrades")
+    local up = val(o, "UpgradeLevel") or 0; local mg = val(o, "Merge") or 0
+    local mult = 1
+    if U then local ok, m = G.call(U.Multiplier, up, mg); if ok then mult = m end end
+    local q = tonumber(val(o, "Quality")) or 50
+    return (d.Damage or 1) * mult * (1 + (q - 50) / 50 * 0.3) * (1 + (d.CriticalChance or 0) * 0.5) / math.max(0.15, d.AttackSpeed or 0.6)
+end
+function I.scoreArmor(d, o) return (d.Health or 0) + (d.Defense or 0) * 1200 + ((tonumber(val(o, "Quality")) or 50) - 50) * 0.1 end
+function I.scoreAcc(d) return (d.Defense or 0) * 10 + (d.HealthRegen or 0) * 3 + (d.StaminaRegen or 0) * 2 + (d.StandDamage or 0) * 3 + (d.StaffDamage or 0) * 2 + (d.PetDamage or 0) end
+function I.best(cat, score, filter)
+    local out = {}
+    local f = D("Inventory", cat)
+    for _, o in f and f:GetChildren() or {} do
+        local id = val(o, "ItemId"); local _, rar, d = I.item(id)
+        if d and (d.LevelRequirement or 1) <= level() and (not filter or filter(d)) then table.insert(out, { key = o.Name, id = id, rar = rar, d = d, s = score(d, o) }) end
+    end
+    table.sort(out, function(a, b) if a.s == b.s then return a.key < b.key end return a.s > b.s end)
+    return out
+end
+function I.equip()
+    local eq = I.equipped(); local n = 0
+    local bad = I.badEquip or {}; I.badEquip = bad
+    local function send(body, what)
+        local r, err = G.req("Inventory", body)
+        if r and r.ok then n += 1; log("ใส่ " .. what .. " แล้ว", "ok") else bad[body.Id or what] = os.clock() + 180; log("ใส่ " .. what .. " ไม่ได้: " .. tostring(r and r.message or err)) end
+    end
+    local cur = DV("", "Equipment", "Weapon"); local class
+    if Cfg.equipClass and cur ~= "" then local _, _, d = I.item(cur); class = d and d.Class end
+    local function first(list) for _, w in list do if (bad[w.key] or 0) < os.clock() then return w end end end
+    local w = first(I.best("Weapons", I.scoreWeapon, class and function(d) return d.Class == class end or nil))
+    if w and not eq[w.key] then send({ Action = "Equip", Id = w.key }, w.d.DisplayName or w.id) end
+    local a = first(I.best("Armors", I.scoreArmor))
+    if a and not eq[a.key] then send({ Action = "EquipArmor", Id = a.key }, a.d.DisplayName or a.id) end
+    -- เครื่องประดับ 2 ช่อง คนละตำแหน่งกัน
+    local want, slots = {}, {}
+    for _, c in I.best("Accessories", I.scoreAcc) do
+        if #want < 2 and not slots[c.d.Slot or c.id] and (bad[c.key] or 0) < os.clock() then slots[c.d.Slot or c.id] = true; table.insert(want, c) end
+    end
+    local keep = {}; for _, c in want do keep[c.key] = true end
+    local acc = D("Equipment", "Accessories"); local need = false
+    for _, c in want do if not eq[c.key] then need = true end end
+    if need then
+        for _, v in acc and acc:GetChildren() or {} do
+            if v:IsA("StringValue") and v.Value ~= "" and not keep[v.Value] then G.req("Inventory", { Action = "UnequipAccessory", Id = v.Value }) end
+        end
+        for _, c in want do if not eq[c.key] then send({ Action = "EquipAccessory", Id = c.key }, c.d.DisplayName or c.id) end end
+    end
+    return n
+end
+local CATS = { "Weapons", "Armors", "Accessories" }
+function I.junk(rars, cats) -- ของที่ขาย/ย่อยได้: ไม่แตะของที่ใส่ ล็อก หัวใจ ผูกมัด ตีบวก หรือ Legendary ขึ้นไป
+    local eq, out, total = I.equipped(), {}, 0
+    for _, cat in CATS do
+        if cats[cat] then
+            local f = D("Inventory", cat)
+            for _, o in f and f:GetChildren() or {} do
+                local id = val(o, "ItemId"); local _, rar, d = I.item(id)
+                if d and rars[rar] and (RANK[rar] or 9) < RANK.Legendary and not eq[o.Name] and val(o, "Bound") ~= true and val(o, "Starter") ~= true and val(o, "Locked") ~= true
+                    and val(o, "Favorited") ~= true and val(o, "Untradeable") ~= true and (tonumber(val(o, "UpgradeLevel")) or 0) <= 0 and (tonumber(val(o, "Merge")) or 0) <= 0
+                    and type(val(o, "GrantedById")) ~= "number" and d.Untradeable ~= true and d.Sellable ~= false and type(d.SellValue) == "number" and d.SellValue > 0 then
+                    local g = out[cat .. "|" .. id]
+                    if not g then g = { cat = cat, id = id, rar = rar, price = d.SellValue, name = d.DisplayName or id, keys = {}, high = (d.LevelRequirement or 1) > level() }; out[cat .. "|" .. id] = g end
+                    if not (Cfg.keepHigh and g.high) then table.insert(g.keys, o.Name); total += 1 end
+                end
+            end
+        end
+    end
+    local list = {}; for _, g in out do if #g.keys > 0 then table.insert(list, g) end end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return list, total
+end
+function I.closeMenu() local M = G.mod("Controllers.Menu"); if M and M.IsOpen and M.Close then G.call(M.Close) end end
+function I.toStall()
+    local p = W.stall(); if not p then return false, "ยังหาร้านพ่อค้าในชั้นนี้ไม่เจอ" end
+    say("ไปร้านพ่อค้า"); F.native(false, false)
+    if distTo(p) > 9 and not Mv.goGround(p + V3(0, 0, 5), 2) then return false, "ไปไม่ถึงร้าน" end
+    task.wait(0.8); return true
+end
+function I.toForge()
+    local p = W.forge(); if not p then return false, "ยังหาโรงตีเหล็กในชั้นนี้ไม่เจอ" end
+    say("ไปโรงตีเหล็ก"); F.native(false, false)
+    if distTo(p) > 9 and not Mv.goGround(p + V3(0, 0, 5), 2) then return false, "ไปไม่ถึงโรงตีเหล็ก" end
+    task.wait(0.8); return true
+end
+function I.sell()
+    local ok, why = I.toStall(); if not ok then return 0, why end
+    local got, n = 0, 0
+    for _, g in I.junk(Cfg.sellRar, Cfg.sellCat) do
+        local c = #g.keys
+        local r, err = G.req("Sell", { Action = "SellMany", Mode = "Item", Category = g.cat, ItemId = g.id, Expect = { Count = c, Marks = c * g.price } })
+        if r and r.ok then got += c * g.price; n += c else log("ขาย " .. g.name .. " ไม่ได้: " .. tostring(r and r.message or err)) end
+        if not X.alive then break end
+    end
+    I.closeMenu()
+    if n > 0 then log(("ขาย %d ชิ้น ได้ %s Marks"):format(n, comma(got)), "gold") end
+    return n
+end
+function I.buy(item, amount)
+    local body = { Action = "Buy", Item = item, Amount = amount }
+    local r, err = G.req("Merchant", body)
+    return r and r.ok, r and r.message or err
+end
+---------------------------------------------------------------- ตีบวก / คราฟ / ย่อย
+local U = {}
+function U.weapon() -- อาวุธที่ถืออยู่ {key, lv, rar, name, crystal, fee, chance}
+    local key = DV("", "Equipment", "WeaponId"); local o = key ~= "" and D("Inventory", "Weapons", key) or nil
+    if not o then return nil end
+    local id = val(o, "ItemId"); local _, rar, d = I.item(id); local Ud = G.mod("Data.Upgrades")
+    if not (d and Ud) then return nil end
+    local lv = tonumber(val(o, "UpgradeLevel")) or 0
+    local _, fee = G.call(Ud.Fee, lv, rar); local _, ch = G.call(Ud.Chance, lv)
+    return { key = key, lv = lv, rar = rar, name = d.DisplayName or id, crystal = Ud.Crystals[rar], fee = tonumber(fee) or math.huge, chance = tonumber(ch) or 0, max = Ud.MaxLevel or 20, ok = d.Upgradeable ~= false }
+end
+function U.canUp()
+    local w = U.weapon(); if not w or not w.ok then return nil, "ไม่มีอาวุธที่ตีบวกได้" end
+    if w.lv >= math.min(Cfg.upTo, w.max) then return nil, "ถึง +" .. w.lv .. " แล้ว" end
+    if not w.crystal or DV(0, "Inventory", "Materials", w.crystal) < 1 then return nil, "ไม่มีคริสตัล " .. tostring(w.crystal) end
+    if marks() - w.fee < Cfg.reserve then return nil, "Marks ไม่พอ (ค่าตี " .. comma(w.fee) .. ")" end
+    return w
+end
+function U.upgrade()
+    if not U.canUp() then return false end
+    local ok = I.toForge(); if not ok then return true end
+    for _ = 1, 40 do
+        local w = U.canUp(); if not w or not X.alive or not Cfg.upgrade then break end
+        say(("ตีบวก %s +%d (โอกาส %d%%)"):format(w.name, w.lv + 1, w.chance * 100 + 0.5))
+        local r, err = G.req("Forge", { Action = "Upgrade", Id = w.key })
+        if not (r and r.ok) then log("ตีบวกไม่ได้: " .. tostring(r and r.message or err)); I.next.up = os.clock() + 60; break end
+        task.wait(0.7)
+        local w2 = U.weapon()
+        if w2 and w2.lv > w.lv then log(("ตีบวก %s เป็น +%d สำเร็จ"):format(w.name, w2.lv), "gold") else log("ตีบวกไม่ติด (คริสตัลหาย 1)") end
+    end
+    I.closeMenu(); return true
+end
+function U.recipes()
+    local R = G.mod("Data.Recipes"); if not R then return {} end
+    local out = {}
+    for _, id in R.Order or {} do
+        local rc = R.List[id]
+        if rc then
+            local locked = false
+            if R.Locked then local ok, l = G.call(R.Locked, id); locked = ok and l == true end
+            if not locked then local _, rar, d = I.item(id); table.insert(out, { id = id, r = rc, rar = rar or "?", name = d and d.DisplayName or id, lv = d and d.LevelRequirement or 1 }) end
+        end
+    end
+    return out
+end
+function U.lack(id) -- ของที่ยังขาด: ซื้อได้ / ซื้อไม่ได้
+    local R = G.mod("Data.Recipes"); local rc = R and R.List[id]; if not rc then return nil end
+    local buy, miss, cost = {}, {}, rc.Marks or 0
+    for _, m in rc.Materials do
+        local have = DV(0, "Inventory", "Materials", m[1])
+        if have < m[2] then
+            local price = R.Supplies and R.Supplies[m[1]]
+            if price then table.insert(buy, { m[1], m[2] - have }); cost += price * (m[2] - have) else table.insert(miss, m[1] .. " " .. have .. "/" .. m[2]) end
+        end
+    end
+    return buy, miss, cost
+end
+function U.craft()
+    local id = Cfg.craftId; if id == "" then return false end
+    local buy, miss, cost = U.lack(id); if not buy or #miss > 0 or marks() - cost < 0 then return false end
+    local _, _, d = I.item(id); if d and (d.LevelRequirement or 1) > level() then return false end
+    if #buy > 0 then
+        local ok = I.toStall(); if not ok then return true end
+        for _, b in buy do local done, m = I.buy(b[1], b[2]); if not done then log("ซื้อ " .. b[1] .. " ไม่ได้: " .. tostring(m)); I.next.craft = os.clock() + 60; I.closeMenu(); return true end end
+        I.closeMenu()
+    end
+    local ok = I.toForge(); if not ok then return true end
+    local r, err = G.req("Forge", { Action = "Craft", Id = id })
+    if r and r.ok then
+        log("คราฟ " .. (d and d.DisplayName or id) .. " สำเร็จ", "gold"); notify("คราฟสำเร็จ", d and d.DisplayName or id, "gold")
+        X.set("craft", false)
+    else log("คราฟไม่ได้: " .. tostring(r and r.message or err)); I.next.craft = os.clock() + 60 end
+    I.closeMenu(); return true
+end
+function U.dismantle()
+    local list = I.junk(Cfg.disRar, { Weapons = true })
+    if #list == 0 or marks() < 500 + Cfg.reserve then return false end
+    local ok = I.toForge(); if not ok then return true end
+    local n = 0
+    for _, g in list do for _, k in g.keys do
+        if not X.alive or not Cfg.dismantle or marks() < 500 + Cfg.reserve then break end
+        local r, err = G.req("Forge", { Action = "Dismantle", Id = k })
+        if r and r.ok then n += 1 else log("ย่อย " .. g.name .. " ไม่ได้: " .. tostring(r and r.message or err)); I.next.dis = os.clock() + 120; break end
+        task.wait(0.4)
+    end end
+    if n > 0 then log("ย่อยอาวุธ " .. n .. " ชิ้นเป็นคริสตัล", "gold") end
+    I.closeMenu(); return true
+end
+---------------------------------------------------------------- สกิล / สุ่ม / อื่นๆ
+local T = {}
+function T.step() -- อัปสกิลทรีทีละช่อง คืนข้อความ
+    local ST, Wp = G.mod("Data.SkillTrees"), G.mod("Data.Weapons"); if not (ST and Wp) then return nil end
+    local wn = DV("", "Equipment", "Weapon"); local wd
+    if wn ~= "" then local ok, d = G.call(Wp.GetByName, wn); wd = ok and d or select(3, I.item(wn)) end
+    local race, bless, lin = LP:GetAttribute("Race") or DV("Human", "Race"), LP:GetAttribute("Blessing") or DV("", "Blessing"), LP:GetAttribute("Lineage") or DV("", "Lineage")
+    local ok, trees = G.call(ST.Resolve, { WeaponData = wd, Race = race, Blessing = bless ~= "" and bless or nil })
+    if not ok then return nil end
+    local saved = {}
+    local sf = D("SkillTrees"); for _, v in sf and sf:GetChildren() or {} do if v:IsA("StringValue") then saved[v.Name] = v.Value end end
+    local best
+    for _, kind in { "Weapon", "Race", "Blessing", "Movement", "Ki" } do
+        local id = trees[kind]; local tree = Cfg.treePick[kind] and id and ST.Trees[id]
+        if tree and (kind ~= "Weapon" or wd) then
+            local _, set = G.call(ST.WithGiven, id, ST.Decode(saved[id]), DV(nil, "KeptNodes", id))
+            local _, pts = G.call(ST.Available, id, level(), DV(0, "BonusSkillPoints"), saved)
+            for nid, node in tree.Nodes do
+                if type(set) == "table" and not set[nid] and (node.Cost or 0) <= (pts or 0) and (T.bad and T.bad[id .. nid] or 0) < os.clock() then
+                    local o1, why = G.call(ST.Blocker, id, set, nid, race, lin)
+                    local _, mc = G.call(ST.MarkCost, node)
+                    local mats = true
+                    for m, need in type(node.Materials) == "table" and node.Materials or {} do if DV(0, "Inventory", "Materials", m) < need then mats = false end end
+                    if o1 and why == nil and mats and marks() - (tonumber(mc) or 0) >= Cfg.reserve then
+                        local s = (node.Skill and -50 or 0) + (node.Cost or 0)
+                        if not best or s < best.s or (s == best.s and nid < best.node) then best = { s = s, tree = id, node = nid, name = node.Name or nid } end
+                    end
+                end
+            end
+            if best then break end
+        end
+    end
+    if not best then return nil end
+    local r, err = G.req("Skills", { Action = "Unlock", Tree = best.tree, Node = best.node })
+    if r and r.ok then log("ปลดสกิล " .. best.name, "ok"); return best.name end
+    T.bad = T.bad or {}; T.bad[best.tree .. best.node] = os.clock() + 120
+    log("ปลดสกิล " .. best.name .. " ไม่ได้: " .. tostring(r and r.message or err))
+    return nil
+end
+function T.owned()
+    local S, SD = G.mod("Controllers.Skills"), G.mod("Data.Skills"); if not (S and SD) then return {} end
+    local ok, l = G.call(S.GetOwned); local out = {}
+    for _, id in ok and type(l) == "table" and l or {} do
+        local o, d = G.call(SD.Get, id)
+        if o and type(d) == "table" and d.Kind == "Active" then table.insert(out, { id = id, d = d, name = d.Name or id }) end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+function T.bindNew() -- สกิลที่ยังไม่มีปุ่ม -> ใส่ปุ่มว่างให้ (Auto Skills ของเกมใช้เฉพาะสกิลที่อยู่บนแถบ)
+    local S, SD = G.mod("Controllers.Skills"), G.mod("Data.Skills"); if not (S and SD) then return 0 end
+    local used, n = {}, 0
+    for _, v in D("SkillBinds") and D("SkillBinds"):GetChildren() or {} do if v:IsA("ValueBase") then used[tostring(v.Value)] = true end end
+    for _, k in { "MenuKey", "InteractKey", "DrawKey", "DodgeKey", "SprintKey", "DismountKey", "ShiftLockKey" } do used[tostring(DV("", "Settings", k))] = true end
+    for _, s in T.owned() do
+        local _, cur = G.call(S.GetBind, s.id)
+        if cur == nil and not s.d.Held then
+            for _, k in SD.AllowedKeys or {} do
+                if not used[k] then
+                    used[k] = true
+                    local r = G.req("Skills", { Action = "Bind", Skill = s.id, Key = k })
+                    if r and r.ok then n += 1; log("ใส่สกิล " .. s.name .. " ที่ปุ่ม " .. k, "ok") end
+                    break
+                end
+            end
+        end
+    end
+    return n
+end
+local SPIN = {
+    spinRace = { act = "RollRace", rolls = "RaceRolls", cur = "Race", mod = "Data.Races", key = "race", th = "เผ่า" },
+    spinLineage = { act = "RollLineage", rolls = "LineageRolls", cur = "Lineage", mod = "Data.Lineages", key = "lineage", th = "ตระกูล" },
+    spinBlessing = { act = "RollBlessing", rolls = "BlessingRolls", cur = "Blessing", mod = "Data.Blessings", key = "blessing", th = "พร" },
+}
+function T.rarity(s, id) local m = G.mod(s.mod); local d = m and m.Definitions and m.Definitions[id]; return d and d.Rarity, d and d.Name or id end
+function T.rolls(s) return (tonumber(DV(0, s.rolls)) or 0) + (tonumber(LP:GetAttribute("AccountSpins_" .. s.cur)) or 0) end
+function T.spin(k) -- หมุนเฉพาะสิทธิ์ฟรีที่มี หยุดเมื่อได้ระดับที่ตั้ง ไม่ใช้ Robux/Crowns
+    local s = SPIN[k]; local min = RANK[Cfg[k .. "Min"]] or 5
+    local cur = DV("", s.cur); local rar, nm = T.rarity(s, cur)
+    if (RANK[rar] or 0) >= min then X.set(k, false); log("ได้" .. s.th .. " " .. nm .. " (" .. rar .. ") ตามที่ตั้งแล้ว หยุดสุ่ม", "gold"); notify("ได้ตามที่ตั้งแล้ว", nm .. " • " .. rar, "gold"); return end
+    if T.rolls(s) <= 0 then X.set(k, false); log("สิทธิ์สุ่ม" .. s.th .. "หมดแล้ว"); return end
+    local r, err = G.req("Creator", { Action = s.act, Confirmed = (RANK[rar] or 0) >= RANK.Legendary }, 15)
+    if r and r.ok then
+        local got = r[s.key]; local rr, nn = T.rarity(s, got)
+        log(("สุ่ม%s ได้ %s (%s)"):format(s.th, tostring(nn), tostring(rr)), (RANK[rr] or 0) >= 5 and "gold" or nil)
+        task.wait(1.2)
+    else X.set(k, false); log("สุ่ม" .. s.th .. "ไม่ได้: " .. tostring(r and r.message or err)); notify("สุ่มไม่ได้", tostring(r and r.message or err), "bad") end
+end
+local CODES = { "Wrath", "400CCU", "500CCU", "Rework", "Sunshine", "WhoDecidedThat", "FADE", "100CCU", "Floor2", "IceDragon", "Subaru", "GLOOMWEAVER", "RELEASE", "IBY", "TACO" }
+function T.redeem(code)
+    local r, err = G.req("Settings", { Action = "Redeem", Code = code })
+    return r and r.ok == true, r and r.message or err
+end
+function T.redeemAll()
+    local used, n = {}, 0
+    for _, v in D("RedeemedCodes") and D("RedeemedCodes"):GetChildren() or {} do used[v.Name:lower()] = true end
+    local list = {}
+    pcall(function() for _, c in Sv.HttpService:JSONDecode(RS:GetAttribute("ActiveCodes")) do if type(c.N) == "string" then table.insert(list, c.N) end end end) -- โค้ดที่เกมประกาศว่ายังใช้ได้
+    for _, c in CODES do if not table.find(list, c) then table.insert(list, c) end end
+    for _, c in list do
+        if not X.alive then break end
+        if not used[c:lower()] then local ok, m = T.redeem(c); if ok then n += 1; log("โค้ด " .. c .. ": " .. tostring(m or "สำเร็จ"), "gold") end; task.wait(0.6) end
+    end
+    notify("กรอกโค้ดครบแล้ว", n > 0 and ("ใช้ได้ " .. n .. " โค้ด") or "ไม่มีโค้ดใหม่ที่ยังใช้ได้", n > 0 and "gold" or nil)
+end
+function T.mail()
+    local r = G.req("Mail", { Action = "List" }); if not r then return 0 end
+    local n = 0
+    for _, e in type(r.Entries) == "table" and r.Entries or {} do
+        if e.Id then local c = G.req("Mail", { Action = "Claim", Id = e.Id }); if c and c.ok then n += 1 end; task.wait(0.4) end
+    end
+    if n > 0 then log("รับจดหมาย " .. n .. " ฉบับ", "gold") end
+    return n
+end
+function T.prayReady() return (tonumber(LP:GetAttribute("PrayReadyAt")) or 0) <= now() end
+function T.pray()
+    if floorNo() ~= 1 or not T.prayReady() then return false end
+    local g = workspace:FindFirstChild("Graveyard"); local s = g and g:FindFirstChild("PrayerSpot", true)
+    local p = s and s:IsA("BasePart") and s.Position or V3(2860, 63, 760)
+    say("ไปสวดมนต์ที่สุสาน"); F.native(false, false)
+    if not Mv.goGround(p, 3) then return true end
+    task.wait(0.6)
+    local r, err = G.req("Shrine", { Action = "Pray" })
+    if r and r.ok then log("สวดมนต์แล้ว ได้กล่อง", "gold"); task.wait(3) else log("สวดมนต์ไม่ได้: " .. tostring(r and r.message or err)); I.next.pray = os.clock() + 900 end
+    return true
+end
+function T.attune() -- เปิดบีคอนทุกจุดในชั้นนี้
+    local n = 0
+    for _, b in W.beacons() do
+        if not b.open and X.alive then
+            say("ไปเปิดบีคอน " .. b.name)
+            if not Mv.goGround(b.pos + V3(0, 0, 9), 3) then break end
+            task.wait(0.6)
+            local r, err = G.req("Beacons", { Action = "Attune", Id = b.id })
+            if r and r.ok then n += 1; log("เปิดบีคอน " .. b.name, "ok") else log("เปิด " .. b.name .. " ไม่ได้: " .. tostring(r and r.message or err)) end
+        end
+    end
+    return n
+end
+---------------------------------------------------------------- เซิร์ฟเวอร์
+local H = {}
+local SELF = "https://raw.githubusercontent.com/Noblesse779/RobloxLoader/claude/laughing-dirac-lxunj4/Ascendia.lua"
+function H.queue()
+    local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    if q and Cfg.autorun and not H.queued then H.queued = true; pcall(q, 'task.wait(4) loadstring(game:HttpGet("' .. SELF .. '"))()') end
+end
+function H.hop()
+    H.queue(); Store.save()
+    local ok, body = pcall(function() return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100") end)
+    local list = {}
+    if ok then
+        local o2, t = pcall(function() return Sv.HttpService:JSONDecode(body) end)
+        for _, s in o2 and type(t) == "table" and type(t.data) == "table" and t.data or {} do
+            if s.id ~= game.JobId and (s.playing or 99) < (s.maxPlayers or 0) - 1 then table.insert(list, s.id) end
+        end
+    end
+    if #list == 0 then notify("ย้ายเซิร์ฟไม่ได้", "ไม่เจอเซิร์ฟว่าง ลองใหม่อีกครั้ง", "bad"); return false end
+    notify("กำลังย้ายเซิร์ฟ", "รอสักครู่")
+    local ok3, e = pcall(function() Sv.TeleportService:TeleportToPlaceInstance(game.PlaceId, list[math.random(#list)], LP) end)
+    if not ok3 then notify("ย้ายเซิร์ฟไม่ได้", trim(e), "bad") end
+    return ok3
+end
+function H.rejoin() H.queue(); Store.save(); pcall(function() Sv.TeleportService:Teleport(game.PlaceId, LP) end) end
+---------------------------------------------------------------- ตัวคุมงานหลัก (ทำทีละอย่าง ไม่แย่งตัวละครกัน)
+local MOVEKEYS = { farm = true, boss = true, quest = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, questTiers = true, questBoss = true }
+X.hook, X.ui = {}, {}
+function X.set(k, v)
+    Cfg[k] = v; Store.dirty = true
+    if MOVEKEYS[k] then X.epoch += 1; F.as = nil; Q.wait = 0 end
+    if X.hook[k] then task.spawn(X.hook[k], v) end
+    for _, f in X.ui[k] or {} do task.spawn(f, v) end
+end
+local Brain = {}
+function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
+function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray end
+function Brain.quiet() -- งานที่ไม่ต้องเดิน
+    if Cfg.bind and I.due("bind", 20) then T.bindNew() end
+    if Cfg.tree and I.due("tree", 4) then T.step() end
+    for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] and I.due(k, 2) then T.spin(k) end end
+    if Cfg.mail and I.due("mail", 180) then T.mail() end
+    if Cfg.equip and I.due("equip", 10) then I.equip() end
+end
+function Brain.step() -- true = ทำงานไปแล้ว
+    if Cfg.chest and Q.chest() then return true end
+    if Cfg.sell and I.due("sell", 10) then
+        local _, n = I.junk(Cfg.sellRar, Cfg.sellCat)
+        if n >= math.max(1, Cfg.sellAt) then
+            if I.sell() == 0 then I.next.sell = os.clock() + 120 end
+            return true
+        end
+    end
+    if Cfg.upgrade and I.due("up", 12) and U.upgrade() then return true end
+    if Cfg.dismantle and I.due("dis", 45) and U.dismantle() then return true end
+    if Cfg.craft and I.due("craft", 12) and U.craft() then return true end
+    if Cfg.arrows and I.due("arrow", 15) then
+        local _, ranged = F.reach()
+        local _, _, d = I.item(DV("", "Equipment", "Weapon"))
+        if ranged and d and d.Projectile and not d.Projectile.Magic and DV(0, "Inventory", "Consumables", "Arrow") < Cfg.arrowMin and marks() >= 300 then
+            if I.toStall() then local ok, m = I.buy("Arrow", 100); log(ok and "ซื้อลูกธนู 100 ดอก" or ("ซื้อลูกธนูไม่ได้: " .. tostring(m)), ok and "ok" or nil); if not ok then I.next.arrow = os.clock() + 120 end; I.closeMenu() end
+            return true
+        end
+    end
+    if Cfg.pray and I.due("pray", 20) and T.pray() then return true end
+    if Cfg.boss then local b = B.next(); if b then return B.run(b) end end
+    local chk = 0
+    local function valid() -- เจอบอสเกิดระหว่างตีมอน -> ไปบอสก่อน
+        if not Cfg.boss or os.clock() - chk < 1.5 then return true end
+        chk = os.clock(); return B.next() == nil
+    end
+    if Cfg.quest then
+        if Q.take() then return true end
+        local set, boss = Q.targets()
+        if boss then for _, b in W.bosses() do if b.t == boss and b.alive and not b.dungeon and (B.skip[b.key] or 0) < os.clock() then return B.run(b) end end end
+        if set then return F.hunt(set, valid) end
+    end
+    if Cfg.farm then
+        local set = F.mobSet()
+        if next(set) then return F.hunt(set, valid) end
+        say("ยังไม่ได้เลือกมอน (เลือกที่หน้า ฟาร์มมอน)"); return false
+    end
+    if Cfg.boss then
+        local soon
+        for _, b in W.bosses() do if B.wanted(b) and b.left and (not soon or b.left < soon.left) then soon = b end end
+        if Cfg.bossHop and (not soon or soon.left > Cfg.bossHopMin * 60) and I.due("hop", 45) then log("บอสหมดเซิร์ฟ ย้ายเซิร์ฟ"); H.hop(); return true end
+        say(soon and ("รอบอส " .. soon.name .. (soon.left > 0 and " เกิดใน " .. clock(soon.left) or " ถึงเวลาเกิดแล้ว")) or "รอบอสเกิด"); return false
+    end
+    say(Cfg.quest and "รอเควสรอบใหม่" or "ว่าง รอเงื่อนไข"); return false
+end
+function Brain.loop()
+    while X.alive do
+        task.wait(0.05)
+        local ok, e = xpcall(function()
+            local c = char()
+            if not c then
+                Mv.hold = nil
+                if F.nat then F.native(false, false) end
+                if Brain.any() then
+                    say("ตายแล้ว รอเกิดใหม่")
+                    local pg = LP:FindFirstChild("PlayerGui")
+                    if pg and pg:FindFirstChild("RevivePrompt") and I.due("revive", 6) then G.req("Revive", { Use = false }, 5) end -- กด "Respawn" ธรรมดา ไม่ใช้คริสตัล/Robux
+                end
+                task.wait(0.3); return
+            end
+            if gameBusy() then say("รอเข้าเกม / หน้าสร้างตัวละคร"); if F.nat then F.native(false, false) end; Mv.hold = nil; task.wait(0.4); return end
+            Brain.quiet()
+            if not Brain.any() then
+                if X.auto then X.auto = false; if F.nat then F.restore() end; if not Cfg.fly then Mv.release() end; if Mv.hold then X.auto = true end; say("ว่าง") elseif not X.manual then say("ว่าง") end
+                task.wait(0.15); return
+            end
+            if X.manual then return end
+            X.auto = true
+            if c:GetAttribute("Mounted") == true and Brain.fighting() and I.due("dismount", 3) then (function() local ev = RS:FindFirstChild("MountEvent"); if ev then ev:FireServer({ Action = "ToggleMount" }) end end)() end
+            if not Brain.step() then
+                if F.nat then F.native(false, false) end
+                Mv.release(); task.wait(0.35)
+            end
+        end, function(m) return tostring(m) .. "\n" .. debug.traceback() end)
+        if not ok then
+            X.err = e
+            if X.lastErr ~= trim(e:match("[^\n]*")) then X.lastErr = trim(e:match("[^\n]*")); log("ผิดพลาด: " .. X.lastErr, "bad"); warn("[AscendiaTH] " .. e) end
+            task.wait(0.8)
+        end
+    end
+end
+function X.manualJob(name, fn) -- งานที่สั่งจากปุ่ม (บินไปที่ต่างๆ)
+    X.epoch += 1; local my = X.epoch
+    X.manual = name
+    task.spawn(function()
+        task.wait(0.15)
+        local ok, e = pcall(fn)
+        if not ok then notify("ทำไม่สำเร็จ", trim(e), "bad"); log("ผิดพลาด: " .. trim(e), "bad") end
+        if X.epoch == my or not X.manual then Mv.release() end
+        if X.manual == name then X.manual = nil end
+        X.auto = true
+    end)
+end
+---------------------------------------------------------------- ผู้เล่น / ภาพ / ESP
+on(Sv.RunService.Heartbeat, function()
+    if Cfg.walk then local _, h = char(); if h and h.WalkSpeed < Cfg.walkSpeed then h.WalkSpeed = Cfg.walkSpeed end end
+end)
+on(Sv.UserInputService.JumpRequest, function()
+    if Cfg.infJump and not Mv.hold then local _, h = char(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end
+end)
+on(Sv.RunService.RenderStepped, function(dt)
+    if not Cfg.fly or X.manual or Brain.any() then return end
+    local _, h, r = char(); if not r then return end
+    local cf = workspace.CurrentCamera.CFrame
+    local base = Mv.hold and Mv.hold.Position or r.Position
+    local mv, dir = h.MoveDirection, Vector3.zero
+    if mv.Magnitude > 0.05 then
+        local f = cf.LookVector * V3(1, 0, 1); f = f.Magnitude > 0.05 and f.Unit or V3(0, 0, -1)
+        dir = cf.LookVector * mv:Dot(f) + cf.RightVector * mv:Dot(cf.RightVector)
+    end
+    if Sv.UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += V3(0, 1, 0) end
+    local p = base + dir * Cfg.flySpeed * math.min(dt, 0.1)
+    local look = cf.LookVector * V3(1, 0, 1)
+    Mv.hold = look.Magnitude > 0.05 and CFrame.lookAt(p, p + look) or CFrame.new(p)
+end)
+X.hook.fly = function(v) if not v and not Brain.any() then Mv.forceDrop = true; Mv.release(); Mv.forceDrop = nil end end
+on(LP.Idled, function()
+    if Cfg.antiAfk then pcall(function() Sv.VirtualUser:CaptureController(); Sv.VirtualUser:ClickButton2(Vector2.new()) end) end
+end)
+X.hook.no3d = function(v) pcall(function() Sv.RunService:Set3dRenderingEnabled(not v) end) end
+local Low = { off = {}, props = {} }
+function Low.one(d)
+    if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") then
+        if d.Enabled then d.Enabled = false; Low.off[d] = true end
+    end
+end
+X.hook.lowGfx = function(v)
+    if v and not Low.on then
+        Low.on = true
+        local L = Sv.Lighting
+        Low.props = { GlobalShadows = L.GlobalShadows, FogEnd = L.FogEnd }
+        L.GlobalShadows = false
+        for _, e in L:GetChildren() do if e:IsA("PostEffect") and e.Enabled then e.Enabled = false; Low.off[e] = true end end
+        local n = 0
+        for _, d in workspace:GetDescendants() do
+            if not (X.alive and Low.on) then break end
+            Low.one(d); n += 1; if n % 1500 == 0 then task.wait() end
+        end
+        if Low.on then Low.con = workspace.DescendantAdded:Connect(function(d) if Low.on then Low.one(d) end end); table.insert(X.conns, Low.con) end
+    elseif not v and Low.on then
+        Low.on = false
+        if Low.con then Low.con:Disconnect(); Low.con = nil end
+        for k, o in Low.props do Sv.Lighting[k] = o end
+        local n = 0
+        for d in Low.off do if d.Parent then d.Enabled = true end; n += 1; if n % 1500 == 0 then task.wait() end end
+        table.clear(Low.off)
+    end
+end
+on(Sv.GuiService.ErrorMessageChanged, function()
+    if Cfg.rejoin and X.alive then task.wait(5); if Cfg.rejoin and X.alive then H.rejoin() end end
+end)
+local E = { pool = {}, used = 0 }
+function E.mark(part, text, color)
+    E.used += 1; local b = E.pool[E.used]
+    if not b then
+        local g = Instance.new("BillboardGui"); g.Name = "AscMark"; g.AlwaysOnTop = true; g.Size = UDim2.fromOffset(180, 34); g.StudsOffset = V3(0, 4, 0); g.MaxDistance = 6000; g.ResetOnSpawn = false
+        local t = Instance.new("TextLabel"); t.BackgroundTransparency = 1; t.Size = UDim2.fromScale(1, 1); t.Font = Enum.Font.GothamBold; t.TextSize = 13; t.TextStrokeTransparency = 0.35; t.Parent = g
+        g.Parent = X.gui; b = { g = g, t = t }; E.pool[E.used] = b
+    end
+    if b.g.Adornee ~= part then b.g.Adornee = part end
+    if b.t.Text ~= text then b.t.Text = text end
+    b.t.TextColor3 = color; b.g.Enabled = true
+end
+function E.draw()
+    E.used = 0
+    local _, _, r = char()
+    if r and (Cfg.espBoss or Cfg.espMob or Cfg.espPlayer or Cfg.espChest) then
+        local me, list = r.Position, {}
+        local function add(part, name, extra, color) table.insert(list, { part, name, extra, color, (part.Position - me).Magnitude }) end
+        if Cfg.espBoss or Cfg.espMob then
+            for _, e in W.scan() do
+                local boss = W.isBoss(e.t)
+                if (boss and Cfg.espBoss) or (not boss and Cfg.espMob) then add(e.r, W.name(e.t) .. " Lv." .. e.lv, math.ceil(e.h.Health / math.max(1, e.h.MaxHealth) * 100) .. "% • ", boss and Color3.fromRGB(255, 200, 87) or Color3.fromRGB(255, 122, 138)) end
+            end
+        end
+        if Cfg.espPlayer then for _, p in Sv.Players:GetPlayers() do local h = p ~= LP and p.Character and p.Character:FindFirstChild("HumanoidRootPart"); if h then add(h, p.DisplayName, "", Color3.fromRGB(120, 210, 255)) end end end
+        if Cfg.espChest then local f = workspace:FindFirstChild("QuestChests"); for _, m in f and f:GetChildren() or {} do local h = m:FindFirstChildWhichIsA("BasePart", true); if h then add(h, "กล่องเควส", (m:GetAttribute("OwnerName") or "") .. " • ", Color3.fromRGB(150, 255, 170)) end end end
+        table.sort(list, function(a, b) return a[5] < b[5] end)
+        for i = 1, math.min(#list, 45) do local v = list[i]; E.mark(v[1], v[2] .. "\n" .. v[3] .. math.floor(v[5]) .. " ม.", v[4]) end
+    end
+    for i = E.used + 1, #E.pool do local b = E.pool[i]; if b.g.Enabled then b.g.Enabled = false; b.g.Adornee = nil end end
+end
+---------------------------------------------------------------- สถิติรอบนี้
+local St = { t0 = os.clock(), xp = 0, marks = 0, lv0 = level() }
+do
+    local function watch(obj, key)
+        if not (obj and obj:IsA("ValueBase")) then return end
+        local last = tonumber(obj.Value) or 0
+        on(obj.Changed, function() local v = tonumber(obj.Value) or 0; local d = v - last; last = v; if d > 0 then St[key] += d elseif key == "xp" then St.xp += v end end)
+    end
+    watch(D("Progression", "Experience"), "xp"); watch(D("Currencies", "Marks"), "marks")
+end
+function St.rate(n) local h = (os.clock() - St.t0) / 3600; return h > 0.003 and n / h or 0 end
+---------------------------------------------------------------- หน้าต่าง
+local Ui = { pages = {}, tabs = {}, cards = {}, scale = 1 }
+do
+    local C3 = Color3.fromRGB
+    local Th = { bg = C3(13, 16, 28), side = C3(17, 21, 36), card = C3(23, 28, 47), row = C3(31, 38, 62), line = C3(52, 62, 96), text = C3(236, 240, 252), dim = C3(150, 160, 190),
+        a = C3(94, 234, 212), b = C3(99, 140, 255), gold = C3(255, 205, 102), bad = C3(255, 110, 128), ok = C3(110, 231, 160), dark = C3(9, 12, 22) }
+    Ui.Th = Th
+    local B, M_, R = Enum.Font.GothamBold, Enum.Font.GothamMedium, Enum.Font.Gotham
+    local function mk(c, p, par) local o = Instance.new(c); for k, v in p do o[k] = v end; o.Parent = par; return o end
+    local function corner(o, r) mk("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o); return o end
+    local function stroke(o, c, t, a) return mk("UIStroke", { Color = c or Th.line, Thickness = t or 1, Transparency = a or 0.35, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o) end
+    local function grad(o, a, b, r) return mk("UIGradient", { Color = ColorSequence.new(a, b), Rotation = r or 0 }, o) end
+    local function box(par, x, y, w, h, c, r, a)
+        local f = mk("Frame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = c or Th.row, BackgroundTransparency = a or 0, BorderSizePixel = 0 }, par)
+        if r then corner(f, r) end
+        return f
+    end
+    local function txt(par, s, x, y, w, h, size, color, font, al)
+        return mk("TextLabel", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1, Text = s, TextSize = size or 13, TextColor3 = color or Th.text, Font = font or M_, TextXAlignment = al or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, par)
+    end
+    local function hit(par, x, y, w, h, fn)
+        local b = mk("TextButton", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1, BackgroundColor3 = Th.row, Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, par)
+        if fn then on(b.Activated, function() local ok, e = pcall(fn); if not ok then notify("ทำไม่สำเร็จ", trim(e), "bad"); log("ผิดพลาด: " .. trim(e), "bad") end end) end
+        return b
+    end
+    local function tw(o, t, g) if o.Parent then Sv.TweenService:Create(o, TweenInfo.new(t), g):Play() end end
+
+    local gui = mk("ScreenGui", { Name = "Panel" .. math.random(1000, 9999), ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, nil)
+    local okp = pcall(function() gui.Parent = (gethui and gethui()) or Sv.CoreGui end)
+    if not okp or not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+    X.gui = gui
+    local W_, H_, SIDE = 780, 520, 168
+    local win = mk("Frame", { Name = "Win", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W_, H_), BackgroundColor3 = Th.bg, BorderSizePixel = 0, Active = true }, gui)
+    corner(win, 16); grad(stroke(win, C3(255, 255, 255), 1.5, 0.25), Th.a, Th.b, 35)
+    local sc = mk("UIScale", { Scale = 1 }, win); Ui.win = win
+    local function fit() local v = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize; if v and v.X > 50 then sc.Scale = math.clamp(math.min(v.X * 0.96 / W_, v.Y * 0.92 / H_), 0.45, 1) end end
+    fit(); if workspace.CurrentCamera then on(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit) end
+
+    ---- แถบข้าง
+    local side = box(win, 0, 0, SIDE, H_, Th.side, 16); box(side, SIDE - 16, 0, 16, H_, Th.side)
+    box(side, SIDE - 1, 0, 1, H_, Th.line, nil, 0.4)
+    local logo = box(side, 16, 16, 36, 36, C3(255, 255, 255), 11); grad(logo, Th.a, Th.b, 45)
+    txt(logo, "A", 0, 0, 36, 36, 20, Th.dark, B, Enum.TextXAlignment.Center)
+    txt(side, "Ascendia", 60, 15, 104, 20, 15, Th.text, B); txt(side, "v" .. VERSION .. " • ชั้น " .. floorNo(), 60, 35, 104, 16, 11, Th.dim, R)
+    local mark = box(side, 10, 70, SIDE - 20, 34, Th.b, 9, 0.8); grad(mark, Th.a, Th.b, 0); box(mark, 0, 8, 3, 18, Th.a, 2)
+    ---- หัวหน้าต่าง
+    local head = mk("Frame", { Position = UDim2.fromOffset(SIDE, 0), Size = UDim2.fromOffset(W_ - SIDE, 56), BackgroundTransparency = 1, Active = true }, win)
+    local title = txt(head, "", 20, 9, 260, 22, 17, Th.text, B); local sub = txt(head, "", 20, 31, 330, 16, 11, Th.dim, R)
+    local pill = box(head, W_ - SIDE - 350, 15, 226, 26, Th.card, 13); stroke(pill); local dot = box(pill, 10, 9, 8, 8, Th.dim, 4); Ui.statusL = txt(pill, "ว่าง", 26, 0, 192, 26, 11, Th.text, M_)
+    local function topBtn(x, s, c, fn) local b = hit(head, x, 14, 28, 28, fn); b.BackgroundTransparency = 0; b.BackgroundColor3 = Th.card; corner(b, 8); stroke(b); b.Text = s; b.TextSize = 14; b.Font = B; b.TextColor3 = c; return b end
+    local body = mk("Frame", { Position = UDim2.fromOffset(SIDE, 56), Size = UDim2.fromOffset(W_ - SIDE, H_ - 56), BackgroundTransparency = 1, ClipsDescendants = true }, win)
+    box(head, 20, 55, W_ - SIDE - 40, 1, Th.line, nil, 0.5)
+
+    ---- ลากหน้าต่าง
+    local function draggable(handle, target)
+        local from, base, moved
+        on(handle.InputBegan, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from, base, moved = i.Position, target.Position, false end end)
+        on(Sv.UserInputService.InputChanged, function(i)
+            if from and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - from; if math.abs(d.X) + math.abs(d.Y) > 6 then moved = true end
+                target.Position = UDim2.new(base.X.Scale, base.X.Offset + d.X, base.Y.Scale, base.Y.Offset + d.Y)
+            end
+        end)
+        on(Sv.UserInputService.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from = nil end end)
+        return function() return moved end
+    end
+    draggable(head, win); draggable(side, win)
+
+    ---- หน้า / การ์ด 2 คอลัมน์ (วางพิกัดเอง ไม่พึ่งขนาดอัตโนมัติ)
+    local CW = 280
+    function Ui.page(id, icon, name, desc)
+        local n = #Ui.tabs
+        local pg = mk("ScrollingFrame", { Name = id, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = Th.a, CanvasSize = UDim2.fromOffset(0, 0), Visible = false, ScrollingDirection = Enum.ScrollingDirection.Y }, body)
+        local y = 70 + n * 39
+        local b = hit(side, 10, y, SIDE - 20, 34, function() Ui.open(id) end)
+        local ic = txt(b, icon, 12, 0, 22, 34, 14, Th.dim, B, Enum.TextXAlignment.Center); local lb = txt(b, name, 40, 0, 104, 34, 13, Th.dim, M_)
+        local P = { id = id, f = pg, cards = {}, y = y, name = name, desc = desc, ic = ic, lb = lb }
+        Ui.pages[id] = P; table.insert(Ui.tabs, P); return P
+    end
+    function Ui.open(id)
+        for _, P in Ui.tabs do local a = P.id == id; P.f.Visible = a; P.lb.TextColor3 = a and Th.text or Th.dim; P.ic.TextColor3 = a and Th.a or Th.dim; P.lb.Font = a and B or M_ end
+        local P = Ui.pages[id]; Ui.cur = id; title.Text = P.name; sub.Text = P.desc; tw(mark, 0.16, { Position = UDim2.fromOffset(10, P.y) }); if P.show then task.spawn(P.show) end
+    end
+    function Ui.layout(P)
+        local y = { 14, 14 }
+        for _, c in P.cards do
+            local col = c.wide and 1 or c.col; local top = c.wide and math.max(y[1], y[2]) or y[col]
+            c.f.Position = UDim2.fromOffset(20 + (col - 1) * (CW + 12), top); c.f.Size = UDim2.fromOffset(c.w, c.h + 10)
+            if c.wide then y[1] = top + c.h + 22; y[2] = y[1] else y[col] = top + c.h + 22 end
+        end
+        P.f.CanvasSize = UDim2.fromOffset(0, math.max(y[1], y[2]) + 4)
+    end
+    function Ui.card(P, col, name, wide)
+        local w = wide and CW * 2 + 12 or CW
+        local f = box(P.f, 20, 14, w, 40, Th.card, 12); stroke(f, Th.line, 1, 0.55)
+        local c = { P = P, col = col, wide = wide, w = w, f = f, h = 8, rows = {} }
+        if name then local g = box(f, 14, 14, 4, 14, C3(255, 255, 255), 2); grad(g, Th.a, Th.b, 90); txt(f, name, 26, 10, w - 40, 22, 13, Th.text, B); c.h = 38 end
+        table.insert(P.cards, c); return c
+    end
+    local function bind(k, f) X.ui[k] = X.ui[k] or {}; table.insert(X.ui[k], f); f(Cfg[k]) end
+    ---- ชิ้นควบคุม
+    function Ui.toggle(c, k, name, hint)
+        local h = hint and 44 or 34; local y = c.h; c.h += h + 6
+        local r = box(c.f, 10, y, c.w - 20, h, Th.row, 9); txt(r, name, 12, hint and 5 or 0, c.w - 88, hint and 18 or h, 12.5, Th.text, M_); if hint then txt(r, hint, 12, 23, c.w - 88, 15, 10.5, Th.dim, R) end
+        local tr = box(r, c.w - 66, h / 2 - 10, 36, 20, C3(255, 255, 255), 10); local g = grad(tr, Th.line, Th.line, 0); local kb = box(tr, 3, 3, 14, 14, C3(255, 255, 255), 7)
+        hit(r, 0, 0, c.w - 20, h, function() X.set(k, not Cfg[k]) end)
+        bind(k, function(v) g.Color = v and ColorSequence.new(Th.a, Th.b) or ColorSequence.new(Th.line, Th.line); tw(kb, 0.14, { Position = UDim2.fromOffset(v and 19 or 3, 3) }) end)
+    end
+    function Ui.slider(c, k, name, lo, hi, step, unit)
+        local y = c.h; c.h += 50; local w = c.w - 20
+        local r = box(c.f, 10, y, w, 44, Th.row, 9); txt(r, name, 12, 4, w - 90, 20, 12, Th.text, M_); local vl = txt(r, "", w - 92, 4, 80, 20, 12, Th.a, B, Enum.TextXAlignment.Right)
+        local tr = box(r, 12, 30, w - 24, 5, Th.line, 3); local fl = box(tr, 0, 0, 10, 5, C3(255, 255, 255), 3); grad(fl, Th.a, Th.b, 0); local kn = box(tr, 0, -4, 13, 13, C3(255, 255, 255), 7)
+        local b = hit(r, 0, 20, w, 24); local drag
+        local function put(px)
+            local a = math.clamp((px - tr.AbsolutePosition.X) / math.max(1, tr.AbsoluteSize.X), 0, 1); local v = math.clamp(math.floor((lo + (hi - lo) * a) / step + 0.5) * step, lo, hi)
+            if v ~= Cfg[k] then X.set(k, v) end
+        end
+        on(b.InputBegan, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = true; Ui.lock(true); put(i.Position.X) end end)
+        on(Sv.UserInputService.InputChanged, function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then put(i.Position.X) end end)
+        on(Sv.UserInputService.InputEnded, function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then drag = false; Ui.lock(false) end end)
+        bind(k, function(v) local a = math.clamp((v - lo) / (hi - lo), 0, 1); fl.Size = UDim2.fromOffset(math.max(5, a * (w - 24)), 5); kn.Position = UDim2.fromOffset(a * (w - 24) - 6, -4); vl.Text = comma(v) .. (unit or "") end)
+    end
+    function Ui.lock(v) local P = Ui.pages[Ui.cur]; if P then P.f.ScrollingEnabled = not v end end
+    function Ui.choice(c, k, name, list, labels) -- ปุ่มเลื่อนซ้ายขวา
+        local y = c.h; c.h += 40; local w = c.w - 20
+        local r = box(c.f, 10, y, w, 34, Th.row, 9); txt(r, name, 12, 0, 96, 34, 12, Th.text, M_)
+        local s = box(r, 108, 5, w - 114, 24, Th.card, 7); local v = txt(s, "", 22, 0, w - 158, 24, 11.5, Th.a, B, Enum.TextXAlignment.Center)
+        local function go(d) local i = table.find(list, Cfg[k]) or 1; X.set(k, list[(i - 1 + d) % #list + 1]) end
+        for _, q in { { "‹", 0, -1 }, { "›", w - 136, 1 } } do local b = hit(s, q[2], 0, 22, 24, function() go(q[3]) end); b.Text = q[1]; b.TextSize = 16; b.TextColor3 = Th.dim; b.Font = B end
+        bind(k, function(x) v.Text = labels and labels[x] or tostring(x) end)
+    end
+    function Ui.button(c, name, fn, kind, half)
+        local w = c.w - 20; local x = 10
+        if half then w = (c.w - 26) / 2; if half == 2 then x = 16 + w; c.h -= 40 end end
+        local y = c.h; c.h += 40
+        local b = hit(c.f, x, y, w, 34, fn); b.BackgroundTransparency = 0; corner(b, 9); b.Text = name; b.TextSize = 12.5; b.Font = B; b.TextColor3 = Th.text; b.TextTruncate = Enum.TextTruncate.AtEnd
+        if kind == "main" then b.BackgroundColor3 = Th.a; b.TextColor3 = Th.dark elseif kind == "bad" then b.BackgroundColor3 = C3(74, 32, 50); b.TextColor3 = Th.bad else b.BackgroundColor3 = Th.row; stroke(b, Th.line, 1, 0.3) end
+        return b
+    end
+    function Ui.note(c, s, lines, color) local n = lines or 1; local l = txt(c.f, s, 14, c.h, c.w - 28, 15 * n, 11, color or Th.dim, R); l.TextWrapped = true; l.TextYAlignment = Enum.TextYAlignment.Top; l.TextTruncate = Enum.TextTruncate.None; c.h += 15 * n + 7; return l end
+    function Ui.chips(c, k, getlist, cols) -- เลือกหลายอัน: getlist() -> { {id, ชื่อ, สี?} }
+        local holder = mk("Frame", { Position = UDim2.fromOffset(10, c.h), Size = UDim2.fromOffset(c.w - 20, 10), BackgroundTransparency = 1 }, c.f)
+        local base, all, last = c.h, {}, nil
+        local function paint() for _, q in all do local v = Cfg[k] == q.id or type(Cfg[k]) == "table" and Cfg[k][q.id] == true; q.b.BackgroundColor3 = v and C3(38, 74, 92) or Th.row; q.b.TextColor3 = v and Th.a or (q.color or Th.dim); q.s.Color = v and Th.a or Th.line; q.s.Transparency = v and 0.2 or 0.5 end end
+        local function build()
+            local list = getlist(); local sig = ""; for _, v in list do sig ..= v[1] .. "|" .. v[2] .. ";" end
+            if sig ~= last then
+                last = sig; for _, q in all do q.b:Destroy() end; table.clear(all)
+                local n = cols or 2; local w = (c.w - 20 - (n - 1) * 6) / n
+                for i, v in list do
+                    local b = hit(holder, (i - 1) % n * (w + 6), (i - 1) // n * 34, w, 28, function() if type(Cfg[k]) == "string" then X.set(k, Cfg[k] ~= v[1] and v[1] or ""); return end; local t = table.clone(Cfg[k]); t[v[1]] = not t[v[1]] or nil; X.set(k, t) end)
+                    b.BackgroundTransparency = 0; corner(b, 8); b.Text = v[2]; b.TextSize = 11.5; b.Font = M_; b.TextTruncate = Enum.TextTruncate.AtEnd
+                    table.insert(all, { id = v[1], b = b, s = stroke(b), color = v[3] })
+                end
+                c.h = base + math.ceil(#list / n) * 34 + 2; holder.Size = UDim2.fromOffset(c.w - 20, math.max(10, c.h - base)); Ui.layout(c.P)
+            end
+            paint()
+        end
+        bind(k, build); return build
+    end
+    function Ui.lines(c, n) -- ตารางข้อความ n แถว
+        local t = {}
+        for i = 1, n do local r = box(c.f, 10, c.h, c.w - 20, 28, Th.row, 7); t[i] = { r = r, d = box(r, 10, 11, 6, 6, Th.dim, 3), a = txt(r, "", 24, 0, c.w - 170, 28, 12, Th.text, M_), b = txt(r, "", c.w - 142, 0, 112, 28, 11.5, Th.dim, M_, Enum.TextXAlignment.Right) }; c.h += 32 end
+        return t
+    end
+    function Ui.input(c, hint)
+        local r = box(c.f, 10, c.h, c.w - 20, 34, Th.dark, 9); stroke(r); c.h += 40
+        return mk("TextBox", { Position = UDim2.fromOffset(12, 0), Size = UDim2.fromOffset(c.w - 44, 34), BackgroundTransparency = 1, Text = "", PlaceholderText = hint, PlaceholderColor3 = Th.dim, TextColor3 = Th.text, TextSize = 12.5, Font = M_, ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left }, r)
+    end
+    ---- แจ้งเตือน
+    local toasts = {}
+    notify = function(t, s, kind)
+        if not X.alive then return end
+        local c = kind == "gold" and Th.gold or kind == "bad" and Th.bad or Th.a
+        local f = mk("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(270, 54), BackgroundColor3 = Th.card, BorderSizePixel = 0 }, gui)
+        corner(f, 11); stroke(f, c, 1, 0.45); box(f, 10, 12, 4, 30, c, 2); txt(f, t, 24, 7, 236, 20, 13, Th.text, B); txt(f, s or "", 24, 28, 236, 18, 11, Th.dim, R)
+        table.insert(toasts, 1, f); if #toasts > 4 then table.remove(toasts):Destroy() end
+        for i, q in toasts do tw(q, 0.18, { Position = UDim2.new(1, -16, 1, -16 - (i - 1) * 62) }) end
+        task.delay(4.5, function() local i = table.find(toasts, f); if i then table.remove(toasts, i) end; f:Destroy() end)
+    end
+    ---- ปุ่มกลม + HUD
+    local orb = mk("TextButton", { Name = "Orb", Position = UDim2.new(0, 14, 0.42, 0), Size = UDim2.fromOffset(46, 46), BackgroundColor3 = C3(255, 255, 255), Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, gui)
+    corner(orb, 23); grad(orb, Th.a, Th.b, 45); txt(orb, "A", 0, 0, 46, 46, 22, Th.dark, B, Enum.TextXAlignment.Center)
+    local moved = draggable(orb, orb)
+    local hud = mk("Frame", { Name = "Hud", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(390, 30), BackgroundColor3 = Th.bg, BackgroundTransparency = 0.12, BorderSizePixel = 0, Visible = false }, gui)
+    corner(hud, 15); stroke(hud, Th.a, 1, 0.55); local hudT = txt(hud, "", 14, 0, 362, 30, 12, Th.text, M_, Enum.TextXAlignment.Center)
+    function Ui.show(v) win.Visible = v; hud.Visible = not v and Brain.any() end
+    on(orb.Activated, function() if not moved() then Ui.show(not win.Visible) end end)
+    on(Sv.UserInputService.InputBegan, function(i, busy) if not busy and i.KeyCode == Enum.KeyCode.RightShift then Ui.show(not win.Visible) end end)
+    topBtn(W_ - SIDE - 80, "–", Th.dim, function() Ui.show(false) end)
+    local armed = 0
+    topBtn(W_ - SIDE - 46, "X", Th.bad, function() if os.clock() < armed then X.destroy() else armed = os.clock() + 3; notify("ปิดสคริปต์?", "กด X อีกครั้งใน 3 วิ เพื่อปิดทั้งหมด", "bad") end end)
+    box(topBtn(W_ - SIDE - 114, "", Th.gold, function() X.stopAll(); notify("หยุดทุกอย่างแล้ว", "ปิดงานออโต้ทั้งหมด") end), 9, 9, 10, 10, Th.gold, 2)
+    function Ui.tick()
+        local busy = Brain.any() or X.manual ~= nil
+        Ui.statusL.Text = X.status; dot.BackgroundColor3 = X.err and os.clock() < (X.errAt or 0) and Th.bad or busy and Th.ok or Th.dim
+        if not win.Visible then hud.Visible = busy; hudT.Text = X.status .. "  •  Lv." .. level() .. "  •  ฆ่า " .. F.kills .. "  •  " .. comma(St.marks) .. " Marks" end
+        local P = win.Visible and Ui.pages[Ui.cur]; if P and P.tick then P.tick() end
+    end
+end
+---------------------------------------------------------------- เนื้อหาแต่ละหน้า
+local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop" }
+function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
+do
+    local Th, C3 = Ui.Th, Color3.fromRGB
+    local RC = { Common = C3(190, 198, 215), Uncommon = C3(120, 220, 140), Rare = C3(110, 170, 255), Epic = C3(200, 130, 255), Legendary = C3(255, 190, 90) }
+    ---- หน้าหลัก
+    local P = Ui.page("home", "🏠", "หน้าหลัก", "ภาพรวมและสถิติรอบนี้")
+    do
+        local top = Ui.card(P, 1, nil, true)
+        local tiles, w = {}, (top.w - 20 - 24) / 4
+        for i, v in { { "เลเวล", Th.a }, { "Marks", Th.gold }, { "มอนที่ล้ม", Th.ok }, { "บอสที่ล้ม", Th.bad } } do
+            local f = Instance.new("Frame"); f.Position = UDim2.fromOffset(10 + (i - 1) * (w + 8), 10); f.Size = UDim2.fromOffset(w, 66); f.BackgroundColor3 = Th.row; f.BorderSizePixel = 0; f.Parent = top.f
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 10); c.Parent = f
+            local function t(y, h, size, color, font) local l = Instance.new("TextLabel"); l.BackgroundTransparency = 1; l.Position = UDim2.fromOffset(12, y); l.Size = UDim2.fromOffset(w - 18, h); l.TextSize = size; l.TextColor3 = color; l.Font = font; l.TextXAlignment = Enum.TextXAlignment.Left; l.TextTruncate = Enum.TextTruncate.AtEnd; l.Text = ""; l.Parent = f; return l end
+            t(7, 15, 11, Th.dim, Enum.Font.Gotham).Text = v[1]
+            tiles[i] = { t(21, 24, 18, v[2], Enum.Font.GothamBold), t(46, 14, 10.5, Th.dim, Enum.Font.Gotham) }
+        end
+        top.h = 76
+        local a = Ui.card(P, 1, "เริ่มเร็ว")
+        Ui.note(a, "เปิดชุดแนะนำ: ฟาร์มตามเลเวล + บอส + เควส + กล่อง + เก็บของ + ใส่ของดีสุด + หลบสกิล + พักเลือด", 2)
+        Ui.button(a, "เปิดชุดแนะนำ", function()
+            for _, k in { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "antiAfk", "autoLevel", "m1" } do if not Cfg[k] then X.set(k, true) end end
+            notify("เปิดชุดแนะนำแล้ว", "ปรับเพิ่มได้ในแต่ละหน้า", "gold")
+        end, "main")
+        Ui.button(a, "หยุดทุกอย่าง", function() X.stopAll(); notify("หยุดทุกอย่างแล้ว", "ปิดงานออโต้ทั้งหมด") end, "bad")
+        local b = Ui.card(P, 1, "เควสที่ถืออยู่"); local ql = Ui.lines(b, 3)
+        local c = Ui.card(P, 2, "บันทึกล่าสุด"); local ll = {}
+        for i = 1, 9 do ll[i] = Ui.note(c, "", 1); ll[i].TextWrapped = false; ll[i].TextTruncate = Enum.TextTruncate.AtEnd end
+        P.tick = function()
+            local lv, xp = level(), DV(0, "Progression", "Experience"); local need = 0
+            local PR = G.mod("Data.Progression"); if PR and PR.GetRequiredExperience then local ok, n = G.call(PR.GetRequiredExperience, lv); if ok then need = n end end
+            tiles[1][1].Text = tostring(lv); tiles[1][2].Text = need > 0 and ("EXP %d%% • +%s/ชม."):format(math.min(100, xp / need * 100), comma(St.rate(St.xp))) or "+" .. comma(St.xp)
+            tiles[2][1].Text = comma(marks()); tiles[2][2].Text = "+" .. comma(St.marks) .. " • " .. comma(St.rate(St.marks)) .. "/ชม."
+            tiles[3][1].Text = comma(F.kills); tiles[3][2].Text = "รันมาแล้ว " .. clock(os.clock() - St.t0)
+            tiles[4][1].Text = comma(F.bossKills); local up = 0; for _, q in W.bosses() do if q.alive then up += 1 end end; tiles[4][2].Text = "ตอนนี้เกิดอยู่ " .. up .. " ตัว"
+            local i = 0
+            for _, q in Q.active() do if i < 3 then i += 1; local o = q.def.Objective; ql[i].a.Text = q.def.Name; ql[i].b.Text = type(o) == "table" and o.Count and (math.floor(q.got) .. "/" .. o.Count) or ""; ql[i].d.BackgroundColor3 = Th.a end end
+            for n = i + 1, 3 do ql[n].a.Text = "ว่าง"; ql[n].b.Text = ""; ql[n].d.BackgroundColor3 = Th.line end
+            if P.lv ~= X.logVer then P.lv = X.logVer; for n = 1, 9 do local v = X.log[n]; ll[n].Text = v and (v[1] .. "  " .. v[2]) or (n == 1 and "ยังไม่มีอะไรเกิดขึ้น" or ""); ll[n].TextColor3 = v and (v[3] == "gold" and Th.gold or v[3] == "bad" and Th.bad or v[3] == "ok" and Th.ok) or Th.dim end end
+        end
+    end
+    ---- ฟาร์มมอน
+    P = Ui.page("farm", "⚔️", "ฟาร์มมอน", "ตีมอน เก็บของ หลบสกิล")
+    do
+        local a = Ui.card(P, 1, "ฟาร์ม")
+        Ui.toggle(a, "farm", "ออโต้ฟาร์มมอน", "บินไปหาแล้วตีจนตาย วนไปเรื่อยๆ")
+        Ui.toggle(a, "autoLevel", "เลือกมอนตามเลเวลให้เอง", "ตัวเลเวลสูงสุดที่ตีไหว")
+        Ui.slider(a, "levelGap", "ตีมอนสูงกว่าเราได้", 0, 20, 1, " เลเวล")
+        Ui.toggle(a, "swimmers", "ตีมอนในน้ำด้วย")
+        local b = Ui.card(P, 1, "การโจมตี")
+        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
+        Ui.choice(b, "pos", "จุดยืน", { "ลอยเหนือหัว", "ด้านหลัง", "วนรอบตัว" }); Ui.slider(b, "height", "ความสูงเหนือหัว", 2, 6.5, 0.5, " ม."); Ui.slider(b, "dist", "ระยะห่างจากตัว", 1, 6, 0.5, " ม.")
+        local c = Ui.card(P, 2, "เอาตัวรอด / เก็บของ")
+        Ui.toggle(c, "dodge", "หลบสกิลอัตโนมัติ", "เห็นวงแดงแล้วออกนอกวงทันที"); Ui.toggle(c, "retreat", "เลือดน้อยลอยขึ้นไปพัก"); Ui.slider(c, "hpLow", "พักเมื่อเลือดต่ำกว่า", 10, 80, 5, "%"); Ui.slider(c, "hpBack", "กลับไปตีเมื่อเลือดถึง", 40, 100, 5, "%")
+        Ui.toggle(c, "loot", "เก็บของที่ดรอป")
+        local d = Ui.card(P, 2, "เลือกมอนเอง")
+        Ui.note(d, "ใช้ตอนปิด \"เลือกมอนตามเลเวล\"", 1)
+        local build = Ui.chips(d, "mobs", function() local t = {}; for _, m in W.types() do table.insert(t, { m, "Lv." .. W.lv(m) .. " " .. W.name(m) }) end; return t end, 2)
+        P.show = build
+    end
+    ---- บอส
+    P = Ui.page("boss", "👑", "บอส", "เวลาเกิดบอสและออโต้ล่าบอส")
+    do
+        local a = Ui.card(P, 1, "ล่าบอส")
+        Ui.toggle(a, "boss", "ออโต้ล่าบอส", "เกิดเมื่อไหร่ไปตีทันที"); Ui.slider(a, "bossGap", "ตีบอสสูงกว่าเราได้", 0, 60, 1, " เลเวล"); Ui.choice(a, "bossOrder", "ลำดับ", { "เลเวลสูงก่อน", "เลเวลต่ำก่อน", "ใกล้ก่อน" })
+        Ui.toggle(a, "bossHop", "บอสหมดแล้วย้ายเซิร์ฟ"); Ui.slider(a, "bossHopMin", "ย้ายเมื่อต้องรอเกิน", 1, 30, 1, " นาที")
+        local b = Ui.card(P, 1, "เลือกเฉพาะตัว"); Ui.note(b, "ไม่เลือกเลย = ตีทุกตัวที่เลเวลถึง", 1)
+        local build = Ui.chips(b, "bosses", function() local t = {}; for _, m in W.bosses() do table.insert(t, { m.key, "Lv." .. m.lv .. " " .. m.name }) end; return t end, 2)
+        local c = Ui.card(P, 2, "เวลาเกิด"); local ln = Ui.lines(c, 12)
+        P.show = build
+        P.tick = function()
+            local l = W.bosses()
+            for i = 1, 12 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = q.alive and "เกิดอยู่" or q.left and clock(q.left) or "ยังไม่เกิด"; ln[i].b.TextColor3 = q.alive and Th.ok or Th.dim; ln[i].d.BackgroundColor3 = q.alive and Th.ok or Th.line end end
+        end
+    end
+    ---- เควส
+    P = Ui.page("quest", "📜", "เควส", "รับเควส ทำเควส เปิดกล่องให้เอง")
+    do
+        local a = Ui.card(P, 1, "ออโต้เควส")
+        Ui.toggle(a, "quest", "ออโต้เควสกระดาน", "รับครบ 3 อัน แล้วไปตีมอนตามเควส"); Ui.toggle(a, "questBoss", "รวมเควสล่าบอส"); Ui.toggle(a, "chest", "เปิดกล่องเควสของเรา")
+        local b = Ui.card(P, 1, "ระดับเควสที่รับ"); Ui.chips(b, "questTiers", function() return { { "F", "F" }, { "C", "C" }, { "B", "B" }, { "A", "A" }, { "S", "S" } } end, 5)
+        local c = Ui.card(P, 2, "เควสที่รับได้ตอนนี้"); local ln = Ui.lines(c, 8); local nt = Ui.note(c, "", 1)
+        P.tick = function()
+            if os.clock() < (P.at or 0) then return end; P.at = os.clock() + 2
+            local l, seen = {}, {}; for _, q in Q.offers() do if not seen[q.id] then seen[q.id] = true; table.insert(l, q) end end; for i = 1, 8 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = "ระดับ " .. q.tier; ln[i].d.BackgroundColor3 = Th.gold end end
+            local QD = G.mod("Data.Quests"); local ok, s; if QD and QD.SecondsLeft then ok, s = G.call(QD.SecondsLeft, now()) end
+            nt.Text = (#l == 0 and "ไม่มีเควสที่ตรงเงื่อนไข • " or "") .. (ok and tonumber(s) and "เปลี่ยนรอบใน " .. clock(s) or "")
+        end
+    end
+    ---- ของ
+    P = Ui.page("items", "🎒", "ไอเทม", "ใส่ของดีสุด ขายของ รับจดหมาย")
+    do
+        local rl = function() local t = {}; for _, r in { "Common", "Uncommon", "Rare", "Epic" } do table.insert(t, { r, r, RC[r] }) end; return t end
+        local a = Ui.card(P, 1, "สวมใส่")
+        Ui.toggle(a, "equip", "ใส่ของดีที่สุดให้เอง", "อาวุธ เกราะ เครื่องประดับ 2 ช่อง"); Ui.toggle(a, "equipClass", "ใช้อาวุธแบบเดิมเท่านั้น", "ไม่สลับสายอาวุธ")
+        Ui.button(a, "ใส่ของดีสุดตอนนี้", function() local n = I.equip(); notify("ใส่ของแล้ว", n > 0 and ("เปลี่ยน " .. n .. " ชิ้น") or "ใส่ดีที่สุดอยู่แล้ว") end)
+        local b = Ui.card(P, 1, "อื่นๆ"); Ui.toggle(b, "mail", "รับจดหมายอัตโนมัติ"); Ui.toggle(b, "arrows", "ซื้อลูกธนูเมื่อใกล้หมด", "เฉพาะตอนถือธนู ครั้งละ 100 ดอก"); Ui.slider(b, "arrowMin", "ซื้อเมื่อเหลือน้อยกว่า", 10, 300, 10, " ดอก")
+        local c = Ui.card(P, 2, "ขายของ")
+        Ui.toggle(c, "sell", "ขายของอัตโนมัติ", "บินไปขายที่ร้านแล้วกลับมาทำต่อ"); Ui.slider(c, "sellAt", "ขายเมื่อมีของครบ", 1, 100, 1, " ชิ้น"); Ui.toggle(c, "keepHigh", "เก็บของที่เลเวลเรายังไม่ถึง")
+        Ui.note(c, "ระดับที่ขาย", 1); Ui.chips(c, "sellRar", rl, 2)
+        local d = Ui.card(P, 2, "ชนิดที่ขาย"); Ui.chips(d, "sellCat", function() return { { "Weapons", "อาวุธ" }, { "Armors", "เกราะ" }, { "Accessories", "ประดับ" } } end, 3)
+        local nt = Ui.note(d, "", 2)
+        Ui.button(d, "ขายตอนนี้", function() local _, n = I.junk(Cfg.sellRar, Cfg.sellCat); if n == 0 then notify("ไม่มีของให้ขาย", "ตามระดับที่เลือกไว้") return end; X.manualJob("sell", function() local k, why = I.sell(); notify(k > 0 and "ขายแล้ว" or "ขายไม่ได้", k > 0 and (k .. " ชิ้น") or why or "ดูบันทึกหน้าหลัก", k > 0 and "gold" or "bad") end) end, "main")
+        P.tick = function() local l, n = I.junk(Cfg.sellRar, Cfg.sellCat); local m = 0; for _, g in l do m += #g.keys * g.price end; nt.Text = ("ขายได้ %d ชิ้น ประมาณ %s Marks\nไม่ขายของที่ใส่ ล็อก กดหัวใจ หรือตีบวก"):format(n, comma(m)) end
+    end
+    ---- ตีบวก
+    P = Ui.page("forge", "🔨", "ตีบวก / คราฟ", "งานที่โรงตีเหล็ก")
+    do
+        local a = Ui.card(P, 1, "ตีบวกอาวุธที่ถือ"); local info = Ui.note(a, "", 3, Th.text)
+        Ui.toggle(a, "upgrade", "ตีบวกอัตโนมัติ", "ใช้คริสตัล 1 ชิ้นต่อครั้ง ติดหรือไม่ก็เสีย"); Ui.slider(a, "upTo", "ตีจนถึง +", 1, 20, 1); Ui.slider(a, "reserve", "เหลือ Marks ไว้อย่างน้อย", 0, 20000, 250)
+        local b = Ui.card(P, 1, "ย่อยอาวุธเป็นคริสตัล"); Ui.toggle(b, "dismantle", "ย่อยอัตโนมัติ", "ครั้งละ 500 Marks")
+        Ui.chips(b, "disRar", function() local t = {}; for _, r in { "Common", "Uncommon", "Rare", "Epic" } do table.insert(t, { r, r, RC[r] }) end; return t end, 2)
+        local c = Ui.card(P, 2, "คราฟของ"); local need = Ui.note(c, "", 5, Th.text)
+        Ui.toggle(c, "craft", "คราฟเมื่อของครบ", "ของที่ร้านมีขายจะไปซื้อให้เอง"); Ui.note(c, "เลือกสูตร (เฉพาะที่เลเวลใกล้เรา)", 1)
+        P.show = Ui.chips(c, "craftId", function()
+            local t, l = U.recipes(), {}; table.sort(t, function(a, b) if a.lv == b.lv then return a.id < b.id end return a.lv > b.lv end)
+            for _, r in t do if (r.lv <= level() + 5 or r.id == Cfg.craftId) and #l < 30 then table.insert(l, { r.id, "Lv." .. r.lv .. " " .. r.name, RC[r.rar] }) end end
+            return l
+        end, 2)
+        P.tick = function()
+            local w, why = U.weapon(), nil; local _, y = U.canUp(); why = y
+            info.Text = w and ("%s +%d (%s)\nโอกาสติด %d%% • ค่าตี %s Marks • คริสตัล %d\n%s"):format(w.name, w.lv, w.rar, w.chance * 100 + 0.5, w.fee < 1e9 and comma(w.fee) or "-", w.crystal and DV(0, "Inventory", "Materials", w.crystal) or 0, why and "ยังตีไม่ได้: " .. why or "พร้อมตี") or "ยังไม่ได้ถืออาวุธ"
+            local R = G.mod("Data.Recipes"); local r = R and R.List and R.List[Cfg.craftId]
+            if r then local t = { "ค่าคราฟ " .. comma(r.Marks or 0) .. " Marks" }; for i, m in r.Materials do if i <= 4 then table.insert(t, ("%s %d/%d"):format(m[1], DV(0, "Inventory", "Materials", m[1]), m[2])) end end; need.Text = table.concat(t, "\n") else need.Text = "ยังไม่ได้เลือกสูตร\nกดเลือกจากรายการด้านล่าง" end
+        end
+    end
+    ---- สกิล / สุ่ม
+    P = Ui.page("skill", "✨", "สกิล / สุ่ม", "ปลดสกิล ใส่ปุ่ม สุ่มเผ่า")
+    do
+        local a = Ui.card(P, 1, "สกิลทรี")
+        Ui.toggle(a, "tree", "ปลดสกิลทรีอัตโนมัติ", "ใช้แต้มที่มี ปลดสกิลโจมตีก่อน"); Ui.chips(a, "treePick", function() return { { "Weapon", "อาวุธ" }, { "Race", "เผ่า" }, { "Blessing", "พร" }, { "Movement", "เคลื่อนที่" }, { "Ki", "Ki" } } end, 3)
+        Ui.toggle(a, "bind", "ใส่ปุ่มให้สกิลใหม่เอง", "สกิลต้องมีปุ่มก่อน ถึงจะใช้อัตโนมัติได้")
+        local b = Ui.card(P, 1, "สกิลที่ไม่ให้ใช้เอง"); Ui.note(b, "กดชื่อสกิลที่อยากห้าม", 1); local build = Ui.chips(b, "skillsOff", function() local t = {}; for _, s in T.owned() do table.insert(t, { s.id, s.name }) end; return t end, 2)
+        P.show = build
+        local c = Ui.card(P, 2, "สุ่ม (ใช้เฉพาะสิทธิ์ฟรีที่มี)"); local nt = Ui.note(c, "", 3, Th.text)
+        local rr = { "Rare", "Epic", "Legendary", "Divine", "Mythic" }
+        Ui.toggle(c, "spinRace", "สุ่มเผ่า"); Ui.choice(c, "spinRaceMin", "หยุดเมื่อได้", rr); Ui.toggle(c, "spinLineage", "สุ่มตระกูล"); Ui.choice(c, "spinLineageMin", "หยุดเมื่อได้", rr); Ui.toggle(c, "spinBlessing", "สุ่มพร"); Ui.choice(c, "spinBlessingMin", "หยุดเมื่อได้", rr)
+        Ui.note(c, "ของเดิมจะถูกแทนที่ทุกครั้งที่สุ่ม\nไม่ใช้ Robux และไม่ใช้ Crowns", 2, Th.gold)
+        P.tick = function() local t = {}; for _, k in { "spinRace", "spinLineage", "spinBlessing" } do local s = SPIN[k]; local r, n = T.rarity(s, DV("", s.cur)); table.insert(t, ("%s: %s%s • เหลือ %d ครั้ง"):format(s.th, n ~= "" and tostring(n) or "ไม่มี", r and " (" .. r .. ")" or "", T.rolls(s))) end; nt.Text = table.concat(t, "\n") end
+    end
+    ---- เดินทาง
+    P = Ui.page("travel", "🧭", "เดินทาง", "บินไปจุดต่างๆ และเปิดบีคอน")
+    do
+        local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "บินลื่นๆ", "วาร์ปทันที" }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "บินช้าๆ ปลอดภัยกว่า วาร์ปไกลๆ เสี่ยงโดนเกมจับ", 1, Th.gold)
+        local b = Ui.card(P, 1, "บีคอน / สวดมนต์")
+        Ui.button(b, "ไปเปิดบีคอนทุกจุดในชั้นนี้", function() X.manualJob("attune", function() local n = T.attune(); notify("เปิดบีคอนเสร็จ", "เปิดใหม่ " .. n .. " จุด", "gold") end) end, "main")
+        Ui.toggle(b, "pray", "สวดมนต์เมื่อครบเวลา", "ชั้น 1 ทุก 12 ชม. ได้กล่อง"); Ui.button(b, "หยุดเดินทาง", function() X.epoch += 1; X.manual = nil; task.wait(0.2); if not Brain.any() then Mv.release() end end, "bad")
+        local c = Ui.card(P, 2, "ไปที่")
+        local function fly(n, p) X.manualJob("go", function() say("กำลังไป " .. n); if Mv.goGround(p, 2) then notify("ถึงแล้ว", n) end end) end
+        local list = PLACES[floorNo()] or {}
+        for i, v in list do Ui.button(c, v[1], function() fly(v[1], v[2]) end, nil, (i - 1) % 2 + 1) end
+        Ui.button(c, "ร้านพ่อค้าใกล้สุด", function() local p = W.stall(); if p then fly("ร้านพ่อค้า", p + Vector3.new(0, 0, 5)) else notify("ไม่เจอร้าน", "ต้องเข้าใกล้เมืองก่อน", "bad") end end)
+        P.show = function() -- บีคอนจริงในแมพ
+            if P.done then return end
+            local known = {}; for _, v in list do known[v[1]] = true end
+            local bs = {}; for _, q in W.beacons() do if not known[q.name] then table.insert(bs, q) end end
+            if #bs == 0 then return end; P.done = true
+            for i, q in bs do Ui.button(c, q.name, function() fly(q.name, q.pos + Vector3.new(0, 0, 9)) end, nil, (i - 1) % 2 + 1) end; Ui.layout(P)
+        end
+    end
+    ---- ผู้เล่น
+    P = Ui.page("me", "👤", "ผู้เล่น / ESP", "เดินเร็ว บิน มองทะลุ")
+    do
+        local a = Ui.card(P, 1, "ตัวละคร"); Ui.toggle(a, "walk", "เดินเร็ว"); Ui.slider(a, "walkSpeed", "ความเร็วเดิน", 20, 120, 2); Ui.toggle(a, "infJump", "กระโดดไม่จำกัด"); Ui.toggle(a, "noclip", "เดินทะลุกำแพง")
+        Ui.toggle(a, "fly", "บิน", "เดินปกติเพื่อบินตามกล้อง Space = ขึ้น"); Ui.slider(a, "flySpeed", "ความเร็วบินเอง", 20, 250, 10)
+        local b = Ui.card(P, 2, "มองทะลุ (ESP)"); Ui.toggle(b, "espBoss", "บอส"); Ui.toggle(b, "espMob", "มอน"); Ui.toggle(b, "espPlayer", "ผู้เล่น"); Ui.toggle(b, "espChest", "กล่องเควส")
+        local c = Ui.card(P, 2, "ลดแลค"); Ui.toggle(c, "lowGfx", "ลดภาพ / ปิดเอฟเฟกต์"); Ui.toggle(c, "no3d", "ปิดภาพ 3D", "ประหยัดเครื่องตอนเปิดทิ้งไว้")
+    end
+    ---- ตั้งค่า
+    P = Ui.page("set", "⚙️", "ตั้งค่า", "โค้ด เซิร์ฟเวอร์ และการบันทึก")
+    do
+        local a = Ui.card(P, 1, "โค้ดของเกม"); Ui.button(a, "กรอกโค้ดทั้งหมด", function() task.spawn(T.redeemAll) end, "main"); local tb = Ui.input(a, "พิมพ์โค้ดเอง...")
+        Ui.button(a, "ใช้โค้ดนี้", function() local s = trim(tb.Text):match("^%s*(.-)%s*$"); if s == "" then return end; local ok, m = T.redeem(s); notify(ok and "ใช้โค้ดได้" or "ใช้โค้ดไม่ได้", tostring(m or s), ok and "gold" or "bad"); if ok then tb.Text = "" end end)
+        local b = Ui.card(P, 1, "ระบบ"); Ui.toggle(b, "antiAfk", "กันหลุดตอนไม่ขยับ"); Ui.toggle(b, "rejoin", "หลุดแล้วเข้าใหม่เอง"); Ui.toggle(b, "autorun", "รันสคริปต์ต่อหลังย้ายเซิร์ฟ")
+        local c = Ui.card(P, 2, "เซิร์ฟเวอร์"); Ui.button(c, "ย้ายเซิร์ฟ", function() task.spawn(H.hop) end, nil, 1); Ui.button(c, "เข้าเซิร์ฟใหม่", H.rejoin, nil, 2)
+        local d = Ui.card(P, 2, "การตั้งค่า"); Ui.note(d, "บันทึกให้เองทุกครั้งที่กดเปลี่ยน", 1); Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
+        Ui.button(d, "ปิดสคริปต์", function() X.destroy() end, "bad")
+        local e = Ui.card(P, 2, "วิธีใช้"); Ui.note(e, "• RightShift หรือปุ่มกลม A = ซ่อน/โชว์\n• สี่เหลี่ยมทองบนหัว = หยุดทุกอย่างทันที\n• เกมนี้มีระบบจับผิดของตัวเอง แนะนำลองไอดีรองก่อน และอย่าตั้งบินเร็วเกินไป", 5)
+    end
+    for _, p in Ui.tabs do Ui.layout(p) end
+    Ui.open("home")
+end
+---------------------------------------------------------------- ปิดสคริปต์ / เริ่มทำงาน
+function X.destroy()
+    if not X.alive then return end
+    X.alive = false; X.epoch += 1
+    pcall(Store.save)
+    pcall(F.restore)
+    local had = Mv.hold; Mv.hold = nil
+    for p in Mv.parts do if p.Parent then p.CanCollide = true end end
+    if had then local _, _, r = char(); if r then local g = Mv.ground(r.Position, 400); if g then r.CFrame = CFrame.new(g + V3(0, 3.5, 0)) end end end
+    Cfg.lowGfx = false; pcall(X.hook.lowGfx, false); pcall(X.hook.no3d, false)
+    for _, c in X.conns do pcall(function() c:Disconnect() end) end
+    if X.gui then X.gui:Destroy() end
+    if env.__AscendiaTH == X then env.__AscendiaTH = nil end
+end
+X.cfg, X.Q, X.F, X.B, X.I, X.U, X.T, X.W, X.Mv, X.G, X.Ui, X.Brain, X.E, X.H = Cfg, Q, F, B, I, U, T, W, Mv, G, Ui, Brain, E, H
+task.spawn(Brain.loop)
+task.spawn(function() while X.alive do pcall(E.draw); task.wait(0.2) end end)
+task.spawn(function() while X.alive do local ok, e = pcall(Ui.tick); if not ok and X.uiErr ~= e then X.uiErr = e; warn("[AscendiaTH] UI " .. tostring(e)) end; task.wait(0.3) end end)
+task.spawn(function() while X.alive do task.wait(2); if X.alive and Store.dirty then Store.save() end end end)
+for _, k in { "lowGfx", "no3d" } do if Cfg[k] then task.spawn(X.hook[k], true) end end
+notify("พร้อมใช้งาน", "Ascendia v" .. VERSION .. " • กด RightShift ซ่อน/โชว์", "gold")
