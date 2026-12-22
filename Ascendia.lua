@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.3"
+local VERSION = "1.4"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -24,7 +24,7 @@ local function V3(x, y, z) return Vector3.new(x, y, z) end
 local Cfg = {
     -- ฟาร์ม
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
-    m1 = true, skills = false, skillsOff = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
+    m1 = true, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
     boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, weak = {},
     -- เควส
@@ -337,15 +337,14 @@ function F.native(m1, sk)
     if LP:GetAttribute("AutoM1") ~= m1 then LP:SetAttribute("AutoM1", m1) end
     if LP:GetAttribute("AutoSkills") ~= sk then LP:SetAttribute("AutoSkills", sk) end
     if sk then
-        local off = {}
-        for id, v in Cfg.skillsOff do if v then table.insert(off, id) end end
-        table.sort(off); local s = table.concat(off, ",")
-        if LP:GetAttribute("AutoSkillsOff") ~= s then LP:SetAttribute("AutoSkillsOff", s) end
+        local off, on = X.T.autoLists()
+        if LP:GetAttribute("AutoSkillsOff") ~= off then LP:SetAttribute("AutoSkillsOff", off) end
+        if LP:GetAttribute("AutoSkillsOn") ~= on then LP:SetAttribute("AutoSkillsOn", on) end
     end
     F.nat = m1 or sk
 end
 function F.restore() -- คืนสวิตช์ตามที่ตั้งในเกม
-    for _, k in { "AutoM1", "AutoSkills", "AutoSkillsOff", "AttackWarnings" } do
+    for _, k in { "AutoM1", "AutoSkills", "AutoSkillsOff", "AutoSkillsOn", "AttackWarnings" } do
         local v = DV(nil, "Settings", k)
         if v ~= nil and LP:GetAttribute(k) ~= v then LP:SetAttribute(k, v) end
     end
@@ -1153,6 +1152,54 @@ function T.owned()
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
 end
+-- แยกชนิดสกิล: บัฟตัวเอง / ฟื้นเลือด / ที่เหลือคือสกิลโจมตี
+local BUFF = {}
+for id in ("TheDay ScorchingBody TheOne Godspeed GodlikeSpeed HeavenlyRestriction DemonMark StarPlatinum DemonBack KarmaAwakening Sharingan SlayerMark Limitless SpineImplant UltraInstinct MonarchDomain ShadowExchange WarCry VenomEdge LightningManipulation"):gmatch("%S+") do BUFF[id] = "buff" end
+for id in ("KiHeal HealingLight SaintsGrace SpiritCall"):gmatch("%S+") do BUFF[id] = "heal" end
+local NOAUTO = { Invisible = true, Parry = true, MountConjuration = true, KiLock = true, KiSense = true, ShadowStep = true, FeatherStep = true }
+function T.kind(id, d)
+    if BUFF[id] then return BUFF[id] end
+    if id == "ImpureAlliance" then return "other" end -- ดูดเลือดเพื่อน
+    if d.Toggle and not (d.Damage or d.DamageMultiplier) then return "buff" end -- สกิลใหม่ที่ยังไม่รู้จัก
+    return "attack"
+end
+function T.startsOff(id) -- สกิลที่เกมไม่ใช้อัตโนมัติให้ ถ้าไม่สั่งเปิดเอง (เช่น The Day)
+    local A = G.mod("Controllers.AutoFarm"); if not (A and A.StartsOff) then return false end
+    local ok, v = G.call(A.StartsOff, id); return ok and v == true
+end
+function T.uses(s) -- โหมดตอนนี้ให้ใช้สกิลนี้ไหม
+    local k = T.kind(s.id, s.d)
+    if Cfg.skillMode == "เลือกเอง" then return Cfg.skillPick[s.id] == true end
+    if Cfg.skillMode == "เฉพาะบัฟ" then return k == "buff" or k == "heal" end
+    return Cfg.skillsOff[s.id] ~= true and (k == "buff" or not T.startsOff(s.id))
+end
+function T.autoLists() -- รายชื่อ ห้ามใช้ / สั่งใช้ ส่งให้ระบบ Auto Skills ของเกม
+    if T.lists and os.clock() - T.listAt < 2 then return T.lists[1], T.lists[2] end
+    local off, on = {}, {}
+    for _, s in T.owned() do
+        local use = T.uses(s)
+        if T.startsOff(s.id) then if use then table.insert(on, s.id) end elseif not use then table.insert(off, s.id) end
+    end
+    table.sort(off); table.sort(on)
+    T.lists, T.listAt = { table.concat(off, ","), table.concat(on, ",") }, os.clock()
+    return T.lists[1], T.lists[2]
+end
+function T.picks() -- รายชื่อสำหรับหน้าเลือกสกิล: บัฟขึ้นก่อน พร้อมปุ่มที่ตั้งไว้
+    local S, SD = G.mod("Controllers.Skills"), G.mod("Data.Skills"); local out = {}
+    local rank = { buff = 1, heal = 2, attack = 3, other = 4 }
+    for _, s in T.owned() do
+        if not (s.d.Held or s.d.ClientOnly or NOAUTO[s.id]) and (s.d.Tree ~= "Movement" or s.id == "SpineImplant" or s.id == "UltraInstinct") then -- เกมใช้อัตโนมัติได้เท่านั้น
+            local _, key = G.call(S.GetBind, s.id); local o, lb = false, nil
+            if type(key) == "string" and SD.KeyLabel then o, lb = G.call(SD.KeyLabel, key) end
+            table.insert(out, { id = s.id, name = (o and lb and lb ~= "" and "[" .. lb .. "] " or "") .. s.name, k = T.kind(s.id, s.d), use = T.uses(s) })
+        end
+    end
+    table.sort(out, function(a, b) if a.k ~= b.k then return rank[a.k] < rank[b.k] end return a.name < b.name end)
+    return out
+end
+function T.syncPick() -- ให้ปุ่มที่สว่าง = สกิลที่จะใช้จริงในโหมดนี้
+    if Cfg.skillMode ~= "เลือกเอง" then local t = {}; for _, s in T.picks() do if s.use then t[s.id] = true end end; Cfg.skillPick = t end
+end
 function T.bindNew() -- สกิลที่ยังไม่มีปุ่ม -> ใส่ปุ่มว่างให้ (Auto Skills ของเกมใช้เฉพาะสกิลที่อยู่บนแถบ)
     local S, SD = G.mod("Controllers.Skills"), G.mod("Data.Skills"); if not (S and SD) then return 0 end
     local used, n = {}, 0
@@ -1914,7 +1961,16 @@ do
         local a = Ui.card(P, 1, "สกิลทรี")
         Ui.toggle(a, "tree", "ปลดสกิลทรีอัตโนมัติ", "ใช้แต้มที่มี ปลดสกิลโจมตีก่อน"); Ui.chips(a, "treePick", function() return { { "Weapon", "อาวุธ" }, { "Race", "เผ่า" }, { "Blessing", "พร" }, { "Movement", "เคลื่อนที่" }, { "Ki", "Ki" } } end, 3)
         Ui.toggle(a, "bind", "ใส่ปุ่มให้สกิลใหม่เอง", "สกิลต้องมีปุ่มก่อน ถึงจะใช้อัตโนมัติได้")
-        local b = Ui.card(P, 1, "สกิลที่ไม่ให้ใช้เอง"); Ui.note(b, "กดชื่อสกิลที่อยากห้าม", 1); local build = Ui.chips(b, "skillsOff", function() local t = {}; for _, s in T.owned() do table.insert(t, { s.id, s.name }) end; return t end, 2)
+        local b = Ui.card(P, 1, "เลือกสกิลที่ใช้อัตโนมัติ")
+        Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ"); Ui.choice(b, "skillMode", "ใช้แบบไหน", { "เฉพาะบัฟ", "ทั้งหมด", "เลือกเอง" })
+        Ui.note(b, "กดชื่อสกิลด้านล่างเพื่อเปิด/ปิดทีละอัน\nปุ่มที่สว่าง = จะใช้", 2)
+        local function group(title, want)
+            return Ui.chips(Ui.card(P, 1, title), "skillPick", function() T.syncPick(); local t = {}; for _, s in T.picks() do if want == (s.k == "buff" or s.k == "heal") then table.insert(t, { s.id, s.name }) end end; return t end, 2)
+        end
+        local g1, g2 = group("บัฟ / ฟื้นเลือด", true), group("สกิลโจมตี / อื่นๆ", false)
+        local function build() g1(); g2() end
+        X.hook.skillMode = function() T.lists = nil; build() end
+        X.hook.skillPick = function() T.lists = nil; if Cfg.skillMode ~= "เลือกเอง" then X.set("skillMode", "เลือกเอง") end end
         P.show = build
         local c = Ui.card(P, 2, "สุ่ม (ใช้เฉพาะสิทธิ์ฟรีที่มี)"); local nt = Ui.note(c, "", 3, Th.text)
         local rr = { "Rare", "Epic", "Legendary", "Divine", "Mythic" }
