@@ -1,24 +1,57 @@
--- อ่านทั้งระบบของเซิฟ (ฝั่งที่เครื่องเราเห็นได้) แล้วเซฟเป็นไฟล์ไว้ส่งให้ดู
--- ได้: รีโมททั้งหมด, ค่าในตัวผู้เล่น (ของ/เงิน/สถานะ), ปุ่ม E (ProximityPrompt) ในแมพ,
---      โครงสร้างแมพ, โค้ดสคริปต์ฝั่งเครื่องเรา (decompile) ทั้งหมด
--- ไฟล์อยู่ที่โฟลเดอร์ workspace ของตัวรัน: GameDump/<PlaceId>/
---   00_index.txt      = สรุป (ส่งอันนี้ก่อน)
---   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม รายชื่อไอเทม โมเดล ค่า Value และ attribute)
---   02_gui.txt        = หน้าเมนูทั้งหมด: ชื่อปุ่ม ข้อความบนจอ ช่องพิมพ์ รูป (ของเราตอนนี้ + StarterGui)
---   03_map.txt        = แมพแบบละเอียด (ลึกกว่าในไฟล์สรุป + ค่าในโมเดล)
---   04_data.txt       = ค่าข้างในโมดูลข้อมูล (รายชื่อตัว เรทกาชา ราคา ด่าน รางวัล) อ่านง่ายเป็นตาราง (ใหญ่เกิน 2MB แบ่งเป็น 04_data_2.txt, _3 ...)
---   05_handlers.txt   = รีโมทไหน สคริปต์ไหนรับ (เซิร์ฟส่งมาแล้วโค้ดตัวไหนทำงาน)
+-- GameDump v4 • ดัมป์ทุกอย่างของเกมที่เครื่องเราเห็นได้ (อ่านอย่างเดียว ไม่ส่งคำสั่งอะไรไปเซิร์ฟเวอร์)
+-- วิธีใช้: รัน -> เลือกแบบในหน้าต่าง -> กด "เริ่มดัมป์" -> เสร็จแล้วส่งโฟลเดอร์เดียวที่ขึ้นในหน้าต่าง
+--   ทั้งเกม              = ทุกไฟล์ด้านล่าง + เทียบกับครั้งก่อนว่าเกมอัปเดตอะไร
+--   เฉพาะ Summon/Battle  = เฉพาะระบบสุ่ม / ระบบสู้ (เร็วกว่า ไฟล์เล็ก)
+--   จับ Remote อย่างเดียว = ดูคำสั่งที่เกมส่ง-รับตอนเรากดปุ่ม
+-- v4: หน้าต่างใหม่ • แบ่งงานทีละเฟรม เกมไม่ค้าง • ทุกไฟล์อยู่โฟลเดอร์เดียว • เสร็จแล้วปิดหน้าต่างเอง
+--
+-- ไฟล์อยู่ในโฟลเดอร์ workspace ของตัวรัน: GameDump/<PlaceId>_<วันเวลา>/
+--   00_index.txt      = สรุป + รายชื่อ Remote / สคริปต์
+--   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม ไอเทม โมเดล ค่า Value และ attribute)
+--   02_gui.txt        = หน้าเมนูทั้งหมด: ชื่อปุ่ม ข้อความบนจอ ช่องพิมพ์ รูป
+--   03_map.txt        = แมพแบบละเอียด
+--   04_data.txt       = ค่าข้างในโมดูล (รายชื่อตัว เรทกาชา ราคา ด่าน รางวัล) ใหญ่เกิน 2MB แบ่งเป็น _2, _3 ...
+--   05_handlers.txt   = Remote ไหน สคริปต์ไหนรับ
 --   06_tags.txt       = แท็ก CollectionService + ของที่ติดแท็ก
---   07_players.txt    = ผู้เล่นทุกคนในเซิร์ฟ (leaderstats / attribute ที่เกมเปิดให้เห็น)
---   08_assets.txt     = ไอดีเสียง / ท่าทาง (Animation) / รูป ที่ใช้ในเกม
---   09_script_gui.txt = หน้าต่างของสคริปต์ที่เรารันอยู่ (ปุ่ม แท็บ ข้อความ) จาก PlayerGui / gethui / CoreGui
---   10_intercepted.txt = สคริปต์ที่ถูกดักจับผ่าน loadstring / HttpGet (Interceptor)
---   scripts_N.txt     = โค้ด แบ่งไฟล์ละ ~1MB
--- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด (เดินไปใกล้ๆ ก่อนกด)
+--   07_players.txt    = ผู้เล่นในเซิร์ฟ (เฉพาะที่เกมเปิดให้ทุกคนเห็น)
+--   08_assets.txt     = ไอดีเสียง / ท่าทาง / รูป ที่ใช้ในเกม
+--   09_script_gui.txt = หน้าต่างของสคริปต์ที่เรารันอยู่
+--   11_remote_calls.txt = โค้ดบรรทัดไหนส่ง Remote ไหน
+--   12_remote_trace.txt = คำสั่งที่ส่งไป / เซิร์ฟตอบกลับ / เซิร์ฟส่งมา ระหว่างที่จับ
+--   13_changes.txt    = เทียบกับดัมป์ครั้งก่อน: อะไรเพิ่ม เปลี่ยน หาย
+--   scripts_N.txt     = โค้ดสคริปต์ฝั่งเครื่องเรา (decompile) ไฟล์ละ ~1MB
+-- แคชโค้ดที่ถอดแล้ว + ข้อมูลไว้เทียบครั้งหน้า: GameDump/<PlaceId>/ (ไม่ต้องส่ง)
+-- ที่ดัมป์ไม่ได้: โค้ดฝั่งเซิร์ฟเวอร์ (Roblox ไม่ส่งมา), แมพส่วนที่ยังไม่โหลด
+--
+-- ตั้งค่าก่อนรันได้ (ไม่ตั้ง = ค่าเริ่มต้นด้านล่าง) เช่น
+--   getgenv().DumpConfig = { mode = "sb", autoStart = true, recordSeconds = 120 }
+
+local VERSION = "v4.0"
 
 local CONFIG = {
+    mode = "full",         -- แบบที่เลือกไว้ตอนเปิด: "full" ทั้งเกม / "sb" เฉพาะ Summon+Battle / "remote" จับ Remote อย่างเดียว
+    autoStart = false,     -- true = เริ่มเลย ไม่ต้องกดปุ่ม
+    autoClose = 20,        -- เสร็จแล้วปิดหน้าต่างเองในกี่วินาที (0 = ไม่ปิดเอง)
+    frameBudget = 0.01,    -- ใช้เวลาได้กี่วินาทีต่อเฟรม (น้อย = เกมลื่นกว่า แต่ดัมป์ช้าลง)
+    keywords = {           -- คำค้นของแบบ Summon/Battle (ไม่ใส่คำสั้นที่ไปตรงคำอื่นมั่ว เช่น roll=Scroll, hit=White)
+        "summon", "banner", "gacha", "pity", "odds", "featured", "egg", "hatch",
+        "battle", "combat", "fight", "damage", "attack", "skill", "ability", "wave", "enemy", "boss",
+    },
+    resume = true,         -- ใช้โค้ดที่ถอดไว้แล้วจากครั้งก่อน (สคริปต์ที่ไม่เปลี่ยน ไม่ต้องถอดใหม่)
+    recordRemotes = true,
+    recordSeconds = 45,    -- จับ Remote กี่วินาทีหลังดัมป์เสร็จ (0 = ไม่จับ) เลือกในหน้าต่างได้
+    maxRemoteRecords = 2500,
+    maxPerRemote = 40,     -- เก็บรายละเอียดต่อ Remote สูงสุดกี่ครั้ง (เกินนั้นนับจำนวนอย่างเดียว กัน Remote ที่ยิงรัวๆ กินที่หมด)
+    maxRemoteBytes = 2000000,
+    maxRemoteArguments = 24,
+    argumentDepth = 4,
+    argumentStringLimit = 1000,
+    argumentTableLimit = 40,
+    intercept = false,     -- บันทึกตัวอย่าง source/HTTP ที่เกิดหลังติดตั้งเท่านั้น
+    decompileTimeout = 10,
+    moduleTimeout = 3,
     chunkSize = 1000000,   -- ขนาดต่อไฟล์โค้ด
-    skipRoblox = true,     -- ข้ามสคริปต์มาตรฐานของ Roblox (กล้อง/ควบคุม/แชท) ไฟล์จะเล็กลงมาก
+    skipRoblox = true,     -- ข้ามของมาตรฐานของ Roblox (กล้อง/ควบคุม/แชท/CoreGui) ไฟล์จะเล็กลงมาก
     workspaceDepth = 3,    -- ความลึกของต้นไม้แมพในไฟล์สรุป
     storageDepth = 10,     -- ความลึกของ 01_storage.txt
     mapDepth = 7,          -- ความลึกของ 03_map.txt
@@ -28,7 +61,7 @@ local CONFIG = {
     streamMap = true,      -- ขอให้เกมโหลดแมพรอบๆ ก่อนดัมป์ (เฉพาะเกมที่โหลดแมพทีละส่วน)
     streamRadius = 2048,   -- โหลดรอบตัวไกลกี่ studs
     streamStep = 512,      -- ระยะห่างแต่ละจุดที่ขอโหลด
-    streamMaxPoints = 60,  -- ขอโหลดสูงสุดกี่จุด (จุดละ ~0.5-2 วิ)
+    streamMaxPoints = 60,  -- ขอโหลดสูงสุดกี่จุด
     dataDepth = 7,         -- ความลึกของตารางใน 04_data.txt
     dataOnlyLoaded = true, -- อ่านเฉพาะโมดูลที่เกมโหลดไว้แล้ว (ไม่รันโมดูลใหม่ ปลอดภัยกว่า)
     dataChunk = 2000000,   -- 04_data ใหญ่เกินนี้ (ไบต์) แบ่งเป็น 04_data_2.txt, _3 ... (เปิดใน Notepad ไม่ค้าง)
@@ -38,865 +71,1916 @@ local CONFIG = {
 
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
+local shared = type(getgenv) == "function" and getgenv() or _G
+if type(shared.DumpConfig) == "table" then
+    for k, v in pairs(shared.DumpConfig) do
+        if CONFIG[k] ~= nil and type(CONFIG[k]) == type(v) then CONFIG[k] = v end
+    end
+end
+if CONFIG.mode ~= "sb" and CONFIG.mode ~= "remote" then CONFIG.mode = "full" end
+-- รันซ้ำ = ปิดหน้าต่างเก่าให้หมดก่อน (ไม่ซ้อนกัน)
+if type(shared.__GameDumpV4) == "table" and type(shared.__GameDumpV4.close) == "function" then
+    pcall(shared.__GameDumpV4.close)
+end
 
 -- ==========================================
 -- Interceptor: ดักจับ loadstring / HttpGet
 -- ==========================================
-local intercepted = {}
-local MAX_INTERCEPT = 200
-
-local function addIntercept(kind, name, content)
-    if #intercepted >= MAX_INTERCEPT then return end
-    content = tostring(content or "")
-    if #content > 2000 then content = string.sub(content, 1, 2000) .. "\n... (ตัดไว้ 2000 ตัวอักษร)" end
-    table.insert(intercepted, {
-        time = os.date("%H:%M:%S"),
-        kind = kind,
-        name = name or "unknown",
-        content = content
-    })
-    -- Save debounce (ไม่ให้เขียนไฟล์ถี่เกินไป)
-    task.spawn(function()
-        if os.clock() - (getgenv().__lastInterceptSave or 0) < 3 then return end
-        getgenv().__lastInterceptSave = os.clock()
-        task.wait(3)
-        if typeof(writefile) == "function" then
-            local root = "GameDump/" .. game.PlaceId
-            pcall(function()
-                if typeof(makefolder) == "function" then
-                    if not (typeof(isfolder) == "function" and isfolder("GameDump")) then makefolder("GameDump") end
-                    if not (typeof(isfolder) == "function" and isfolder(root)) then makefolder(root) end
-                end
-                local lines = {"==== ดักจับ loadstring / HttpGet (" .. #intercepted .. " รายการ)", ""}
-                for i, item in ipairs(intercepted) do
-                    table.insert(lines, string.format("[%s] [%s] %s", item.time, item.kind, item.name))
-                    table.insert(lines, item.content)
-                    table.insert(lines, "")
-                end
-                writefile(root .. "/10_intercepted.txt", table.concat(lines, "\n"))
-            end)
-        end
-    end)
+-- Reuse one hook set across reruns: never hook a previously hooked closure again.
+local hookKey = "__GameDumpCaptureV2"
+local capture = shared[hookKey]
+if type(capture) ~= "table" then
+    capture = { records = {}, hooks = {}, statuses = {}, pending = false }
+    shared[hookKey] = capture
 end
-
+capture.enabled = CONFIG.intercept
+local placeId = tostring(game.PlaceId)
+if capture.placeId ~= placeId then
+    capture.records = {}
+    capture.placeId = placeId
+end
+local intercepted = capture.records
+local MAX_INTERCEPT = 200
+local function ensureFolder(folder)
+    if type(isfolder) == "function" and isfolder(folder) then return end
+    if type(makefolder) ~= "function" then return end
+    local ok, err = pcall(makefolder, folder)
+    if not ok and not (type(isfolder) == "function" and isfolder(folder)) then
+        error("Cannot create folder " .. folder .. ": " .. tostring(err))
+    end
+end
 local function saveIntercepted()
-    if #intercepted == 0 then return end
-    local root = "GameDump/" .. game.PlaceId
-    pcall(function()
-        if typeof(makefolder) == "function" then
-            if not (typeof(isfolder) == "function" and isfolder("GameDump")) then makefolder("GameDump") end
-            if not (typeof(isfolder) == "function" and isfolder(root)) then makefolder(root) end
+    if type(writefile) ~= "function" then return false, "writefile unavailable" end
+    local ok, err = pcall(function()
+        ensureFolder("GameDump")
+        local root = "GameDump/" .. tostring(game.PlaceId)
+        ensureFolder(root)
+        local lines = {"==== Intercepted source previews (up to 2000 bytes each)",
+            "Only calls after this script was installed are visible.", ""}
+        for name, status in pairs(capture.statuses) do
+            lines[#lines+1] = name .. ": " .. tostring(status)
         end
-        local lines = {"==== ดักจับ loadstring / HttpGet (" .. #intercepted .. " รายการ)", ""}
-        for i, item in ipairs(intercepted) do
-            table.insert(lines, string.format("[%s] [%s] %s", item.time, item.kind, item.name))
-            table.insert(lines, item.content)
-            table.insert(lines, "")
+        for _, item in ipairs(capture.records) do
+            lines[#lines+1] = string.format("[%s] [%s] %s", item.time, item.kind, item.name)
+            lines[#lines+1] = item.content
+            lines[#lines+1] = ""
         end
         writefile(root .. "/10_intercepted.txt", table.concat(lines, "\n"))
     end)
+    return ok, err
 end
-
-local function setupHooks()
-    -- Hook loadstring
-    local oldLoadstring = loadstring
-    if oldLoadstring then
-        local success = pcall(function()
-            hookfunction(loadstring, function(source, chunkname)
-                addIntercept("loadstring", chunkname, source)
-                return oldLoadstring(source, chunkname)
-            end)
-        end)
-        if not success then
-            pcall(function()
-                replaceclosure(loadstring, function(source, chunkname)
-                    addIntercept("loadstring", chunkname, source)
-                    return oldLoadstring(source, chunkname)
-                end)
-            end)
-        end
-    end
-    
-    -- Hook load
-    local oldLoad = load
-    if oldLoad then
-        pcall(function()
-            hookfunction(load, function(script, chunkname, ...)
-                addIntercept("load", chunkname, script)
-                return oldLoad(script, chunkname, ...)
-            end)
-        end)
-    end
-    
-    -- Hook game.HttpGet
-    local oldHttpGet = game.HttpGet
-    if oldHttpGet then
-        local success = pcall(function()
-            hookfunction(game.HttpGet, function(self, url, ...)
-                local result = oldHttpGet(self, url, ...)
-                addIntercept("HttpGet", url, result)
-                return result
-            end)
-        end)
-        if not success then
-            pcall(function()
-                replaceclosure(game.HttpGet, function(self, url, ...)
-                    local result = oldHttpGet(self, url, ...)
-                    addIntercept("HttpGet", url, result)
-                    return result
-                end)
-            end)
-        end
-    end
-    
-    -- Hook game.HttpGetAsync
-    if game.HttpGetAsync then
-        local oldHttpGetAsync = game.HttpGetAsync
-        pcall(function()
-            hookfunction(game.HttpGetAsync, function(self, url, ...)
-                local result = oldHttpGetAsync(self, url, ...)
-                addIntercept("HttpGetAsync", url, result)
-                return result
-            end)
-        end)
-    end
-    print("[Interceptor] ติดตั้ง Hook สำเร็จ")
+capture.save = saveIntercepted
+capture.add = function(kind, name, content)
+    if not capture.enabled or #capture.records >= MAX_INTERCEPT then return end
+    -- A load(reader) callback is not executed by the observer.
+    if type(content) ~= "string" then content = "<" .. type(content) .. ">" end
+    if #content > 2000 then content = content:sub(1, 2000) .. "\n... (preview truncated)" end
+    capture.records[#capture.records+1] = {
+        time = os.date("%H:%M:%S"), kind = kind,
+        name = tostring(name or "unknown"), content = content,
+    }
+    if capture.pending then return end
+    capture.pending = true
+    task.delay(3, function()
+        capture.pending = false
+        local ok, err = capture.save()
+        if not ok then warn("[Dump] Capture save failed: " .. tostring(err)) end
+    end)
 end
-
-setupHooks()
+local function installHook(name, target, isHttp)
+    if capture.hooks[name] then return end
+    if type(target) ~= "function" then capture.statuses[name] = "unavailable"; return end
+    local installer = type(hookfunction) == "function" and hookfunction
+        or type(replaceclosure) == "function" and replaceclosure
+    if not installer then capture.statuses[name] = "hook API unavailable"; return end
+    local original
+    local wrapper = function(...)
+        if not original then error("Hook API did not provide an original callable: " .. name) end
+        if isHttp then
+            local args = table.pack(...)
+            local result = table.pack(original(...))
+            pcall(capture.add, name, args[2], result[1])
+            return table.unpack(result, 1, result.n)
+        end
+        local args = table.pack(...)
+        pcall(capture.add, name, args[2], args[1])
+        return original(...)
+    end
+    local ok, previous = pcall(installer, target, wrapper)
+    if ok and type(previous) == "function" then
+        original = previous -- MUST use the original returned by the hook API.
+        capture.hooks[name] = {target = target, original = original}
+        capture.statuses[name] = "installed"
+    elseif ok then
+        -- Do not silently report success for an unsupported hook API.
+        if type(restorefunction) == "function" then pcall(restorefunction, target) end
+        capture.statuses[name] = "unsupported hook API: no original returned"
+        warn("[Dump] " .. name .. ": no original callable; hook may require a runner restart")
+    else
+        capture.statuses[name] = "failed: " .. tostring(previous)
+    end
+end
+if CONFIG.intercept then
+    installHook("loadstring", loadstring, false)
+    installHook("load", load, false)
+    for _, name in ipairs({"HttpGet", "HttpGetAsync"}) do
+        local ok, fn = pcall(function() return game[name] end)
+        installHook(name, ok and fn or nil, true)
+    end
+end
 
 -- ==========================================
 
+
+---------------------------------------------------------------- แกนกลาง: งาน + แบ่งเวลาต่อเฟรม
+local Http = game:GetService("HttpService")
+local BASE = "GameDump/" .. placeId              -- แคช + ข้อมูลไว้เทียบครั้งหน้า
+local ROOT                                       -- โฟลเดอร์ผลลัพธ์ของรอบนี้
+local STOP = "__GAMEDUMP_STOP"
+local JOB = { files = 0, bytes = 0, stage = "เริ่ม" }
+local UI = { conns = {} }
+
+-- หัวใจของการไม่ค้าง: ทุกลูปเรียก breathe() ใช้เวลาครบโควตาต่อเฟรมเมื่อไหร่ คืนเฟรมให้เกมทันที
+local sliceAt = os.clock()
+local function breathe()
+    if os.clock() - sliceAt < CONFIG.frameBudget then return end
+    task.wait()
+    sliceAt = os.clock()
+    if JOB.stop then error(STOP, 0) end
+end
+local function pause(sec) -- รอแบบหยุดได้
+    task.wait(sec)
+    sliceAt = os.clock()
+    if JOB.stop then error(STOP, 0) end
+end
+
+local getFullName = game.GetFullName -- เรียกแบบฟังก์ชัน ไม่ผ่าน __namecall (ใช้ในตัวจับ Remote ได้โดยไม่ทำชื่อคำสั่งของเกมเพี้ยน)
+local function path(inst)
+    local ok, name = pcall(getFullName, inst)
+    return ok and name or tostring(inst)
+end
+-- ตัดข้อความยาวโดยไม่ตัดกลางตัวอักษร (ไทย/ญี่ปุ่น = หลายไบต์)
+local function cut(s, limit)
+    if #s <= limit then return s, false end
+    while limit > 0 do
+        local nextByte = string.byte(s, limit + 1)
+        if nextByte < 0x80 or nextByte > 0xBF then break end
+        limit = limit - 1
+    end
+    return string.sub(s, 1, limit), true
+end
+-- ข้อความที่ไม่ใช่ UTF-8 (บางเกมเก็บข้อมูลดิบไว้ใน attribute เช่น Size_Curve ของเอฟเฟกต์) -> แปลงเป็นรหัส
+-- v3 เจอค่าแบบนี้แล้วเก็บข้อมูลไว้เทียบไม่ได้เลย (JSON ไม่รับ) 13_changes เลยขึ้น "ครั้งแรก" ตลอดในเกมนั้น
+local function clean(s)
+    if utf8.len(s) then return s end
+    return (string.gsub(s, "[\128-\255]", function(c) return string.format("\\%d", string.byte(c)) end))
+end
+local function log(text) print("[Dump] " .. text) end
 local function notify(text)
-    print("[Dump] " .. text)
+    log(text)
     pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Dump", Text = text, Duration = 5 })
+        game:GetService("StarterGui"):SetCore("SendNotification", { Title = "GameDump", Text = text, Duration = 6 })
+    end)
+end
+local function put(name, data) -- เขียนไฟล์ผลลัพธ์ + นับจำนวน/ขนาด
+    writefile(ROOT .. "/" .. name, data)
+    JOB.files = JOB.files + 1
+    JOB.bytes = JOB.bytes + #data
+end
+local function readJSON(name)
+    if type(readfile) ~= "function" then return nil end
+    if type(isfile) == "function" and not isfile(name) then return nil end
+    local ok, result = pcall(function() return Http:JSONDecode(readfile(name)) end)
+    return ok and type(result) == "table" and result or nil
+end
+local function writeJSON(name, value)
+    local ok, err = pcall(function() writefile(name, Http:JSONEncode(value)) end)
+    if not ok then log("เซฟ " .. name .. " ไม่ได้: " .. tostring(err)) end
+    return ok
+end
+-- ลายนิ้วมือของโค้ด (สูตรเดียวกับ v3 เทียบกับดัมป์เก่าได้) • ไฟล์ยาวแบ่งคิดทีละเฟรม
+local function digest(s)
+    local a, b, n = 5381, 0, #s
+    local buf, readu8 = nil, nil
+    if type(buffer) == "table" then buf, readu8 = buffer.fromstring(s), buffer.readu8 end
+    for i = 1, n do
+        local c = buf and readu8(buf, i - 1) or string.byte(s, i)
+        a = (a * 33 + c) % 4294967296
+        b = (b * 65599 + c) % 4294967296
+        if i % 8192 == 0 then breathe() end
+    end
+    return string.format("%08x%08x_%d", a, b, n)
+end
+local function hasWord(s) -- ตรงคำค้นของแบบ Summon/Battle ไหม
+    s = string.lower(s)
+    for _, w in ipairs(CONFIG.keywords) do
+        if string.find(s, string.lower(w), 1, true) then return w end
+    end
+    return nil
+end
+-- ค่า -> ข้อความพร้อมชนิด (ใช้กับ attribute / ค่าที่ส่ง Remote)
+local function repr(value, depth, seen)
+    local kind = typeof(value)
+    if kind == "Instance" then return "Instance(" .. path(value) .. ")" end
+    if kind == "string" then
+        local text, was = cut(value, CONFIG.argumentStringLimit)
+        return string.format("%q", text) .. (was and "<truncated>" or "")
+    end
+    if kind ~= "table" then return kind .. "(" .. tostring(value) .. ")" end
+    if seen[value] then return "<cycle>" end
+    if depth <= 0 then return "<depth limit>" end
+    seen[value] = true
+    local keys, parts = {}, {}
+    for k in pairs(value) do
+        keys[#keys + 1] = k
+        if #keys > CONFIG.argumentTableLimit then break end
+    end
+    table.sort(keys, function(a, b) return type(a) .. tostring(a) < type(b) .. tostring(b) end)
+    for i, k in ipairs(keys) do
+        if i > CONFIG.argumentTableLimit then parts[#parts + 1] = "<entry limit>"; break end
+        parts[#parts + 1] = "[" .. repr(k, depth - 1, seen) .. "]=" .. repr(value[k], depth - 1, seen)
+    end
+    seen[value] = nil
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+local function fmt(value)
+    if type(value) == "string" then return string.format("%q", (cut(value, 500))) end
+    local ok, text = pcall(tostring, value)
+    return ok and text or "<unreadable>"
+end
+local function attrs(inst)
+    local ok, values = pcall(function() return inst:GetAttributes() end)
+    if not ok or type(values) ~= "table" or next(values) == nil then return "" end
+    local parts = {}
+    for key, value in pairs(values) do parts[#parts + 1] = tostring(key) .. "=" .. fmt(value) end
+    table.sort(parts)
+    return " {" .. table.concat(parts, ", ") .. "}"
+end
+
+---------------------------------------------------------------- จับ Remote (คำสั่งที่ส่งไป / เซิร์ฟตอบกลับ / เซิร์ฟส่งมา)
+-- ตัวดักตัวเดียวต่อการเปิดเกมหนึ่งครั้ง (ใช้ร่วมกับ v3) • นอกช่วงจับ = ส่งต่อทันที ไม่คิดอะไรเลย เกมไม่หน่วง
+-- กติกาสำคัญ: ระหว่างอยู่ในตัวดัก ห้ามเรียกเมธอดแบบ a:b() เพราะจะไปทับชื่อคำสั่งของเกม (FireServer) แล้วเกมพัง
+local REC = { recording = false }
+local hookState = shared.__GameDumpRemoteV3
+if type(hookState) ~= "table" then hookState = {}; shared.__GameDumpRemoteV3 = hookState end
+local REMOTE_OUT = { RemoteEvent = true, RemoteFunction = true, UnreliableRemoteEvent = true }
+
+function REC.install()
+    if hookState.installed then return true end
+    if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+        return false, "ตัวรันนี้จับขาส่งไม่ได้ (ไม่มี hookmetamethod) จับได้เฉพาะที่เซิร์ฟส่งมา"
+    end
+    local original
+    local state, getMethod, setMethod = hookState, getnamecallmethod, setnamecallmethod
+    local function hook(self, ...)
+        local owner = state.owner
+        if not (owner and owner.recording) and self ~= state.probe then return original(self, ...) end
+        local method = getMethod()
+        local probing = self == state.probe and method == "Invoke"
+        if method == "FireServer" or method == "InvokeServer" or probing then
+            local row
+            if not probing then
+                local ok, result = pcall(owner.observe, self, method, table.pack(...))
+                row = ok and result or nil
+            end
+            if setMethod then setMethod(method) end
+            if probing or (row and method == "InvokeServer" and state.canReturn) then
+                local result = table.pack(original(self, ...))
+                if row then pcall(owner.returned, row, result) end
+                return table.unpack(result, 1, result.n)
+            end
+        end
+        return original(self, ...)
+    end
+    -- ลองก่อนว่าห่อด้วย newcclosure แล้วยังรอค่า (yield) ได้ไหม: บางตัวรันรอไม่ได้ ถ้าห่อไป InvokeServer ของเกมจะพังหมด
+    if type(newcclosure) == "function" then
+        local fine
+        task.spawn(function() local ok, word = pcall(newcclosure(function() task.wait(); return "ok" end)); fine = ok and word == "ok" end)
+        local limit = os.clock() + 1
+        while fine == nil and os.clock() < limit do task.wait() end
+        if fine then hook = newcclosure(hook) end
+    end
+    local ok, old = pcall(hookmetamethod, game, "__namecall", hook)
+    if not ok or type(old) ~= "function" then return false, "ติดตั้งตัวจับ Remote ไม่ได้: " .. tostring(old) end
+    original = old
+    hookState.installed = true
+    -- ลองกับของตัวเองก่อน (BindableFunction ที่ต้องรอ) ว่าตัวรันนี้รอค่าตอบกลับในตัวดักได้ไหม ไม่ได้ = ไม่เก็บค่าตอบกลับ ส่งต่อเฉยๆ
+    local passed = false
+    local probe = Instance.new("BindableFunction")
+    probe.OnInvoke = function(word) task.wait(); return word, "pong" end
+    hookState.probe = probe
+    task.spawn(function()
+        local fine, a, b = pcall(function() return probe:Invoke("ping") end)
+        passed = fine and a == "ping" and b == "pong"
+    end)
+    local limit = os.clock() + 1
+    while not passed and os.clock() < limit do task.wait() end
+    hookState.probe = nil
+    hookState.canReturn = passed
+    pcall(function() probe:Destroy() end)
+    return true
+end
+function REC.add(dir, inst, method, args)
+    if not REC.recording or os.clock() >= REC.untilT then return end
+    local st = REC.stat[inst]
+    if not st then
+        st = { path = path(inst), sent = 0, got = 0, kept = 0 }
+        st.match = not REC.filter or hasWord(st.path) ~= nil
+        REC.stat[inst] = st
+    end
+    if not st.match then -- บางเกมใช้ Remote ตัวเดียว ส่งชื่อระบบเป็นค่าแรกๆ
+        local found = false
+        for i = 1, math.min(args.n, 3) do
+            if type(args[i]) == "string" and hasWord(args[i]) then found = true; break end
+        end
+        if not found then return end
+    end
+    if dir == "ส่ง" then st.sent = st.sent + 1; REC.sent = REC.sent + 1 else st.got = st.got + 1; REC.got = REC.got + 1 end
+    REC.last = st.path
+    if st.kept >= CONFIG.maxPerRemote or #REC.rows >= CONFIG.maxRemoteRecords or REC.bytes >= CONFIG.maxRemoteBytes then
+        REC.dropped = REC.dropped + 1
+        return
+    end
+    local parts = {}
+    for i = 1, math.min(args.n, CONFIG.maxRemoteArguments) do parts[i] = i .. "=" .. repr(args[i], CONFIG.argumentDepth, {}) end
+    if args.n > CONFIG.maxRemoteArguments then parts[#parts + 1] = "<remaining arguments truncated>" end
+    local text = table.concat(parts, " | ")
+    if method ~= "InvokeServer" and st.row and st.row.text == text and st.row.method == method then
+        st.row.times = st.row.times + 1 -- ยิงซ้ำค่าเดิม: นับรวมบรรทัดเดียว
+        return
+    end
+    local by
+    if dir == "ส่ง" then
+        if type(checkcaller) == "function" and checkcaller() then by = "สคริปต์ที่เรารัน"
+        elseif type(getcallingscript) == "function" then
+            local ok, s = pcall(getcallingscript)
+            by = ok and s and path(s) or nil
+        end
+    end
+    local row = { at = os.clock() - REC.t0, dir = dir, path = st.path, method = method, argc = args.n, text = text, by = by, times = 1 }
+    st.row, st.kept = row, st.kept + 1
+    REC.rows[#REC.rows + 1] = row
+    REC.bytes = REC.bytes + #text
+    return row
+end
+function REC.observe(inst, method, args)
+    if (method ~= "FireServer" and method ~= "InvokeServer") or not REMOTE_OUT[inst.ClassName] then return end
+    return REC.add("ส่ง", inst, method, args)
+end
+function REC.returned(row, result)
+    local parts = {}
+    for i = 1, math.min(result.n, CONFIG.maxRemoteArguments) do parts[i] = i .. "=" .. repr(result[i], CONFIG.argumentDepth, {}) end
+    row.reply = #parts > 0 and table.concat(parts, " | ") or "(ไม่มีค่า)"
+    REC.bytes = REC.bytes + #row.reply
+end
+function REC.start(seconds, filter, pool)
+    REC.rows, REC.stat, REC.conns = {}, {}, {}
+    REC.bytes, REC.dropped, REC.sent, REC.got, REC.last = 0, 0, 0, 0, nil
+    REC.filter = filter
+    REC.t0 = os.clock()
+    REC.untilT = REC.t0 + seconds
+    local ok, why = REC.install()
+    if not ok then REC.note = why; log(why) else REC.note = nil end
+    REC.t0 = os.clock()
+    REC.untilT = REC.t0 + seconds
+    hookState.owner = REC
+    REC.recording = true
+    -- ฝั่งที่เซิร์ฟส่งมา: ฟังเฉพาะตัวที่เกมฟังอยู่แล้ว (ถ้าเราไปฟังก่อนเกม ข้อความที่ค้างรออยู่จะมาหาเราแทน เกมจะไม่ได้รับ)
+    local canCheck = type(getconnections) == "function"
+    for _, inst in ipairs(pool) do
+        if inst.ClassName == "RemoteEvent" or inst.ClassName == "UnreliableRemoteEvent" then
+            local listen = false
+            if canCheck then
+                local fine, cons = pcall(getconnections, inst.OnClientEvent)
+                listen = fine and type(cons) == "table" and #cons > 0
+            else
+                listen = hasWord(path(inst)) ~= nil
+            end
+            if listen then
+                pcall(function()
+                    REC.conns[#REC.conns + 1] = inst.OnClientEvent:Connect(function(...)
+                        pcall(REC.add, "รับ", inst, "OnClientEvent", table.pack(...))
+                    end)
+                end)
+            end
+        end
+        if os.clock() - sliceAt > CONFIG.frameBudget then task.wait(); sliceAt = os.clock() end -- ไม่ใช้ breathe: กด "พอแล้ว" ตอนนี้ก็ยังต้องได้ไฟล์
+    end
+end
+function REC.finish()
+    REC.recording = false
+    for _, c in ipairs(REC.conns or {}) do pcall(function() c:Disconnect() end) end
+    REC.conns = {}
+    if hookState.owner == REC then hookState.owner = nil end
+end
+REC.stopRecording = function() JOB.stop = true; REC.finish() end -- v3 เรียกชื่อนี้ ถ้ารันซ้อนกัน
+function REC.text(status)
+    local lines = {
+        "Remote trace: " .. status,
+        ("ส่งไปเซิร์ฟ %d ครั้ง • เซิร์ฟส่งมา %d ครั้ง • เก็บรายละเอียด %d บรรทัด • เกินที่เก็บ (นับอย่างเดียว) %d"):format(REC.sent, REC.got, #REC.rows, REC.dropped),
+        "จับอย่างเดียว ไม่มีการส่งคำสั่งซ้ำ • เห็นเฉพาะคำสั่งที่เรียกแบบ remote:FireServer(...)",
+    }
+    if REC.note then lines[#lines + 1] = "* " .. REC.note end
+    if hookState.installed and not hookState.canReturn then lines[#lines + 1] = "* ตัวรันนี้เก็บค่าที่เซิร์ฟตอบกลับ (InvokeServer) ไม่ได้" end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "==== สรุปต่อ Remote"
+    local list = {}
+    for _, st in pairs(REC.stat) do if st.sent + st.got > 0 then list[#list + 1] = st end end
+    table.sort(list, function(a, b) if a.sent + a.got ~= b.sent + b.got then return a.sent + a.got > b.sent + b.got end return a.path < b.path end)
+    for _, st in ipairs(list) do lines[#lines + 1] = ("%s  ส่ง %d  รับ %d"):format(st.path, st.sent, st.got) end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "==== เรียงตามเวลา"
+    for _, r in ipairs(REC.rows) do
+        lines[#lines + 1] = ("+%.3fs %s %s:%s argc=%d%s%s"):format(r.at, r.dir, r.path, r.method, r.argc,
+            r.times > 1 and ("  x" .. r.times .. " ครั้ง") or "", r.by and ("  โดย " .. r.by) or "")
+        if r.text ~= "" then lines[#lines + 1] = "  " .. r.text end
+        if r.reply then lines[#lines + 1] = "  <- เซิร์ฟตอบ: " .. r.reply end
+    end
+    return table.concat(lines, "\n")
+end
+
+---------------------------------------------------------------- หน้าต่าง
+local TweenService = game:GetService("TweenService")
+local UserInput = game:GetService("UserInputService")
+local COLOR = {
+    bg = Color3.fromRGB(17, 18, 28), card = Color3.fromRGB(27, 29, 44), hover = Color3.fromRGB(36, 39, 59), line = Color3.fromRGB(50, 54, 80),
+    text = Color3.fromRGB(241, 243, 252), sub = Color3.fromRGB(152, 159, 188), purple = Color3.fromRGB(132, 110, 255), blue = Color3.fromRGB(64, 180, 255),
+    green = Color3.fromRGB(56, 211, 155), yellow = Color3.fromRGB(251, 191, 72), red = Color3.fromRGB(250, 112, 122), white = Color3.new(1, 1, 1),
+}
+local BOLD, MEDIUM, NORMAL = Enum.Font.GothamBold, Enum.Font.GothamMedium, Enum.Font.Gotham
+local WIDTH, HEAD, PAD = 372, 58, 16
+
+local function make(class, props, parent)
+    local o = Instance.new(class)
+    if o:IsA("GuiObject") then o.BorderSizePixel = 0 end
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+local function round(o, r) return make("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function stroke(o, color, thick, clear)
+    return make("UIStroke", { Color = color, Thickness = thick or 1, Transparency = clear or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+local function shade(o, rot) return make("UIGradient", { Color = ColorSequence.new(COLOR.purple, COLOR.blue), Rotation = rot or 0 }, o) end
+local function label(parent, text, size, font, color, pos, area, align)
+    return make("TextLabel", {
+        BackgroundTransparency = 1, Text = text, TextSize = size, Font = font, TextColor3 = color, Position = pos, Size = area,
+        TextXAlignment = align or Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd,
+    }, parent)
+end
+local function tween(o, sec, goal)
+    pcall(function() TweenService:Create(o, TweenInfo.new(sec, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), goal):Play() end)
+end
+local function on(signal, fn)
+    local c = signal:Connect(fn)
+    UI.conns[#UI.conns + 1] = c
+    return c
+end
+local function button(parent, text, pos, area, fancy, fn) -- คืน ปุ่ม, ตัวที่ใส่ข้อความ
+    local b = make("TextButton", {
+        AutoButtonColor = false, Text = "", Position = pos, Size = area, BackgroundColor3 = fancy and COLOR.white or COLOR.card,
+    }, parent)
+    round(b, 10)
+    if fancy then shade(b) else stroke(b, COLOR.line) end
+    -- ข้อความแยกเป็นอีกชิ้น: UIGradient บนปุ่มจะย้อมสีตัวหนังสือของปุ่มด้วย
+    local face = label(b, text, 14, BOLD, fancy and COLOR.white or COLOR.text, UDim2.new(), UDim2.fromScale(1, 1), Enum.TextXAlignment.Center)
+    on(b.MouseEnter, function() tween(b, 0.15, fancy and { BackgroundTransparency = 0.12 } or { BackgroundColor3 = COLOR.hover }) end)
+    on(b.MouseLeave, function() tween(b, 0.2, fancy and { BackgroundTransparency = 0 } or { BackgroundColor3 = COLOR.card }) end)
+    on(b.Activated, function() UI.touched = true; fn(face) end)
+    return b, face
+end
+local function clock(sec) sec = math.max(0, math.floor(sec + 0.5)); return ("%02d:%02d"):format(sec // 60, sec % 60) end
+local function commas(n) local s = tostring(math.floor(n)); local k repeat s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2") until k == 0; return s end
+local function sizeText(n) return n >= 1048576 and ("%.1f MB"):format(n / 1048576) or ("%d KB"):format(math.ceil(n / 1024)) end
+
+local MODES = {
+    { id = "full", name = "ทั้งเกม", desc = "โค้ด ข้อมูล แมพ เมนู + เทียบว่าเกมอัปเดตอะไร" },
+    { id = "sb", name = "เฉพาะ Summon / Battle", desc = "ระบบสุ่มกับระบบสู้อย่างเดียว เร็วกว่า ไฟล์เล็ก" },
+    { id = "remote", name = "จับ Remote อย่างเดียว", desc = "ดูคำสั่งที่เกมส่ง-รับ ตอนเรากดปุ่มในเกม" },
+}
+local STEPS = {
+    { id = "prep", name = "เตรียมตัว + โหลดแมพ", full = 0.12, sb = 0.1, remote = 0.9 },
+    { id = "world", name = "ของในเกม เมนู แมพ", full = 0.2 },
+    { id = "data", name = "ข้อมูลในโมดูล", full = 0.13, sb = 0.2 },
+    { id = "code", name = "ถอดโค้ดสคริปต์", full = 0.47, sb = 0.62 },
+    { id = "diff", name = "สรุป + เทียบกับครั้งก่อน", full = 0.08, sb = 0.08, remote = 0.1 },
+} -- ตัวเลข = ส่วนแบ่งบนแถบความคืบหน้าของแต่ละแบบ (ไม่มี = แบบนั้นไม่ทำขั้นนี้)
+UI.runHeight = 268
+
+function UI.sub(text)
+    if not UI.gui or os.clock() - (UI.askedAt or -10) < 2.5 then return end -- กำลังถามว่าจะปิดไหม อย่าเพิ่งทับ
+    UI.subtitle.Text = text
+end
+function UI.resize(height)
+    UI.height = height
+    if not UI.gui then return end
+    local open = not UI.small
+    UI.body.Visible = open
+    tween(UI.win, 0.35, { Size = UDim2.fromOffset(WIDTH, open and HEAD + height or HEAD) })
+end
+function UI.fold(small) -- ย่อเหลือแถบหัว (ยังเห็นความคืบหน้า)
+    UI.small = small
+    UI.resize(UI.height)
+end
+function UI.show(name, height)
+    UI.page = name
+    if not UI.gui then return end
+    for id, frame in pairs(UI.pages) do frame.Visible = id == name end
+    UI.resize(height)
+end
+function UI.recording(isOn) -- แถบหัวตอนจับ Remote: มีปุ่ม "พอแล้ว" ข้อความต้องหลบให้
+    if not UI.gui then return end
+    UI.pill.Visible, UI.tag.Visible = isOn, not isOn
+    UI.title.Text = isOn and "กำลังจับ Remote" or "GameDump"
+    UI.title.Size = UDim2.fromOffset(isOn and 160 or 110, 20)
+    UI.subtitle.Size = UDim2.new(1, isOn and -58 - 156 or -58 - 84, 0, 18)
+end
+function UI.bar(fraction)
+    if not UI.gui then return end
+    tween(UI.topFill, 0.25, { Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1) })
+end
+-- เริ่มงานใหม่: จัดรายการขั้นตามแบบที่เลือก
+function UI.prepare(mode)
+    local at, y = 0, 84
+    for i, s in ipairs(STEPS) do
+        local share = s[mode]
+        s.used, s.from, s.to = share ~= nil, at, at + (share or 0)
+        at = s.to
+        local row = UI.gui and UI.rows[i]
+        if row then
+            row.state = nil
+            row.dot.Visible, row.name.Visible, row.info.Visible = s.used, s.used, s.used
+            row.dot.Position, row.name.Position, row.info.Position = UDim2.fromOffset(0, y + 3), UDim2.fromOffset(26, y), UDim2.new(0.62, 0, 0, y)
+            row.info.Text = ""
+            if s.used then y = y + 27 end
+        end
+    end
+    UI.lastStep = nil
+    if UI.gui then
+        UI.stopButton.Position, UI.stopText.Text = UDim2.fromOffset(0, y + 11), "หยุด แล้วบันทึกเท่าที่ได้"
+        UI.runHeight = y + 11 + 38
+        UI.fill.Size, UI.topFill.Size = UDim2.fromScale(0, 1), UDim2.fromScale(0, 1)
+        UI.percent.Text, UI.timer.Text = "0%", "00:00"
+    end
+end
+-- ความคืบหน้าของขั้นหนึ่ง: frac 0-1 ในขั้นนั้น
+function UI.step(id, frac, detail)
+    for _, s in ipairs(STEPS) do
+        if s.id == id then
+            if not s.used then return end
+            JOB.stage = s.name
+            local total = s.from + (s.to - s.from) * math.clamp(frac, 0, 1)
+            if not UI.gui then
+                if UI.lastStep ~= id then UI.lastStep = id; log(s.name) end
+                return
+            end
+            local now = os.clock()
+            if UI.lastStep == id and frac < 1 and now - (UI.lastPaint or 0) < 0.1 then return end -- ไม่วาดถี่เกิน
+            UI.lastStep, UI.lastPaint = id, now
+            local percent = math.floor(total * 100)
+            UI.percent.Text = percent .. "%"
+            UI.stage.Text = s.name .. ((detail or "") ~= "" and (" • " .. detail) or "")
+            UI.sub(s.name .. " • " .. percent .. "%")
+            tween(UI.fill, 0.25, { Size = UDim2.fromScale(total, 1) })
+            UI.bar(total)
+            local reached = false
+            for _, row in ipairs(UI.rows) do
+                local state = row.id == id and (frac >= 1 and "done" or "now") or (reached and "wait" or "done")
+                if row.id == id then reached = true; if detail then row.info.Text = detail end end
+                if row.state ~= state then
+                    row.state = state
+                    row.dot.BackgroundColor3 = state == "done" and COLOR.green or state == "now" and COLOR.purple or COLOR.line
+                    row.check.Visible = state == "done"
+                    row.name.TextColor3 = state == "wait" and COLOR.sub or COLOR.text
+                    if state ~= "now" and row.id ~= id then row.info.Text = "" end
+                end
+            end
+            return
+        end
+    end
+end
+
+function UI.close() -- ปิดจริง: หยุดงาน ถอดทุกอย่างออกจากเกม ไม่เหลืออะไรค้าง
+    if UI.closed then return end
+    UI.closed, JOB.stop = true, true
+    REC.finish()
+    for _, c in ipairs(UI.conns) do pcall(function() c:Disconnect() end) end
+    UI.conns = {}
+    local gui = UI.gui
+    UI.gui = nil
+    if gui then pcall(function() gui:Destroy() end) end
+    if shared.__GameDumpV4 == UI then shared.__GameDumpV4 = nil end
+end
+
+function UI.build(start)
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset, gui.DisplayOrder = "GameDumpV4", false, true, 100000
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local placed = false
+    if type(gethui) == "function" then placed = pcall(function() gui.Parent = gethui() end) and gui.Parent ~= nil end
+    if not placed then placed = pcall(function() gui.Parent = game:GetService("CoreGui") end) and gui.Parent ~= nil end
+    if not placed then gui.Parent = LocalPlayer:WaitForChild("PlayerGui", 10) end
+    local old = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    old = old and old:FindFirstChild("GameDumpProgress") -- หน้าต่างของ v3 ที่ค้างอยู่
+    if old then pcall(function() old:Destroy() end) end
+
+    local screen = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local zoom = math.clamp(math.min(screen.X / (WIDTH + 40), screen.Y / 470), 0.6, 1)
+    local win = make("Frame", {
+        Name = "Window", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, math.max(8, math.floor((screen.Y - 430 * zoom) / 2))),
+        Size = UDim2.fromOffset(WIDTH, HEAD), BackgroundColor3 = COLOR.bg, ClipsDescendants = true, Active = true,
+    }, gui)
+    round(win, 16)
+    shade(stroke(win, COLOR.white, 1.5, 0.25), 35)
+    make("UIScale", { Scale = zoom }, win)
+
+    -- หัว
+    local head = make("Frame", { Name = "Head", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, HEAD), Active = true }, win)
+    local logo = make("Frame", { Position = UDim2.fromOffset(14, 12), Size = UDim2.fromOffset(34, 34), BackgroundColor3 = COLOR.white }, head)
+    round(logo, 10); shade(logo, 45)
+    for i, w in ipairs({ 16, 16, 10 }) do round(make("Frame", { Position = UDim2.fromOffset(9, 5 + i * 6), Size = UDim2.fromOffset(w, 3), BackgroundColor3 = COLOR.white }, logo), 2) end
+    UI.title = label(head, "GameDump", 16, BOLD, COLOR.text, UDim2.fromOffset(58, 9), UDim2.fromOffset(110, 20))
+    local tag = label(head, VERSION, 11, MEDIUM, COLOR.sub, UDim2.fromOffset(160, 11), UDim2.fromOffset(38, 17), Enum.TextXAlignment.Center)
+    tag.BackgroundTransparency, tag.BackgroundColor3 = 0, COLOR.card
+    round(tag, 6)
+    UI.tag = tag
+    UI.subtitle = label(head, "พร้อมดัมป์", 12, NORMAL, COLOR.sub, UDim2.fromOffset(58, 30), UDim2.new(1, -58 - 84, 0, 18))
+    local function iconButton(x, bars, fn)
+        local b = make("TextButton", { AutoButtonColor = false, Text = "", BackgroundColor3 = COLOR.hover, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, x, 0, 14), Size = UDim2.fromOffset(30, 30) }, head)
+        round(b, 8)
+        for _, rot in ipairs(bars) do
+            round(make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(13, 2), Rotation = rot, BackgroundColor3 = COLOR.sub }, b), 1)
+        end
+        on(b.MouseEnter, function() tween(b, 0.15, { BackgroundTransparency = 0 }) end)
+        on(b.MouseLeave, function() tween(b, 0.2, { BackgroundTransparency = 1 }) end)
+        on(b.Activated, fn)
+        return b
+    end
+    iconButton(-12, { 45, -45 }, function()
+        if JOB.running and os.clock() - (UI.askedAt or -10) > 3 then
+            UI.askedAt = os.clock()
+            UI.subtitle.Text = "กดกากบาทอีกครั้ง = หยุดแล้วปิด"
+            return
+        end
+        UI.close()
+    end)
+    iconButton(-44, { 0 }, function() UI.touched = true; UI.fold(not UI.small) end)
+    -- ปุ่มหยุดจับ อยู่บนแถบหัวเลย (ตอนย่อก็กดได้)
+    UI.pill = make("TextButton", { AutoButtonColor = false, Text = "พอแล้ว", TextSize = 13, Font = BOLD, TextColor3 = COLOR.white, BackgroundColor3 = COLOR.red, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -80, 0, 15), Size = UDim2.fromOffset(66, 28), Visible = false }, head)
+    round(UI.pill, 9)
+    on(UI.pill.Activated, function() JOB.stop = true end)
+    local track = make("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = COLOR.line }, head)
+    UI.topFill = make("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COLOR.white }, track)
+    shade(UI.topFill)
+
+    -- ลากย้าย (เมาส์ / นิ้ว)
+    local drag
+    on(head.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            drag = { from = input.Position, at = win.Position, input = input }
+            UI.moved = true
+        end
+    end)
+    on(UserInput.InputChanged, function(input)
+        if drag and (input.UserInputType == Enum.UserInputType.MouseMovement or input == drag.input) then
+            local d = input.Position - drag.from
+            win.Position = UDim2.new(drag.at.X.Scale, drag.at.X.Offset + d.X, drag.at.Y.Scale, drag.at.Y.Offset + d.Y)
+        end
+    end)
+    on(UserInput.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then drag = nil end
+    end)
+
+    local body = make("Frame", { Name = "Body", BackgroundTransparency = 1, Position = UDim2.fromOffset(PAD, HEAD + 14), Size = UDim2.new(1, -PAD * 2, 1, -HEAD - 14) }, win)
+    UI.gui, UI.win, UI.body, UI.pages, UI.home = gui, win, body, {}, win.Position
+    local function page(id) local f = make("Frame", { Name = id, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false }, body); UI.pages[id] = f; return f end
+
+    -- หน้าเริ่ม
+    do
+        local p = page("start")
+        label(p, "จะดัมป์อะไร", 13, MEDIUM, COLOR.sub, UDim2.fromOffset(2, 0), UDim2.new(1, 0, 0, 18))
+        local cards = {}
+        local function choose(id)
+            CONFIG.mode = id
+            for _, c in pairs(cards) do
+                local hit = c.id == id
+                tween(c.line, 0.2, { Color = hit and COLOR.purple or COLOR.line, Thickness = hit and 1.6 or 1 })
+                tween(c.box, 0.2, { BackgroundColor3 = hit and COLOR.hover or COLOR.card })
+                c.dot.Visible = hit
+                c.ring.Color = hit and COLOR.purple or COLOR.sub
+            end
+            UI.noRec = id == "remote"
+            UI.paintTime()
+        end
+        for i, m in ipairs(MODES) do
+            local box = make("TextButton", { AutoButtonColor = false, Text = "", BackgroundColor3 = COLOR.card, Position = UDim2.fromOffset(0, 24 + (i - 1) * 64), Size = UDim2.new(1, 0, 0, 56) }, p)
+            round(box, 12)
+            local c = { id = m.id, box = box, line = stroke(box, COLOR.line) }
+            local ring = make("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 14, 0.5, 0), Size = UDim2.fromOffset(18, 18) }, box)
+            round(ring, 9)
+            c.ring = stroke(ring, COLOR.sub, 1.6)
+            c.dot = make("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(10, 10), BackgroundColor3 = COLOR.purple, Visible = false }, ring)
+            round(c.dot, 5)
+            label(box, m.name, 14, BOLD, COLOR.text, UDim2.fromOffset(44, 8), UDim2.new(1, -54, 0, 20))
+            label(box, m.desc, 12, NORMAL, COLOR.sub, UDim2.fromOffset(44, 29), UDim2.new(1, -54, 0, 18))
+            on(box.Activated, function() choose(m.id) end)
+            cards[i] = c
+        end
+        local title = label(p, "", 13, MEDIUM, COLOR.sub, UDim2.fromOffset(2, 220), UDim2.new(1, 0, 0, 18))
+        local seg = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.fromOffset(0, 243), Size = UDim2.new(1, 0, 0, 34) }, p)
+        round(seg, 10); stroke(seg, COLOR.line)
+        local glow = make("Frame", { BackgroundColor3 = COLOR.white, Size = UDim2.new(0.25, -6, 1, -6), Position = UDim2.fromOffset(3, 3) }, seg)
+        round(glow, 8); shade(glow)
+        local times, texts = { 0, 45, 120, 300 }, {}
+        function UI.paintTime()
+            title.Text = UI.noRec and "จับนานแค่ไหน" or "เสร็จแล้วจับ Remote ต่อ (กดปุ่มในเกมให้มันจับ)"
+            if UI.noRec and CONFIG.recordSeconds == 0 then CONFIG.recordSeconds = 120 end
+            local best = 1
+            for i, t in ipairs(times) do if math.abs(t - CONFIG.recordSeconds) < math.abs(times[best] - CONFIG.recordSeconds) then best = i end end
+            for i, b in ipairs(texts) do
+                b.TextColor3 = i == best and COLOR.white or COLOR.sub
+                b.TextTransparency = (UI.noRec and i == 1) and 0.6 or 0
+            end
+            tween(glow, 0.25, { Position = UDim2.new((best - 1) * 0.25, 3, 0, 3) })
+        end
+        for i, t in ipairs(times) do
+            texts[i] = make("TextButton", { AutoButtonColor = false, BackgroundTransparency = 1, Text = ({ "ไม่จับ", "45 วิ", "2 นาที", "5 นาที" })[i], TextSize = 13, Font = MEDIUM, TextColor3 = COLOR.sub, Position = UDim2.fromScale((i - 1) * 0.25, 0), Size = UDim2.fromScale(0.25, 1) }, seg)
+            on(texts[i].Activated, function()
+                if UI.noRec and t == 0 then return end
+                CONFIG.recordSeconds = t
+                UI.paintTime()
+            end)
+        end
+        if not CONFIG.recordRemotes then CONFIG.recordSeconds = 0 end
+        choose(CONFIG.mode)
+        button(p, "เริ่มดัมป์", UDim2.fromOffset(0, 292), UDim2.new(1, 0, 0, 44), true, function() start() end)
+    end
+
+    -- หน้ากำลังดัมป์
+    do
+        local p = page("run")
+        UI.percent = label(p, "0%", 30, BOLD, COLOR.text, UDim2.fromOffset(0, 0), UDim2.new(0.5, 0, 0, 34))
+        UI.timer = label(p, "00:00", 14, MEDIUM, COLOR.sub, UDim2.new(0.5, 0, 0, 8), UDim2.new(0.5, 0, 0, 22), Enum.TextXAlignment.Right)
+        UI.stage = label(p, "", 13, NORMAL, COLOR.sub, UDim2.fromOffset(0, 36), UDim2.new(1, 0, 0, 20))
+        local back = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.fromOffset(0, 62), Size = UDim2.new(1, 0, 0, 8) }, p)
+        round(back, 4)
+        UI.fill = make("Frame", { BackgroundColor3 = COLOR.white, Size = UDim2.fromScale(0, 1) }, back)
+        round(UI.fill, 4); shade(UI.fill)
+        UI.rows = {}
+        for i, s in ipairs(STEPS) do
+            local y = 84 + (i - 1) * 27
+            local dot = make("Frame", { BackgroundColor3 = COLOR.line, Position = UDim2.fromOffset(0, y + 3), Size = UDim2.fromOffset(16, 16) }, p)
+            round(dot, 8)
+            local check = make("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false }, dot)
+            make("Frame", { BackgroundColor3 = COLOR.bg, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(6, 9), Size = UDim2.fromOffset(5, 2), Rotation = 45 }, check)
+            make("Frame", { BackgroundColor3 = COLOR.bg, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(9, 8), Size = UDim2.fromOffset(8, 2), Rotation = -50 }, check)
+            UI.rows[i] = { id = s.id, dot = dot, check = check, name = label(p, s.name, 13, MEDIUM, COLOR.sub, UDim2.fromOffset(26, y), UDim2.new(0.62, -26, 0, 22)),
+                info = label(p, "", 12, NORMAL, COLOR.sub, UDim2.new(0.62, 0, 0, y), UDim2.new(0.38, 0, 0, 22), Enum.TextXAlignment.Right) }
+        end
+        UI.stopButton, UI.stopText = button(p, "", UDim2.fromOffset(0, 230), UDim2.new(1, 0, 0, 38), false, function(face) face.Text = "กำลังหยุด..."; JOB.stop = true end)
+    end
+
+    -- หน้าจับ Remote
+    do
+        local p = page("rec")
+        label(p, "กดปุ่มที่อยากรู้ในเกมได้เลย เช่น สุ่ม เข้าสู้ ซื้อของ", 13, MEDIUM, COLOR.text, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 20))
+        local function stat(x, title, color)
+            local box = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.new(x, x > 0 and 5 or 0, 0, 30), Size = UDim2.new(0.5, -5, 0, 56) }, p)
+            round(box, 12)
+            label(box, title, 12, NORMAL, COLOR.sub, UDim2.fromOffset(14, 7), UDim2.new(1, -20, 0, 18))
+            return label(box, "0", 20, BOLD, color, UDim2.fromOffset(14, 25), UDim2.new(1, -20, 0, 24))
+        end
+        UI.sent, UI.got = stat(0, "ส่งไปเซิร์ฟเวอร์", COLOR.blue), stat(0.5, "เซิร์ฟเวอร์ส่งมา", COLOR.green)
+        UI.lastRemote = label(p, "ยังไม่มีคำสั่ง", 12, NORMAL, COLOR.sub, UDim2.fromOffset(2, 94), UDim2.new(1, -4, 0, 18))
+    end
+
+    -- หน้าเสร็จ
+    do
+        local p = page("done")
+        local ring = make("Frame", { BackgroundColor3 = COLOR.green, Size = UDim2.fromOffset(38, 38) }, p)
+        round(ring, 19)
+        UI.doneRing = ring
+        UI.doneTick = make("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, ring)
+        make("Frame", { BackgroundColor3 = COLOR.bg, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(14, 22), Size = UDim2.fromOffset(10, 3), Rotation = 45 }, UI.doneTick)
+        make("Frame", { BackgroundColor3 = COLOR.bg, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(22, 19), Size = UDim2.fromOffset(18, 3), Rotation = -50 }, UI.doneTick)
+        UI.doneMark = label(ring, "!", 22, BOLD, COLOR.bg, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1), Enum.TextXAlignment.Center)
+        UI.doneTitle = label(p, "", 17, BOLD, COLOR.text, UDim2.fromOffset(50, -1), UDim2.new(1, -50, 0, 22))
+        UI.doneSub = label(p, "", 12, NORMAL, COLOR.sub, UDim2.fromOffset(50, 21), UDim2.new(1, -50, 0, 18))
+        UI.doneStats = {}
+        for i = 1, 3 do
+            local box = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.new((i - 1) / 3, (i - 1) * 3, 0, 52), Size = UDim2.new(1 / 3, -6, 0, 54) }, p)
+            round(box, 12)
+            UI.doneStats[i] = { value = label(box, "-", 17, BOLD, COLOR.text, UDim2.fromOffset(0, 7), UDim2.new(1, 0, 0, 22), Enum.TextXAlignment.Center),
+                box = box, title = label(box, "", 12, NORMAL, COLOR.sub, UDim2.fromOffset(0, 29), UDim2.new(1, 0, 0, 18), Enum.TextXAlignment.Center) }
+        end
+        -- พัง: โชว์ข้อความเต็มแทนตัวเลข (แคปส่งได้เลย)
+        UI.doneError = label(p, "", 12, NORMAL, COLOR.red, UDim2.fromOffset(2, 50), UDim2.new(1, -4, 0, 58))
+        UI.doneError.TextWrapped, UI.doneError.TextYAlignment = true, Enum.TextYAlignment.Top
+        label(p, "ส่งโฟลเดอร์นี้พอ (อยู่ใน GameDump)", 12, NORMAL, COLOR.sub, UDim2.fromOffset(2, 116), UDim2.new(1, -100, 0, 18))
+        local index = make("TextButton", { AutoButtonColor = false, BackgroundTransparency = 1, Text = "คัดลอกสรุป", TextSize = 12, Font = MEDIUM, TextColor3 = COLOR.blue, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -92, 0, 114), Size = UDim2.fromOffset(90, 22) }, p)
+        on(index.Activated, function()
+            UI.touched = true
+            index.Text = type(setclipboard) == "function" and pcall(setclipboard, JOB.index or "") and "คัดลอกแล้ว" or "ตัวรันไม่รองรับ"
+        end)
+        local box = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.fromOffset(0, 138), Size = UDim2.new(1, 0, 0, 36) }, p)
+        round(box, 10); stroke(box, COLOR.line)
+        UI.donePath = label(box, "", 12, MEDIUM, COLOR.text, UDim2.fromOffset(12, 0), UDim2.new(1, -86, 1, 0))
+        local _, copy = button(box, "คัดลอก", UDim2.new(1, -70, 0, 5), UDim2.fromOffset(64, 26), false, function(face)
+            face.Text = type(setclipboard) == "function" and pcall(setclipboard, UI.folder) and "แล้ว" or "ไม่ได้"
+        end)
+        UI.copyText, copy.TextSize = copy, 12
+        button(p, "ดัมป์อีกรอบ", UDim2.fromOffset(0, 186), UDim2.new(0.5, -5, 0, 42), false, function() if not JOB.running then UI.show("start", 14 + 336 + PAD) end end)
+        local _, close = button(p, "ปิด", UDim2.new(0.5, 5, 0, 186), UDim2.new(0.5, -5, 0, 42), true, function() UI.close() end)
+        UI.closeText = close
+    end
+    UI.show("start", 14 + 336 + PAD)
+end
+
+function UI.finish(info) -- หน้าเสร็จ + นับถอยหลังปิดเอง
+    if not UI.gui then notify(info.title .. " • " .. info.sub .. " • " .. info.path); return end
+    UI.small = false
+    UI.recording(false)
+    if not UI.moved then tween(UI.win, 0.4, { Position = UI.home }) end
+    UI.doneTitle.Text, UI.doneSub.Text = info.title, info.sub
+    UI.doneRing.BackgroundColor3 = info.bad and COLOR.red or info.warn and COLOR.yellow or COLOR.green
+    UI.doneTick.Visible, UI.doneMark.Visible = not (info.bad or info.warn), (info.bad or info.warn) and true or false
+    for i, v in ipairs(info.stats) do
+        UI.doneStats[i].title.Text, UI.doneStats[i].value.Text = v[1], v[2]
+        UI.doneStats[i].box.Visible = not info.bad
+    end
+    UI.doneError.Text = info.bad or ""
+    UI.folder = info.path
+    UI.donePath.Text, UI.copyText.Text = string.gsub(info.path, "^GameDump/", ""), "คัดลอก"
+    UI.sub(info.title)
+    UI.bar(1)
+    UI.show("done", 14 + 228 + PAD)
+    UI.touched = false
+    local left = info.bad and 0 or CONFIG.autoClose
+    task.spawn(function()
+        while UI.gui and UI.page == "done" and left > 0 and not UI.touched do
+            UI.closeText.Text = ("ปิด (%d)"):format(left)
+            task.wait(1)
+            left = left - 1
+        end
+        if UI.gui and UI.page == "done" then
+            if left <= 0 and not UI.touched and not info.bad and CONFIG.autoClose > 0 then UI.close() else UI.closeText.Text = "ปิด" end
+        end
     end)
 end
 
--- ทั้งหมดอยู่ใน main(): พังตรงไหนจะขึ้นแจ้งเตือนบอกบรรทัด ไม่เงียบหาย
-local stage = "เริ่ม"
-local function main()
-if typeof(writefile) ~= "function" then
-    notify("ตัวรันนี้ไม่มี writefile เซฟไฟล์ไม่ได้")
-    return
-end
-local canDecompile = typeof(decompile) == "function"
-
-local ROOT = "GameDump/" .. game.PlaceId
-pcall(function()
-    if typeof(makefolder) == "function" then
-        if not (typeof(isfolder) == "function" and isfolder("GameDump")) then makefolder("GameDump") end
-        if not (typeof(isfolder) == "function" and isfolder(ROOT)) then makefolder(ROOT) end
-    end
-end)
-
--- Save Intercepted ทันทีเมื่อเริ่ม Dump (เผื่อมีของค้างอยู่)
-saveIntercepted()
-
-local function path(inst)
-    local ok, full = pcall(function() return inst:GetFullName() end)
-    return ok and full or tostring(inst)
-end
-
-local function fmt(v)
-    local t = typeof(v)
-    if t == "string" then return string.format("%q", v) end
-    if t == "Instance" then return path(v) end
-    return tostring(v)
-end
-
-local function attrs(inst)
-    local ok, a = pcall(function() return inst:GetAttributes() end)
-    if not ok or not next(a) then return "" end
-    local parts = {}
-    for k, v in pairs(a) do parts[#parts + 1] = k .. "=" .. fmt(v) end
-    table.sort(parts)
-    return "  {" .. table.concat(parts, ", ") .. "}"
-end
-
-local index = {}
-local function out(line) index[#index + 1] = line end
--- นับบรรทัดจริง (บางช่องมีหลายบรรทัดในตัว เช่น ตารางใน 04_data)
-local function countLines(lines)
-    local n = 0
-    for _, l in ipairs(lines) do
-        local _, nl = string.gsub(l, "\n", "")
-        n += nl + 1
-    end
-    return n
-end
-
----------------------------------------------------------------- ข้อมูลเกม
-stage = "ข้อมูลเกม"
-local placeName = "?"
-pcall(function()
-    placeName = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name
-end)
-out("==== เกม")
-out("ชื่อ: " .. placeName)
-out("PlaceId: " .. game.PlaceId .. "  GameId: " .. game.GameId .. "  JobId: " .. game.JobId)
-out("ผู้เล่นในเซิฟ: " .. #Players:GetPlayers())
-pcall(function()
-    local ex = typeof(identifyexecutor) == "function" and table.concat({ identifyexecutor() }, " ") or "?"
-    out("ดัมป์เมื่อ: " .. os.date("%Y-%m-%d %H:%M:%S") .. "  ตัวรัน: " .. ex .. "  decompile: " .. (typeof(decompile) == "function" and "ได้" or "ไม่ได้"))
-end)
-out("")
-
-
----------------------------------------------------------------- โหลดแมพรอบๆ ก่อน (เกมที่ StreamingEnabled)
-stage = "โหลดแมพ"
-pcall(function()
-    if not (CONFIG.streamMap and workspace.StreamingEnabled) then return end
-    local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    local center = root and root.Position or Vector3.zero
-    local pts = { center }
-    -- จุดสำคัญที่รู้อยู่แล้ว (จุดเกิด) + ตารางรอบตัว ไล่จากใกล้ไปไกล
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("SpawnLocation") then pts[#pts + 1] = d.Position end
-    end
-    local R, st = CONFIG.streamRadius, CONFIG.streamStep
-    local grid = {}
-    for x = -R, R, st do
-        for z = -R, R, st do
-            if x ~= 0 or z ~= 0 then grid[#grid + 1] = center + Vector3.new(x, 0, z) end
-        end
-    end
-    table.sort(grid, function(a, b) return (a - center).Magnitude < (b - center).Magnitude end)
-    for _, g in ipairs(grid) do pts[#pts + 1] = g end
-    local n = math.min(#pts, CONFIG.streamMaxPoints)
-    notify("เกมนี้โหลดแมพทีละส่วน กำลังขอโหลดรอบๆ " .. n .. " จุด...")
-    for i = 1, n do
-        pcall(function() LocalPlayer:RequestStreamAroundAsync(pts[i], 5) end)
-        if i % 10 == 0 then notify("โหลดแมพ " .. i .. "/" .. n) end
-    end
-end)
-
----------------------------------------------------------------- รีโมท
-stage = "รีโมท"
-local REMOTE_CLASSES = {
-    RemoteEvent = "RE", RemoteFunction = "RF", UnreliableRemoteEvent = "URE",
-    BindableEvent = "BE", BindableFunction = "BF",
+---------------------------------------------------------------- ดัมป์
+-- บริการของ Roblox เอง ไม่ใช่ของเกม (ข้ามเมื่อ skipRoblox)
+local ROBLOX_SERVICE = { CoreGui = true, CorePackages = true, RobloxReplicatedStorage = true, RobloxPluginGuiService = true, PluginGuiService = true, PluginDebugService = true }
+local ROBLOX_SKIP = {
+    PlayerModule = true, RbxCharacterSounds = true, ChatScript = true, BubbleChat = true, PlayerScriptsLoader = true,
+    ChatServiceRunner = true, ClientChatModules = true, ChatModules = true, CoreGui = true, CorePackages = true,
 }
-local remotes = {}
-local okAll, everything = pcall(function() return game:GetDescendants() end)
-if not okAll then
-    everything = {}
-    for _, service in ipairs(game:GetChildren()) do
-        pcall(function()
-            for _, inst in ipairs(service:GetDescendants()) do everything[#everything + 1] = inst end
-        end)
-    end
-end
-for _, inst in ipairs(everything) do
-    local tag = REMOTE_CLASSES[inst.ClassName]
-    if tag then
-        local ok = pcall(function() return inst.Parent end)
-        if ok then remotes[#remotes + 1] = string.format("[%s] %s", tag, path(inst)) end
-    end
-end
-table.sort(remotes)
-out("==== รีโมท (" .. #remotes .. ")")
-for _, r in ipairs(remotes) do out(r) end
-out("")
-
----------------------------------------------------------------- ค่าในตัวผู้เล่น
-stage = "ค่าผู้เล่น"
-local function dumpValues(root, depth, prefix)
-    for _, child in ipairs(root:GetChildren()) do
-        local line = prefix .. child.Name .. " (" .. child.ClassName .. ")"
-        if child:IsA("ValueBase") then
-            local ok, v = pcall(function() return child.Value end)
-            if ok then line = line .. " = " .. fmt(v) end
-        end
-        out(line .. attrs(child))
-        if depth > 1 and not child:IsA("PlayerGui") and not child:IsA("PlayerScripts")
-            and not child:IsA("Model") then
-            dumpValues(child, depth - 1, prefix .. "  ")
-        end
-    end
-end
-out("==== ผู้เล่น: " .. LocalPlayer.Name .. attrs(LocalPlayer))
-dumpValues(LocalPlayer, 4, "")
-out("")
-if LocalPlayer.Character then
-    out("==== ตัวละคร" .. attrs(LocalPlayer.Character))
-    for _, child in ipairs(LocalPlayer.Character:GetChildren()) do
-        if not child:IsA("BasePart") and not child:IsA("Accessory") then
-            out(child.Name .. " (" .. child.ClassName .. ")" .. attrs(child))
-        end
-    end
-    out("")
-end
-out("==== กระเป๋า (Backpack)")
-for _, tool in ipairs(LocalPlayer:WaitForChild("Backpack"):GetChildren()) do
-    out(tool.Name .. " (" .. tool.ClassName .. ")" .. attrs(tool))
-end
-out("")
-
----------------------------------------------------------------- ปุ่ม E ในแมพ
-stage = "ปุ่ม E"
-local prompts = {}
-for _, inst in ipairs(workspace:GetDescendants()) do
-    if inst:IsA("ProximityPrompt") then
-        prompts[#prompts + 1] = string.format("%s | Action=%q Object=%q Hold=%s Dist=%s%s",
-            path(inst), inst.ActionText, inst.ObjectText, inst.HoldDuration, inst.MaxActivationDistance, attrs(inst))
-    end
-end
-table.sort(prompts)
-out("==== ปุ่ม E / ProximityPrompt (" .. #prompts .. ")")
-for _, p in ipairs(prompts) do out(p) end
-out("")
-
----------------------------------------------------------------- โครงสร้างแมพ
-stage = "โครงสร้างแมพ"
-local function tree(root, depth, prefix)
-    local counts, order = {}, {}
-    for _, child in ipairs(root:GetChildren()) do
-        if child:IsA("BasePart") or child:IsA("Terrain") then
-            counts[child.ClassName] = (counts[child.ClassName] or 0) + 1
-        else
-            local key = child.Name .. " (" .. child.ClassName .. ")"
-            if not counts[key] then order[#order + 1] = { key = key, inst = child } end
-            counts[key] = (counts[key] or 0) + 1
-        end
-    end
-    for _, e in ipairs(order) do
-        local n = counts[e.key]
-        out(prefix .. e.key .. (n > 1 and (" x" .. n) or "") .. attrs(e.inst))
-        if depth > 1 and n == 1 then tree(e.inst, depth - 1, prefix .. "  ") end
-    end
-    local parts = 0
-    for k, n in pairs(counts) do
-        if k == "Part" or k == "MeshPart" or k == "UnionOperation" or k == "WedgePart" then parts += n end
-    end
-    if parts > 0 then out(prefix .. "(ชิ้นส่วน " .. parts .. ")") end
-end
-out("==== แมพ (workspace)")
-tree(workspace, CONFIG.workspaceDepth, "")
-out("")
-
-
----------------------------------------------------------------- ไฟล์ละเอียด (storage / gui / map)
-stage = "ไฟล์ละเอียด"
+local REMOTE_CLASSES = { RemoteEvent = "RE", RemoteFunction = "RF", UnreliableRemoteEvent = "URE", BindableEvent = "BE", BindableFunction = "BF" }
 local SCRIPT_CLASS = { Script = true, LocalScript = true, ModuleScript = true }
-local function valueOf(inst)
-    if inst:IsA("ValueBase") then
-        local ok, v = pcall(function() return inst.Value end)
-        if ok then return " = " .. fmt(v) end
-    end
-    return ""
-end
-local function guiText(inst)
-    local bits = {}
-    if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
-        local ok, t = pcall(function() return inst.Text end)
-        if ok and t ~= "" then bits[#bits + 1] = "Text=" .. fmt(t:sub(1, 200)) end
-        if inst:IsA("TextBox") then
-            local ok2, ph = pcall(function() return inst.PlaceholderText end)
-            if ok2 and ph ~= "" then bits[#bits + 1] = "Placeholder=" .. fmt(ph) end
-        end
-    end
-    if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
-        local ok, img = pcall(function() return inst.Image end)
-        if ok and img ~= "" then bits[#bits + 1] = "Image=" .. img end
-    end
-    if inst:IsA("GuiObject") then
-        local ok, vis = pcall(function() return inst.Visible end)
-        if ok and not vis then bits[#bits + 1] = "ซ่อนอยู่" end
-    end
-    if inst:IsA("ScreenGui") then
-        local ok, en = pcall(function() return inst.Enabled end)
-        if ok and not en then bits[#bits + 1] = "ปิดอยู่" end
-    end
-    return #bits > 0 and ("  [" .. table.concat(bits, " | ") .. "]") or ""
-end
-
 -- หน้าต่างของสคริปต์/ฮับอื่น (Fluent / Rayfield / NC HUB ฯลฯ) ที่ไปเปิดค้างใน PlayerGui
 local HUB_NAMES = { "fluent", "rayfield", "orion", "kavo", "linoria", "obsidian", "wind", "hub", "remotespy", "apl_kaitun", "dex" }
-local function isHubGui(gui)
-    if not (CONFIG.skipHubGui and gui:IsA("ScreenGui")) then return false end
-    local name = gui.Name:lower()
-    for _, w in ipairs(HUB_NAMES) do if name:find(w, 1, true) then return true end end
-    local okD, desc = pcall(function() return gui:GetDescendants() end)
-    if not okD then return false end
-    for i, d in ipairs(desc) do
-        if i > 400 then break end
-        local okA, a = pcall(function() return d:GetAttributes() end)
-        if okA then
-            for k in pairs(a) do
-                if k:find("^NCLang") or k:find("^Lowyx") then return true end
-            end
-        end
+
+local function skip(fullName)
+    if not CONFIG.skipRoblox then return false end
+    for segment in string.gmatch(fullName, "[^.]+") do
+        if ROBLOX_SKIP[segment] then return true end
     end
     return false
 end
-local hubSkipped = {}
+local function svc(name) local ok, s = pcall(function() return game:GetService(name) end); return ok and s or nil end
 
--- เขียนต้นไม้ทั้งหมดลงตาราง lines; ของชื่อซ้ำเยอะๆ ย่อเป็น xN (เปิดดูตัวแรกให้)
-local function deepTree(lines, root, depth, prefix, opts)
-    if #lines >= CONFIG.maxLines then return end
-    local okC, children = pcall(function() return root:GetChildren() end)
-    if not okC then return end
-    local groups, order = {}, {}
-    for _, child in ipairs(children) do
-        local key = child.Name .. "\0" .. child.ClassName
-        if not groups[key] then groups[key] = {}; order[#order + 1] = key end
-        table.insert(groups[key], child)
+-- เรียงลำดับแบบแบ่งเฟรม (เรียงทีละพันแล้วค่อยรวม)
+local function sortBig(list, less)
+    local n, size = #list, 1000
+    for i = 1, n, size do
+        local part = table.move(list, i, math.min(i + size - 1, n), 1, {})
+        table.sort(part, less)
+        table.move(part, 1, #part, i, list)
+        breathe()
     end
-    local parts = 0
-    for _, key in ipairs(order) do
-        local list = groups[key]
-        local first = list[1]
-        if opts.collapseParts and first:IsA("BasePart") and #first:GetChildren() == 0 and not next(first:GetAttributes()) then
-            parts += #list
-        else
-            local n = #list
-            local limit = opts.scriptGui and 400 or CONFIG.sameLimit -- หน้าต่างสคริปต์: ปุ่มชื่อซ้ำกันเยอะ โชว์ทุกอัน
-            local show = (n > limit) and 1 or n
-            for i = 1, show do
-                local c = list[i]
-                if opts.gui and not opts.scriptGui and isHubGui(c) then
-                    lines[#lines + 1] = prefix .. c.Name .. " (ScreenGui)  [หน้าต่างของสคริปต์อื่น ข้ามไว้]"
-                    hubSkipped[#hubSkipped + 1] = c
-                    continue
+    while size < n do
+        local merged = {}
+        for i = 1, n, size * 2 do
+            local a, b = i, i + size
+            local endA, endB = math.min(b - 1, n), math.min(b + size - 1, n)
+            while a <= endA or b <= endB do
+                if b > endB or (a <= endA and not less(list[b], list[a])) then
+                    merged[#merged + 1] = list[a]
+                    a = a + 1
+                else
+                    merged[#merged + 1] = list[b]
+                    b = b + 1
                 end
-                local extra = (n > limit) and ("  x" .. n) or ""
-                local line = prefix .. c.Name .. " (" .. c.ClassName .. ")" .. extra .. valueOf(c) .. attrs(c)
-                if opts.gui then line = line .. guiText(c) end
-                if SCRIPT_CLASS[c.ClassName] then line = line .. "  -> โค้ดอยู่ใน scripts_N.txt" end
-                lines[#lines + 1] = line
-                if #lines >= CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; return end
-                if depth > 1 and not SCRIPT_CLASS[c.ClassName] then deepTree(lines, c, depth - 1, prefix .. "  ", opts) end
+                breathe()
             end
         end
+        table.move(merged, 1, n, 1, list)
+        size = size * 2
     end
-    if parts > 0 then lines[#lines + 1] = prefix .. "(ชิ้นส่วนเปล่า " .. parts .. ")" end
 end
 
-local function writeTree(file, title, roots, depth, opts)
-    local lines = { "==== " .. title, "" }
-    for _, r in ipairs(roots) do
-        if r then
+local function dump(mode)
+    local sb = mode == "sb"       -- เฉพาะ Summon / Battle
+    local only = mode == "remote" -- จับ Remote อย่างเดียว
+    local index = {}
+    local function out(line) index[#index + 1] = line end
+    local function countLines(lines) -- นับบรรทัดจริง (บางช่องมีหลายบรรทัดในตัว เช่น ตารางใน 04_data)
+        local n = 0
+        for _, l in ipairs(lines) do
+            local _, nl = string.gsub(l, "\n", "")
+            n = n + nl + 1
+            breathe()
+        end
+        return n
+    end
+    JOB.onEnd[#JOB.onEnd + 1] = function() JOB.index = table.concat(index, "\n"); put("00_index.txt", JOB.index) end
+
+    ---------------------------------------------------------------- ข้อมูลเกม
+    UI.step("prep", 0, "อ่านข้อมูลเกม")
+    local waited = 0
+    while not JOB.placeName and waited < 5 do pause(0.1); waited = waited + 0.1 end
+    out("ชื่อ: " .. (JOB.placeName or "?"))
+    out("PlaceId: " .. game.PlaceId .. "  GameId: " .. game.GameId .. "  JobId: " .. game.JobId)
+    out("ผู้เล่นในเซิฟ: " .. #Players:GetPlayers())
+    local canDecompile = type(decompile) == "function"
+    pcall(function()
+        local ex = type(identifyexecutor) == "function" and table.concat({ identifyexecutor() }, " ") or "?"
+        out("ดัมป์เมื่อ: " .. os.date("%Y-%m-%d %H:%M:%S") .. "  ตัวรัน: " .. ex .. "  decompile: " .. (canDecompile and "ได้" or "ไม่ได้") .. "  GameDump " .. VERSION)
+    end)
+    if sb then out("แบบ: เฉพาะ Summon / Battle • คำค้น: " .. table.concat(CONFIG.keywords, ", ")) end
+    if only then out("แบบ: จับ Remote อย่างเดียว") end
+    out("")
+
+    ---------------------------------------------------------------- โหลดแมพรอบๆ ก่อน (เกมที่ StreamingEnabled) ขอทีละ 6 จุดพร้อมกัน
+    if mode == "full" then
+        local pts = {}
+        pcall(function()
+            if not (CONFIG.streamMap and workspace.StreamingEnabled) then return end
+            local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local center = root and root.Position or Vector3.zero
+            pts[1] = center
+            for _, d in ipairs(workspace:GetDescendants()) do -- จุดเกิดที่รู้อยู่แล้ว
+                if d:IsA("SpawnLocation") then pts[#pts + 1] = d.Position end
+            end
+            local R, st, grid = CONFIG.streamRadius, CONFIG.streamStep, {}
+            for x = -R, R, st do
+                for z = -R, R, st do
+                    if x ~= 0 or z ~= 0 then grid[#grid + 1] = center + Vector3.new(x, 0, z) end
+                end
+            end
+            table.sort(grid, function(a, b) return (a - center).Magnitude < (b - center).Magnitude end)
+            for _, g in ipairs(grid) do pts[#pts + 1] = g end
+        end)
+        local total, nextPoint, done, workers = math.min(#pts, CONFIG.streamMaxPoints), 1, 0, 0
+        for _ = 1, math.min(6, total) do
+            workers = workers + 1
+            task.spawn(function()
+                while nextPoint <= total and not JOB.stop do
+                    local p = pts[nextPoint]
+                    nextPoint = nextPoint + 1
+                    pcall(function() LocalPlayer:RequestStreamAroundAsync(p, 5) end)
+                    done = done + 1
+                end
+                workers = workers - 1
+            end)
+        end
+        while workers > 0 do
+            UI.step("prep", 0.1 + 0.6 * done / math.max(1, total), ("โหลดแมพ %d/%d"):format(done, total))
+            pause(0.1)
+        end
+    end
+
+    ---------------------------------------------------------------- กวาดของทั้งหมด + รายชื่อ Remote
+    UI.step("prep", 0.7, "กวาดหาของในเกม")
+    local everything = {}
+    local okRoot, services = pcall(function() return game:GetChildren() end)
+    for _, s in ipairs(okRoot and services or {}) do
+        local okName, class = pcall(function() return s.ClassName end)
+        if okName and not (CONFIG.skipRoblox and ROBLOX_SERVICE[class]) then
+            everything[#everything + 1] = s
+            local ok, list = pcall(function() return s:GetDescendants() end)
+            if ok then table.move(list, 1, #list, #everything + 1, everything) end
+            breathe()
+        end
+    end
+    if UI.gui then -- ไม่นับหน้าต่างของตัวเอง
+        local mine = {}
+        for _, d in ipairs(UI.gui:GetDescendants()) do mine[d] = true end
+        mine[UI.gui] = true
+        local kept = {}
+        for _, inst in ipairs(everything) do if not mine[inst] then kept[#kept + 1] = inst end; breathe() end
+        everything = kept
+    end
+    local remotes = {}   -- Remote ของเกม (ใช้จับ + หาว่าโค้ดไหนส่ง)
+    out("==== Remotes (รายชื่ออย่างเดียว ไม่ได้ส่งคำสั่ง)")
+    for i, inst in ipairs(everything) do
+        local kind = REMOTE_CLASSES[inst.ClassName]
+        if kind then
+            local name = path(inst)
+            local wanted = not sb or hasWord(name) ~= nil
+            if wanted then out("[" .. kind .. "] " .. name) end
+            if REMOTE_OUT[inst.ClassName] then remotes[#remotes + 1] = { inst = inst, name = inst.Name, path = name, wanted = wanted } end
+        end
+        if i % 2000 == 0 then UI.step("prep", 0.7 + 0.1 * i / #everything) end
+        breathe()
+    end
+    out("")
+    JOB.pool = {}
+    for i, r in ipairs(remotes) do JOB.pool[i] = r.inst end
+    if only then UI.step("diff", 1); return end
+
+    ---------------------------------------------------------------- ข้อมูลไว้เทียบกับครั้งก่อน (13_changes)
+    local snapshot, counts = {}, {}
+    if not sb then
+        for i, inst in ipairs(everything) do
+            pcall(function()
+                local name = clean(path(inst))
+                counts[name] = (counts[name] or 0) + 1
+                local values = inst:GetAttributes()
+                local isRemote, isValue = REMOTE_OUT[inst.ClassName], inst:IsA("ValueBase")
+                if not isRemote and not isValue and next(values) == nil then return end
+                local unique = name .. " [" .. inst.ClassName .. "] #" .. counts[name]
+                if isRemote then snapshot["remote | " .. unique] = inst.ClassName end
+                if isValue then snapshot["value | " .. unique] = repr(inst.Value, CONFIG.argumentDepth, {}) end
+                for k, v in pairs(values) do snapshot["attribute | " .. unique .. "." .. k] = repr(v, CONFIG.argumentDepth, {}) end
+            end)
+            if i % 2000 == 0 then UI.step("prep", 0.8 + 0.2 * i / #everything) end
+            breathe()
+        end
+    end
+    UI.step("prep", 1, ("%s ชิ้น"):format(commas(#everything)))
+
+    ---------------------------------------------------------------- ค่าผู้เล่น / ปุ่ม E / โครงแมพ (อยู่ในไฟล์สรุป)
+    local hubSkipped = {}
+    local function valueOf(inst)
+        if inst:IsA("ValueBase") then
+            local ok, v = pcall(function() return inst.Value end)
+            if ok then return " = " .. fmt(v) end
+        end
+        return ""
+    end
+    if not sb then
+        UI.step("world", 0, "ค่าผู้เล่น + ปุ่มในแมพ")
+        local function dumpValues(root, depth, prefix)
+            if not root or depth <= 0 or #index >= CONFIG.maxLines then return end
+            local ok, children = pcall(function() return root:GetChildren() end)
+            if not ok then return end
+            for _, child in ipairs(children) do
+                if #index >= CONFIG.maxLines then return end
+                if child ~= UI.gui then
+                    out(prefix .. child.Name .. " (" .. child.ClassName .. ")" .. attrs(child) .. valueOf(child))
+                    if not child:IsA("LuaSourceContainer") then dumpValues(child, depth - 1, prefix .. "  ") end
+                end
+                breathe()
+            end
+        end
+        out("==== Local player (replicated values only)")
+        dumpValues(LocalPlayer, 3, "  ")
+        out("")
+        out("==== ProximityPrompts")
+        for _, inst in ipairs(everything) do
+            if inst.ClassName == "ProximityPrompt" then
+                pcall(function()
+                    out(path(inst) .. " Action=" .. fmt(inst.ActionText) .. " Object=" .. fmt(inst.ObjectText)
+                        .. " Enabled=" .. tostring(inst.Enabled) .. " Distance=" .. tostring(inst.MaxActivationDistance)
+                        .. " Hold=" .. tostring(inst.HoldDuration))
+                end)
+            end
+            breathe()
+        end
+        out("")
+        local function tree(root, depth, prefix)
+            if depth <= 0 or #index >= CONFIG.maxLines then return end
+            local ok, children = pcall(function() return root:GetChildren() end)
+            if not ok then return end
+            local total = {}
+            for _, child in ipairs(children) do
+                local key = child.Name .. "\0" .. child.ClassName
+                total[key] = (total[key] or 0) + 1
+                breathe()
+            end
+            local seen = {}
+            for _, child in ipairs(children) do
+                if #index >= CONFIG.maxLines then return end
+                local key = child.Name .. "\0" .. child.ClassName
+                seen[key] = (seen[key] or 0) + 1
+                if (total[key] or 0) <= CONFIG.sameLimit or seen[key] == 1 then
+                    out(prefix .. child.Name .. " (" .. child.ClassName .. ")"
+                        .. ((total[key] or 0) > CONFIG.sameLimit and (" x" .. total[key]) or "") .. attrs(child))
+                    tree(child, depth - 1, prefix .. "  ")
+                end
+                breathe()
+            end
+        end
+        tree(workspace, CONFIG.workspaceDepth, "")
+        out("")
+    end
+
+    ---------------------------------------------------------------- 01-03, 09: ต้นไม้แบบละเอียด
+    local function guiText(inst)
+        local bits = {}
+        if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+            local ok, t = pcall(function() return inst.Text end)
+            if ok and t ~= "" then bits[#bits + 1] = "Text=" .. fmt((cut(t, 200))) end
+            if inst:IsA("TextBox") then
+                local ok2, ph = pcall(function() return inst.PlaceholderText end)
+                if ok2 and ph ~= "" then bits[#bits + 1] = "Placeholder=" .. fmt(ph) end
+            end
+        end
+        if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
+            local ok, img = pcall(function() return inst.Image end)
+            if ok and img ~= "" then bits[#bits + 1] = "Image=" .. img end
+        end
+        if inst:IsA("GuiObject") then
+            local ok, vis = pcall(function() return inst.Visible end)
+            if ok and not vis then bits[#bits + 1] = "ซ่อนอยู่" end
+        end
+        if inst:IsA("ScreenGui") then
+            local ok, en = pcall(function() return inst.Enabled end)
+            if ok and not en then bits[#bits + 1] = "ปิดอยู่" end
+        end
+        return #bits > 0 and ("  [" .. table.concat(bits, " | ") .. "]") or ""
+    end
+    local function isHubGui(gui)
+        if not (CONFIG.skipHubGui and gui:IsA("ScreenGui")) then return false end
+        local name = string.lower(gui.Name)
+        for _, w in ipairs(HUB_NAMES) do if string.find(name, w, 1, true) then return true end end
+        local okD, desc = pcall(function() return gui:GetDescendants() end)
+        if not okD then return false end
+        for i, d in ipairs(desc) do
+            if i > 400 then break end
+            local okA, a = pcall(function() return d:GetAttributes() end)
+            if okA then
+                for k in pairs(a) do
+                    if string.find(k, "^NCLang") or string.find(k, "^Lowyx") then return true end
+                end
+            end
+        end
+        return false
+    end
+    -- เขียนต้นไม้ทั้งหมดลงตาราง lines; ของชื่อซ้ำเยอะๆ ย่อเป็น xN (เปิดดูตัวแรกให้)
+    local function deepTree(lines, root, depth, prefix, opts)
+        if #lines >= CONFIG.maxLines then return end
+        local okC, children = pcall(function() return root:GetChildren() end)
+        if not okC then return end
+        local groups, order = {}, {}
+        for _, child in ipairs(children) do
+            local key = child.Name .. "\0" .. child.ClassName
+            if not groups[key] then groups[key] = {}; order[#order + 1] = key end
+            table.insert(groups[key], child)
+            breathe()
+        end
+        local parts = 0
+        for _, key in ipairs(order) do
+            local list = groups[key]
+            local first = list[1]
+            if opts.collapseParts and first:IsA("BasePart") and #first:GetChildren() == 0 and not next(first:GetAttributes()) then
+                parts = parts + #list
+            else
+                local n = #list
+                local limit = opts.scriptGui and 400 or CONFIG.sameLimit -- หน้าต่างสคริปต์: ปุ่มชื่อซ้ำกันเยอะ โชว์ทุกอัน
+                local show = (n > limit) and 1 or n
+                for i = 1, show do
+                    local c = list[i]
+                    if c == UI.gui then
+                        -- หน้าต่างของตัวดัมป์เอง ไม่ต้องเก็บ
+                    elseif opts.gui and not opts.scriptGui and isHubGui(c) then
+                        lines[#lines + 1] = prefix .. c.Name .. " (ScreenGui)  [หน้าต่างของสคริปต์อื่น ข้ามไว้]"
+                        hubSkipped[#hubSkipped + 1] = c
+                    else
+                        local extra = (n > limit) and ("  x" .. n) or ""
+                        local line = prefix .. c.Name .. " (" .. c.ClassName .. ")" .. extra .. valueOf(c) .. attrs(c)
+                        if opts.gui then line = line .. guiText(c) end
+                        if SCRIPT_CLASS[c.ClassName] then line = line .. "  -> โค้ดอยู่ใน scripts_N.txt" end
+                        lines[#lines + 1] = line
+                        if #lines >= CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; return end
+                        if depth > 1 and not SCRIPT_CLASS[c.ClassName] then deepTree(lines, c, depth - 1, prefix .. "  ", opts) end
+                    end
+                    breathe()
+                end
+            end
+        end
+        if parts > 0 then lines[#lines + 1] = prefix .. "(ชิ้นส่วนเปล่า " .. parts .. ")" end
+    end
+    local function writeTree(file, title, roots, depth, opts)
+        local lines = { "==== " .. title, "" }
+        for _, r in pairs(roots) do
             lines[#lines + 1] = "## " .. path(r) .. " (" .. r.ClassName .. ")" .. attrs(r)
             deepTree(lines, r, depth, "  ", opts)
             lines[#lines + 1] = ""
+            breathe()
         end
-        task.wait()
+        if opts.note then table.insert(lines, 2, opts.note()) end
+        local n = countLines(lines)
+        put(file, table.concat(lines, "\n"))
+        out(("%s = %d บรรทัด"):format(file, n))
+        return n
     end
-    if opts.note then
-        local note = opts.note()
-        if note then table.insert(lines, 2, note) end
-    end
-    writefile(ROOT .. "/" .. file, table.concat(lines, "\n"))
-    out(("%s = %d บรรทัด"):format(file, countLines(lines)))
-end
-
-local function svc(name) local ok, s = pcall(function() return game:GetService(name) end); return ok and s or nil end
-out("==== ไฟล์ละเอียด")
-writeTree("01_storage.txt", "ของในเกมที่เครื่องเราเห็น (ค่าตั้งเกม / ไอเทม / โมเดล / ค่า Value)",
-    { svc("ReplicatedStorage"), svc("ReplicatedFirst"), svc("Lighting"), svc("StarterPack"), svc("Teams"), svc("SoundService") },
-    CONFIG.storageDepth, { collapseParts = true })
-local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-writeTree("02_gui.txt", "หน้าเมนู: ชื่อปุ่ม ข้อความ รูป (ซ่อนอยู่ = ยังไม่เปิด)",
-    { pg, svc("StarterGui") }, CONFIG.guiDepth, { gui = true })
-if #hubSkipped > 0 then
-    local names = {}
-    for _, g in ipairs(hubSkipped) do names[#names + 1] = g.Name end
-    out("  (หน้าต่างสคริปต์ที่รันอยู่ ย้ายไป 09_script_gui.txt: " .. table.concat(names, ", ") .. ")")
-end
-writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้นส่วนเปล่ารวมเป็นจำนวน)",
-    { workspace }, CONFIG.mapDepth, { collapseParts = true, note = function()
-        local parts = 0
-        for _, d in ipairs(workspace:GetDescendants()) do
-            if d:IsA("BasePart") then parts += 1 end
+    if not sb then
+        out("==== ไฟล์ละเอียด")
+        UI.step("world", 0.15, "ของในเกม (storage)")
+        local storage = {}
+        for _, name in ipairs({ "ReplicatedStorage", "ReplicatedFirst", "Lighting", "StarterPack", "Teams", "SoundService" }) do storage[#storage + 1] = svc(name) end
+        writeTree("01_storage.txt", "ของในเกมที่เครื่องเราเห็น (ค่าตั้งเกม / ไอเทม / โมเดล / ค่า Value)", storage, CONFIG.storageDepth, { collapseParts = true })
+        UI.step("world", 0.5, "หน้าเมนู")
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local menus = {}
+        menus[#menus + 1] = pg
+        menus[#menus + 1] = svc("StarterGui")
+        writeTree("02_gui.txt", "หน้าเมนู: ชื่อปุ่ม ข้อความ รูป (ซ่อนอยู่ = ยังไม่เปิด)", menus, CONFIG.guiDepth, { gui = true })
+        if #hubSkipped > 0 then
+            local names = {}
+            for _, g in ipairs(hubSkipped) do names[#names + 1] = g.Name end
+            out("  (หน้าต่างสคริปต์ที่รันอยู่ ย้ายไป 09_script_gui.txt: " .. table.concat(names, ", ") .. ")")
         end
-        local guiCount = 0
-        pcall(function() guiCount = #pg:GetDescendants() end)
-        if parts <= 20 and guiCount > 500 then
-            return ("* แมพมีแค่ %d ชิ้น แต่หน้าจอมี %d ชิ้น = เกมนี้ทำเป็นภาพ 2D บนหน้าจอ ไม่มีแมพ 3D (ไม่ใช่ดัมป์พัง) -> ดู 02_gui.txt แทน"):format(parts, guiCount)
-        end
-        return ("* ชิ้นส่วนในแมพทั้งหมด %d ชิ้น"):format(parts) .. (workspace.StreamingEnabled and " (เกมโหลดแมพทีละส่วน: ส่วนที่ไกลอาจยังไม่มา)" or "")
-    end })
-
--- 09: หน้าต่างของสคริปต์ที่รันอยู่ (ฮับ / สคริปต์ของเราเอง)
--- อยู่ได้ 3 ที่: PlayerGui (ที่ข้ามไว้ใน 02), gethui() และ CoreGui
-if CONFIG.scriptGui then
-    stage = "หน้าต่างสคริปต์"
-    local ROBLOX_CORE = { RobloxGui = 1, TopBarApp = 1, TopBar = 1, PlayerList = 1, RobloxPromptGui = 1, RobloxLoadingGUI = 1,
-        ThemeProvider = 1, PurchasePromptApp = 1, HeadsetDisconnectedDialog = 1, DevConsoleMaster = 1, InGameMenu = 1,
-        ExperienceChat = 1, TeleportGui = 1, BubbleChat = 1, CoreScriptLocalization = 1, FoundationOverlay = 1 }
-    local roots, seenG = {}, {}
-    local function addGui(g)
-        if typeof(g) == "Instance" and g:IsA("LayerCollector") and not seenG[g] and not ROBLOX_CORE[g.Name] then
-            seenG[g] = true; roots[#roots + 1] = g
-        end
-    end
-    for _, g in ipairs(hubSkipped) do addGui(g) end
-    local hui
-    pcall(function() if typeof(gethui) == "function" then hui = gethui() end end)
-    if hui then pcall(function() for _, g in ipairs(hui:GetChildren()) do addGui(g) end end) end
-    pcall(function()
-        local cg = game:GetService("CoreGui")
-        if cg ~= hui then for _, g in ipairs(cg:GetChildren()) do addGui(g) end end
-    end)
-    if #roots > 0 then
-        writeTree("09_script_gui.txt", "หน้าต่างของสคริปต์ที่รันอยู่ (ฮับ / สคริปต์ของเรา): ปุ่ม แท็บ ข้อความ ช่องตั้งค่า",
-            roots, CONFIG.guiDepth + 4, { gui = true, scriptGui = true })
-    else
-        out("09_script_gui.txt = ไม่มี (ไม่มีหน้าต่างสคริปต์เปิดอยู่)")
-    end
-end
-out("")
-
----------------------------------------------------------------- สคริปต์
-stage = "รวบรวมสคริปต์"
-local ROBLOX_SKIP = {
-    "PlayerModule", "RbxCharacterSounds", "ChatScript", "BubbleChat", "PlayerScriptsLoader",
-    "ChatServiceRunner", "ClientChatModules", "ChatModules", "CoreGui", "CorePackages",
-    "TextChatService", "Animate",
-}
-local function skip(full)
-    if not CONFIG.skipRoblox then return false end
-    for _, word in ipairs(ROBLOX_SKIP) do
-        if string.find(full, word, 1, true) then return true end
-    end
-    return false
-end
-
-local scripts, seen = {}, {}
-local function add(s)
-    if typeof(s) ~= "Instance" or seen[s] then return end
-    if not (s:IsA("LocalScript") or s:IsA("ModuleScript")
-        or (s:IsA("Script") and s.RunContext == Enum.RunContext.Client)) then return end
-    seen[s] = true
-    local full = path(s)
-    if not skip(full) then scripts[#scripts + 1] = { inst = s, path = full } end
-end
-for _, root in ipairs({
-    game:GetService("ReplicatedStorage"), game:GetService("ReplicatedFirst"),
-    game:GetService("StarterPlayer"), game:GetService("StarterGui"), game:GetService("StarterPack"),
-    LocalPlayer, workspace,
-}) do
-    for _, inst in ipairs(root:GetDescendants()) do add(inst) end
-end
--- สคริปต์ที่ซ่อนอยู่ (ไม่มีพ่อ/โหลดอยู่ในหน่วยความจำ)
-if typeof(getloadedmodules) == "function" then
-    pcall(function() for _, m in ipairs(getloadedmodules()) do add(m) end end)
-end
-if typeof(getscripts) == "function" then
-    pcall(function() for _, s in ipairs(getscripts()) do add(s) end end)
-end
-if typeof(getnilinstances) == "function" then
-    pcall(function() for _, s in ipairs(getnilinstances()) do add(s) end end)
-end
--- สคริปต์ที่กำลังทำงานอยู่ตอนนี้ (รวมตัวที่ถูกย้ายไปซ่อน/ไม่มีพ่อ)
-local running = {}
-if typeof(getrunningscripts) == "function" then
-    pcall(function()
-        for _, s in ipairs(getrunningscripts()) do
-            if typeof(s) == "Instance" then running[s] = true; add(s) end
-        end
-    end)
-end
-table.sort(scripts, function(a, b) return a.path < b.path end)
-
----------------------------------------------------------------- ไฟล์ข้อมูลเพิ่มเติม (04-08)
-local function lineWriter(file, title)
-    local lines = { "==== " .. title, "" }
-    return lines, function()
-        local base, ext = file:match("^(.-)(%.txt)$")
-        local parts, cur, size = {}, {}, 0
-        for _, l in ipairs(lines) do
-            if size + #l > CONFIG.dataChunk and #cur > 0 then
-                parts[#parts + 1] = cur; cur, size = {}, 0
+        UI.step("world", 0.7, "แมพ")
+        writeTree("03_map.txt", "แมพแบบละเอียด (ชิ้นส่วนเปล่ารวมเป็นจำนวน)", { workspace }, CONFIG.mapDepth, { collapseParts = true, note = function()
+            local parts = 0
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("BasePart") then parts = parts + 1 end
+                breathe()
             end
-            cur[#cur + 1] = l
-            size += #l + 1
-        end
-        parts[#parts + 1] = cur
-        for i, chunk in ipairs(parts) do
-            local name = i == 1 and file or (base .. "_" .. i .. ext)
-            if #parts > 1 then table.insert(chunk, 1, ("-- ส่วนที่ %d/%d"):format(i, #parts)) end
-            writefile(ROOT .. "/" .. name, table.concat(chunk, "\n"))
-        end
-        out(("%s = %d บรรทัด%s"):format(file, countLines(lines), #parts > 1 and (" (แบ่งเป็น %d ไฟล์)"):format(#parts) or ""))
-    end
-end
-
--- 04: ค่าข้างในโมดูล
-stage = "ข้อมูลโมดูล"
-do
-    local lines, save = lineWriter("04_data.txt", "ค่าข้างในโมดูล (ตาราง / ตัวเลข / ข้อความ) อ่านจากโมดูลที่เกมโหลดไว้")
-    local function ser(v, depth, seen, pad)
-        local t = typeof(v)
-        if t == "string" then return ("%q"):format(#v > 300 and (v:sub(1, 300) .. "…") or v) end
-        if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
-        if t == "Instance" then return path(v) end
-        if t == "function" then return "<function>" end
-        if t ~= "table" then return tostring(v) end
-        if seen[v] then return "<ตารางเดิมซ้ำ>" end
-        if depth <= 0 then return "{…}" end
-        seen[v] = true
-        local keys = {}
-        for k in pairs(v) do keys[#keys + 1] = k end
-        if #keys == 0 then seen[v] = nil; return "{}" end
-        table.sort(keys, function(a, b)
-            local ta, tb = type(a), type(b)
-            if ta ~= tb then return ta < tb end
-            if ta == "number" or ta == "string" then return a < b end
-            return tostring(a) < tostring(b)
-        end)
-        local parts = {}
-        local onlyFuncs = true
-        for i, k in ipairs(keys) do
-            if i > 400 then parts[#parts + 1] = pad .. "  … (อีก " .. (#keys - 400) .. " ค่า)"; break end
-            local val = v[k]
-            if type(val) ~= "function" then onlyFuncs = false end
-            local key = type(k) == "string" and (k:match("^[%a_][%w_]*$") and k or ("[" .. ("%q"):format(k) .. "]")) or ("[" .. tostring(k) .. "]")
-            parts[#parts + 1] = pad .. "  " .. key .. " = " .. ser(val, depth - 1, seen, pad .. "  ")
-        end
-        seen[v] = nil
-        if onlyFuncs then return "{ " .. #keys .. " ฟังก์ชัน }" end
-        return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
-    end
-    local mods = {}
-    if typeof(getloadedmodules) == "function" then
-        pcall(function() for _, m in ipairs(getloadedmodules()) do mods[#mods + 1] = m end end)
-    end
-    if not CONFIG.dataOnlyLoaded or #mods == 0 then
-        for _, r in ipairs({ game:GetService("ReplicatedStorage"), game:GetService("ReplicatedFirst") }) do
-            for _, d in ipairs(r:GetDescendants()) do if d:IsA("ModuleScript") then mods[#mods + 1] = d end end
-        end
-    end
-    local seenMod, list = {}, {}
-    for _, m in ipairs(mods) do
-        if typeof(m) == "Instance" and not seenMod[m] then
-            seenMod[m] = true
-            local full = path(m)
-            if not skip(full) then list[#list + 1] = { inst = m, path = full } end
-        end
-    end
-    table.sort(list, function(a, b) return a.path < b.path end)
-    local done = 0
-    for i, m in ipairs(list) do
-        local ok, val, finished = false, nil, false
-        task.spawn(function() ok, val = pcall(require, m.inst); finished = true end)
-        local t0 = os.clock()
-        while not finished and os.clock() - t0 < 3 do task.wait() end
-        if finished and ok and val ~= nil then
-            local text = ser(val, CONFIG.dataDepth, {}, "")
-            if not text:match("^{ %d+ ฟังก์ชัน }$") and text ~= "{}" then
-                lines[#lines + 1] = "-- ==== " .. m.path
-                lines[#lines + 1] = text
-                lines[#lines + 1] = ""
-                done += 1
+            local guiCount = 0
+            pcall(function() guiCount = #pg:GetDescendants() end)
+            if parts <= 20 and guiCount > 500 then
+                return ("* แมพมีแค่ %d ชิ้น แต่หน้าจอมี %d ชิ้น = เกมนี้ทำเป็นภาพ 2D บนหน้าจอ ไม่มีแมพ 3D (ไม่ใช่ดัมป์พัง) -> ดู 02_gui.txt แทน"):format(parts, guiCount)
             end
-        end
-        if i % 25 == 0 then task.wait() end
-        if #lines > CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; break end
-    end
-    table.insert(lines, 2, ("โมดูลที่มีข้อมูล: %d จาก %d (ข้ามโมดูลที่มีแต่ฟังก์ชัน)"):format(done, #list))
-    save()
-end
-
--- 05: รีโมทไหน สคริปต์ไหนรับ
-stage = "ตัวรับรีโมท"
-do
-    local lines, save = lineWriter("05_handlers.txt", "รีโมท -> สคริปต์ที่รับ (OnClientEvent / OnClientInvoke)")
-    local function srcOf(fn)
-        local ok, s = pcall(function()
-            if debug and debug.info then return debug.info(fn, "s") end
-        end)
-        local where = ok and s or nil
-        local ok2, scr = pcall(function() return getfenv(fn).script end)
-        if ok2 and typeof(scr) == "Instance" then where = path(scr) end
-        local ok3, line = pcall(function() return debug.info(fn, "l") end)
-        return (where or "?") .. ((ok3 and line) and (" บรรทัด " .. tostring(line)) or "")
-    end
-    local hasConn = typeof(getconnections) == "function"
-    if not hasConn then lines[#lines + 1] = "* ตัวรันนี้ไม่มี getconnections ดูได้แค่ OnClientInvoke" end
-    for _, inst in ipairs(everything) do
-        local cls = inst.ClassName
-        if cls == "RemoteEvent" or cls == "UnreliableRemoteEvent" then
-            if hasConn then
-                local ok, cons = pcall(getconnections, inst.OnClientEvent)
-                if ok and cons and #cons > 0 then
-                    lines[#lines + 1] = "[RE] " .. path(inst)
-                    for _, c in ipairs(cons) do
-                        local f = nil
-                        pcall(function() f = c.Function end)
-                        lines[#lines + 1] = "    <- " .. (f and srcOf(f) or "(ฟังก์ชันของ Roblox/อ่านไม่ได้)")
-                    end
+            return ("* ชิ้นส่วนในแมพทั้งหมด %d ชิ้น"):format(parts) .. (workspace.StreamingEnabled and " (เกมโหลดแมพทีละส่วน: ส่วนที่ไกลอาจยังไม่มา)" or "")
+        end })
+        -- 09: หน้าต่างของสคริปต์ที่รันอยู่ อยู่ได้ 3 ที่: PlayerGui (ที่ข้ามไว้ใน 02), gethui() และ CoreGui
+        if CONFIG.scriptGui then
+            UI.step("world", 0.92, "หน้าต่างสคริปต์")
+            local ROBLOX_CORE = { RobloxGui = 1, TopBarApp = 1, TopBar = 1, PlayerList = 1, RobloxPromptGui = 1, RobloxLoadingGUI = 1,
+                ThemeProvider = 1, PurchasePromptApp = 1, HeadsetDisconnectedDialog = 1, DevConsoleMaster = 1, InGameMenu = 1,
+                ExperienceChat = 1, TeleportGui = 1, BubbleChat = 1, CoreScriptLocalization = 1, FoundationOverlay = 1 }
+            local roots, seenGui = {}, {}
+            local function addGui(g)
+                if typeof(g) == "Instance" and g ~= UI.gui and g:IsA("LayerCollector") and not seenGui[g] and not ROBLOX_CORE[g.Name] then
+                    seenGui[g] = true
+                    roots[#roots + 1] = g
                 end
             end
-        elseif cls == "RemoteFunction" and typeof(getcallbackvalue) == "function" then
-            local ok, cb = pcall(getcallbackvalue, inst, "OnClientInvoke")
-            if ok and cb then
-                lines[#lines + 1] = "[RF] " .. path(inst)
-                lines[#lines + 1] = "    <- " .. srcOf(cb)
+            for _, g in ipairs(hubSkipped) do addGui(g) end
+            local hui
+            pcall(function() if type(gethui) == "function" then hui = gethui() end end)
+            if hui then pcall(function() for _, g in ipairs(hui:GetChildren()) do addGui(g) end end) end
+            pcall(function()
+                local cg = game:GetService("CoreGui")
+                if cg ~= hui then for _, g in ipairs(cg:GetChildren()) do addGui(g) end end
+            end)
+            if #roots > 0 then
+                writeTree("09_script_gui.txt", "หน้าต่างของสคริปต์ที่รันอยู่ (ฮับ / สคริปต์ของเรา): ปุ่ม แท็บ ข้อความ ช่องตั้งค่า",
+                    roots, CONFIG.guiDepth + 4, { gui = true, scriptGui = true })
+            else
+                out("09_script_gui.txt = ไม่มี (ไม่มีหน้าต่างสคริปต์เปิดอยู่)")
             end
         end
+        out("")
     end
-    save()
-end
+    UI.step("world", 1, "")
 
--- 06: แท็ก
-stage = "แท็ก"
-do
-    local lines, save = lineWriter("06_tags.txt", "แท็ก CollectionService (ชื่อแท็ก -> ของที่ติด)")
-    local CS = game:GetService("CollectionService")
-    local ok, tags = pcall(function() return CS:GetAllTags() end)
-    if ok and tags then
-        table.sort(tags)
-        for _, tag in ipairs(tags) do
-            local okT, items = pcall(function() return CS:GetTagged(tag) end)
-            items = okT and items or {}
-            lines[#lines + 1] = ("[%s]  %d ชิ้น"):format(tag, #items)
-            for i, it in ipairs(items) do
-                if i > 15 then lines[#lines + 1] = "    … อีก " .. (#items - 15); break end
-                lines[#lines + 1] = "    " .. path(it) .. " (" .. it.ClassName .. ")" .. attrs(it)
+    ---------------------------------------------------------------- 04-08: ข้อมูลเพิ่มเติม
+    local function lineWriter(file, title)
+        local lines = { "==== " .. title, "" }
+        return lines, function()
+            local base, ext = string.match(file, "^(.-)(%.txt)$")
+            local parts, cur, size = {}, {}, 0
+            for _, l in ipairs(lines) do
+                if size + #l > CONFIG.dataChunk and #cur > 0 then
+                    parts[#parts + 1] = cur
+                    cur, size = {}, 0
+                end
+                cur[#cur + 1] = l
+                size = size + #l + 1
+                breathe()
+            end
+            parts[#parts + 1] = cur
+            for i, chunk in ipairs(parts) do
+                if #parts > 1 then table.insert(chunk, 1, ("-- ส่วนที่ %d/%d"):format(i, #parts)) end
+                put(i == 1 and file or (base .. "_" .. i .. ext), table.concat(chunk, "\n"))
+                breathe()
+            end
+            out(("%s = %d บรรทัด%s"):format(file, countLines(lines), #parts > 1 and (" (แบ่งเป็น %d ไฟล์)"):format(#parts) or ""))
+        end
+    end
+
+    -- 04: ค่าข้างในโมดูล
+    UI.step("data", 0, "อ่านข้อมูลในโมดูล")
+    do
+        local lines, save = lineWriter("04_data.txt", "ค่าข้างในโมดูล (ตาราง / ตัวเลข / ข้อความ) อ่านจากโมดูลที่เกมโหลดไว้")
+        local function ser(v, depth, seen, pad)
+            local t = typeof(v)
+            if t == "string" then local text, was = cut(v, 300); return string.format("%q", was and (text .. "…") or text) end
+            if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+            if t == "Instance" then return path(v) end
+            if t == "function" then return "<function>" end
+            if t ~= "table" then return tostring(v) end
+            if seen[v] then return "<ตารางเดิมซ้ำ>" end
+            if depth <= 0 then return "{…}" end
+            seen[v] = true
+            local keys = {}
+            for k in pairs(v) do keys[#keys + 1] = k end
+            if #keys == 0 then seen[v] = nil; return "{}" end
+            table.sort(keys, function(a, b)
+                local ta, tb = type(a), type(b)
+                if ta ~= tb then return ta < tb end
+                if ta == "number" or ta == "string" then return a < b end
+                return tostring(a) < tostring(b)
+            end)
+            local parts, onlyFuncs = {}, true
+            for i, k in ipairs(keys) do
+                if i > 400 then parts[#parts + 1] = pad .. "  … (อีก " .. (#keys - 400) .. " ค่า)"; break end
+                local val = v[k]
+                if type(val) ~= "function" then onlyFuncs = false end
+                local key = type(k) == "string" and (string.match(k, "^[%a_][%w_]*$") and k or ("[" .. string.format("%q", k) .. "]")) or ("[" .. tostring(k) .. "]")
+                parts[#parts + 1] = pad .. "  " .. key .. " = " .. ser(val, depth - 1, seen, pad .. "  ")
+                breathe()
+            end
+            seen[v] = nil
+            if onlyFuncs then return "{ " .. #keys .. " ฟังก์ชัน }" end
+            return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
+        end
+        local mods = {}
+        if type(getloadedmodules) == "function" then
+            pcall(function() for _, m in ipairs(getloadedmodules()) do mods[#mods + 1] = m end end)
+        end
+        if not CONFIG.dataOnlyLoaded then
+            for _, r in ipairs({ svc("ReplicatedStorage"), svc("ReplicatedFirst") }) do
+                for _, d in ipairs(r:GetDescendants()) do if d:IsA("ModuleScript") then mods[#mods + 1] = d end end
             end
         end
-    else
-        lines[#lines + 1] = "อ่านแท็กไม่ได้"
+        if CONFIG.dataOnlyLoaded and #mods == 0 then
+            lines[#lines + 1] = "ตัวรันนี้บอกไม่ได้ว่าเกมโหลดโมดูลไหนไว้ (ไม่มี getloadedmodules) เลยไม่ได้อ่าน"
+        end
+        local seenMod, list = {}, {}
+        for _, m in ipairs(mods) do
+            if typeof(m) == "Instance" and not seenMod[m] then
+                seenMod[m] = true
+                local name = path(m)
+                if not skip(name) and (not sb or hasWord(name)) then list[#list + 1] = { inst = m, path = name } end
+            end
+            breathe()
+        end
+        table.sort(list, function(a, b) return a.path < b.path end)
+        local done = 0
+        for i, m in ipairs(list) do
+            local ok, val, finished = false, nil, false
+            local thread = task.spawn(function() ok, val = pcall(require, m.inst); finished = true end)
+            local limit = os.clock() + CONFIG.moduleTimeout
+            while not finished and os.clock() < limit do pause() end
+            if not finished then pcall(task.cancel, thread) end
+            if finished and ok and val ~= nil then
+                local text = ser(val, CONFIG.dataDepth, {}, "")
+                if not sb then snapshot["module | " .. clean(m.path)] = text end
+                if not string.match(text, "^{ %d+ ฟังก์ชัน }$") and text ~= "{}" then
+                    lines[#lines + 1] = "-- ==== " .. m.path
+                    lines[#lines + 1] = text
+                    lines[#lines + 1] = ""
+                    done = done + 1
+                end
+            end
+            UI.step("data", 0.8 * i / #list, ("%d/%d โมดูล"):format(i, #list))
+            breathe()
+            if #lines > CONFIG.maxLines then lines[#lines + 1] = "... (ยาวเกิน ตัดไว้แค่นี้)"; break end
+        end
+        table.insert(lines, 2, ("โมดูลที่มีข้อมูล: %d จาก %d (ข้ามโมดูลที่มีแต่ฟังก์ชัน)"):format(done, #list))
+        save()
+        JOB.modules = done
     end
-    save()
-end
 
--- 07: ผู้เล่นทุกคน
-stage = "ผู้เล่น"
-do
-    local lines, save = lineWriter("07_players.txt", "ผู้เล่นในเซิร์ฟ (เฉพาะที่เกมเปิดให้ทุกคนเห็น)")
-    for _, pl in ipairs(Players:GetPlayers()) do
-        lines[#lines + 1] = ("%s (@%s) id=%d%s%s"):format(pl.DisplayName, pl.Name, pl.UserId, pl == LocalPlayer and "  <- เรา" or "", attrs(pl))
-        local ls = pl:FindFirstChild("leaderstats")
-        if ls then
-            for _, v in ipairs(ls:GetChildren()) do
-                lines[#lines + 1] = "    " .. v.Name .. valueOf(v)
+    -- 05: รีโมทไหน สคริปต์ไหนรับ
+    UI.step("data", 0.82, "หาตัวรับ Remote")
+    do
+        local lines, save = lineWriter("05_handlers.txt", "รีโมท -> สคริปต์ที่รับ (OnClientEvent / OnClientInvoke)")
+        local function srcOf(fn)
+            local ok, s = pcall(function() return debug.info(fn, "s") end)
+            local where = ok and s or nil
+            local ok2, scr = pcall(function() return getfenv(fn).script end)
+            if ok2 and typeof(scr) == "Instance" then where = path(scr) end
+            local ok3, line = pcall(function() return debug.info(fn, "l") end)
+            return (where or "?") .. ((ok3 and line) and (" บรรทัด " .. tostring(line)) or "")
+        end
+        local hasConn = type(getconnections) == "function"
+        if not hasConn then lines[#lines + 1] = "* ตัวรันนี้ไม่มี getconnections ดูได้แค่ OnClientInvoke" end
+        for _, r in ipairs(remotes) do
+            local inst, cls = r.inst, r.inst.ClassName
+            if not r.wanted then
+                -- แบบ Summon/Battle: ข้ามตัวที่ไม่เกี่ยว
+            elseif cls ~= "RemoteFunction" then
+                if hasConn then
+                    local ok, cons = pcall(getconnections, inst.OnClientEvent)
+                    if ok and cons and #cons > 0 then
+                        lines[#lines + 1] = "[RE] " .. r.path
+                        for _, c in ipairs(cons) do
+                            local f = nil
+                            pcall(function() f = c.Function end)
+                            lines[#lines + 1] = "    <- " .. (f and srcOf(f) or "(ฟังก์ชันของ Roblox/อ่านไม่ได้)")
+                        end
+                    end
+                end
+            elseif type(getcallbackvalue) == "function" then
+                local ok, cb = pcall(getcallbackvalue, inst, "OnClientInvoke")
+                if ok and cb then
+                    lines[#lines + 1] = "[RF] " .. r.path
+                    lines[#lines + 1] = "    <- " .. srcOf(cb)
+                end
+            end
+            breathe()
+        end
+        save()
+    end
+
+    if not sb then
+        -- 06: แท็ก
+        UI.step("data", 0.86, "แท็ก + ผู้เล่น")
+        do
+            local lines, save = lineWriter("06_tags.txt", "แท็ก CollectionService (ชื่อแท็ก -> ของที่ติด)")
+            local CS = game:GetService("CollectionService")
+            local ok, tags = pcall(function() return CS:GetAllTags() end)
+            if ok and tags then
+                table.sort(tags)
+                for _, tag in ipairs(tags) do
+                    local okT, items = pcall(function() return CS:GetTagged(tag) end)
+                    items = okT and items or {}
+                    lines[#lines + 1] = ("[%s]  %d ชิ้น"):format(tag, #items)
+                    for i, it in ipairs(items) do
+                        if i > 15 then lines[#lines + 1] = "    … อีก " .. (#items - 15); break end
+                        lines[#lines + 1] = "    " .. path(it) .. " (" .. it.ClassName .. ")" .. attrs(it)
+                    end
+                    breathe()
+                end
+            else
+                lines[#lines + 1] = "อ่านแท็กไม่ได้"
+            end
+            save()
+        end
+        -- 07: ผู้เล่นทุกคน
+        do
+            local lines, save = lineWriter("07_players.txt", "ผู้เล่นในเซิร์ฟ (เฉพาะที่เกมเปิดให้ทุกคนเห็น)")
+            for _, pl in ipairs(Players:GetPlayers()) do
+                lines[#lines + 1] = ("%s (@%s) id=%d%s%s"):format(pl.DisplayName, pl.Name, pl.UserId, pl == LocalPlayer and "  <- เรา" or "", attrs(pl))
+                local ls = pl:FindFirstChild("leaderstats")
+                if ls then for _, v in ipairs(ls:GetChildren()) do lines[#lines + 1] = "    " .. v.Name .. valueOf(v) end end
+                if pl.Character then lines[#lines + 1] = "    ตัวละคร" .. attrs(pl.Character) end
+                breathe()
+            end
+            save()
+        end
+        -- 08: ไอดีเสียง / ท่าทาง / รูป
+        UI.step("data", 0.9, "ไอดีเสียง / รูป")
+        do
+            local lines, save = lineWriter("08_assets.txt", "ไอดีไฟล์ที่ใช้ในเกม (ไอดี  xจำนวนที่ใช้  ตัวอย่างที่อยู่)")
+            local groups = { Sound = {}, Animation = {}, Image = {} }
+            local KIND = { Sound = { "Sound", "SoundId" }, Animation = { "Animation", "AnimationId" }, ImageLabel = { "Image", "Image" }, ImageButton = { "Image", "Image" }, Decal = { "Image", "Texture" }, Texture = { "Image", "Texture" } }
+            for _, inst in ipairs(everything) do
+                local k = KIND[inst.ClassName]
+                if k then
+                    local ok, id = pcall(function() return inst[k[2]] end)
+                    if ok and type(id) == "string" and id ~= "" then
+                        local e = groups[k[1]][id]
+                        if e then e.n = e.n + 1 else groups[k[1]][id] = { id = id, n = 1, at = path(inst) } end
+                    end
+                end
+                breathe()
+            end
+            for _, kind in ipairs({ "Sound", "Animation", "Image" }) do
+                local arr = {}
+                for _, e in pairs(groups[kind]) do arr[#arr + 1] = e end
+                table.sort(arr, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.id < b.id end)
+                lines[#lines + 1] = ("## %s (%d)"):format(kind, #arr)
+                for i, e in ipairs(arr) do
+                    if i > 2000 then lines[#lines + 1] = "… ตัดไว้แค่นี้"; break end
+                    lines[#lines + 1] = ("%s  x%d  %s"):format(e.id, e.n, e.at)
+                end
+                lines[#lines + 1] = ""
+            end
+            save()
+        end
+        out("")
+    end
+    UI.step("data", 1, ("%d โมดูล"):format(JOB.modules))
+
+    ---------------------------------------------------------------- สคริปต์
+    UI.step("code", 0, "รวบรวมสคริปต์")
+    local scripts, seenScript, running = {}, {}, {}
+    local function add(inst)
+        if typeof(inst) ~= "Instance" or seenScript[inst] or not SCRIPT_CLASS[inst.ClassName] then return end
+        seenScript[inst] = true
+        local name = path(inst)
+        if not skip(name) and (not sb or hasWord(name)) then scripts[#scripts + 1] = { inst = inst, path = name } end
+    end
+    for _, inst in ipairs(everything) do add(inst); breathe() end
+    if type(getnilinstances) == "function" then
+        pcall(function() for _, s in ipairs(getnilinstances()) do add(s) end end)
+    end
+    if type(getrunningscripts) == "function" then -- ตัวที่กำลังทำงาน (รวมตัวที่ถูกย้ายไปซ่อน/ไม่มีพ่อ)
+        pcall(function() for _, s in ipairs(getrunningscripts()) do if typeof(s) == "Instance" then running[s] = true; add(s) end end end)
+    end
+    table.sort(scripts, function(a, b) return a.path < b.path end)
+    out("==== สคริปต์ (" .. #scripts .. ")" .. (canDecompile and "" or "  * ตัวรันนี้ decompile ไม่ได้ มีแค่รายชื่อ"))
+    local nRun = 0
+    for _, s in ipairs(scripts) do
+        local isOn = running[s.inst]
+        if isOn then nRun = nRun + 1 end
+        out(s.inst.ClassName .. "  " .. s.path .. (isOn and "  [กำลังทำงาน]" or ""))
+    end
+    out(type(getrunningscripts) == "function" and ("(กำลังทำงานอยู่ %d ตัว)"):format(nRun) or "(ตัวรันนี้ไม่มี getrunningscripts ดูไม่ได้ว่าตัวไหนกำลังทำงาน)")
+    JOB.scripts = #scripts
+
+    -- โค้ดบรรทัดไหนส่ง Remote ไหน (หลักฐานจากโค้ดอย่างเดียว ไม่ได้ยืนยันว่ารันจริง)
+    -- กวาดคำในโค้ดรอบเดียวแล้วเทียบกับรายชื่อ Remote (เดิมค้นทั้งไฟล์ซ้ำทุก Remote เกมที่มี Remote เยอะค้างยาว)
+    local byName, calls = {}, {}
+    for _, r in ipairs(remotes) do byName[r.name] = byName[r.name] or {}; table.insert(byName[r.name], r.path) end
+    local function mentioned(text)
+        local hit, list = {}, {}
+        for _, pattern in ipairs({ "%.([%a_][%w_]*)", '"([^"\n]+)"', "'([^'\n]+)'" }) do
+            for word in string.gmatch(text, pattern) do
+                if byName[word] and not hit[word] then
+                    hit[word] = true
+                    for _, p in ipairs(byName[word]) do list[#list + 1] = p end
+                end
+                breathe()
             end
         end
-        if pl.Character then lines[#lines + 1] = "    ตัวละคร" .. attrs(pl.Character) end
+        table.sort(list)
+        return list
     end
-    save()
+    local function mapCalls(item, code)
+        if not (string.find(code, "FireServer", 1, true) or string.find(code, "InvokeServer", 1, true)) then return end
+        local lines, sets = {}, {}
+        for line in string.gmatch(code .. "\n", "(.-)\n") do
+            lines[#lines + 1] = line
+            local name, value = string.match(line, "^%s*local%s+([%w_]+)%s*=%s*(.+)")
+            if not name then name, value = string.match(line, "^%s*([%w_]+)%s*=%s*(.+)") end
+            if name then sets[name] = sets[name] or {}; table.insert(sets[name], { #lines, value }) end -- ตัวแปรนี้ถูกตั้งค่าบรรทัดไหนบ้าง
+            breathe()
+        end
+        local everywhere
+        for n, line in ipairs(lines) do
+            for _, method in ipairs({ "FireServer", "InvokeServer" }) do
+                if string.find(line, method, 1, true) and not string.match(line, "^%s*%-%-") then
+                    local context = {}
+                    for j = math.max(1, n - 2), math.min(#lines, n + 4) do context[#context + 1] = j .. ": " .. lines[j] end
+                    local receiver = string.match(line, "([%w_%.]+)%s*:%s*" .. method .. "%s*%(")
+                    local evidence = line
+                    local alias, bound = receiver and string.match(receiver, "^([%w_]+)$"), n - 1
+                    for _ = 1, 8 do -- ไล่ตัวแปรย้อนขึ้นไปว่าเอามาจาก Remote ไหน
+                        local found
+                        for k = #(alias and sets[alias] or {}), 1, -1 do if sets[alias][k][1] <= bound then found = sets[alias][k]; break end end
+                        if not found then break end
+                        evidence = evidence .. "\n" .. found[2]
+                        context[#context + 1] = "binding " .. found[1] .. ": " .. lines[found[1]]
+                        alias, bound = string.match(found[2], "^%s*([%w_]+)%s*;?%s*$"), found[1] - 1
+                    end
+                    local near = mentioned(evidence)
+                    if #near == 0 then everywhere = everywhere or mentioned(code) end
+                    calls[#calls + 1] = { script = item.path, line = n, method = method, receiver = receiver or "dynamic",
+                        evidence = #near > 0 and "call / simple alias evidence" or "same-source candidates only",
+                        candidates = #near > 0 and near or everywhere, context = table.concat(context, "\n") }
+                end
+            end
+            breathe()
+        end
+    end
+
+    pcall(writefile, ROOT .. "/00_index.txt", table.concat(index, "\n")) -- เขียนไว้ก่อน เผื่อเกมหลุดตอนถอดโค้ด
+    if canDecompile then
+        -- แคชโค้ดที่ถอดแล้ว (ใช้ร่วมกับของ v3): สคริปต์ที่ไม่เปลี่ยน อ่านจากไฟล์ ไม่ต้องถอดใหม่
+        ensureFolder(BASE)
+        ensureFolder(BASE .. "/cache_v3")
+        local cache = readJSON(BASE .. "/resume_v3.json") or readJSON(BASE .. "/resume_v3.previous.json")
+        if not cache or cache.version ~= 3 or type(cache.entries) ~= "table" then cache = { version = 3, entries = {} } end
+        breathe()
+        local fresh, fromCache, failed = 0, 0, 0
+        local function saveCache() if fresh > 0 then fresh = 0; writeJSON(BASE .. "/resume_v3.json", cache) end end
+        JOB.onEnd[#JOB.onEnd + 1] = saveCache
+        local fileNo, buf, size = 1, {}, 0
+        local function flush()
+            if #buf == 0 then return end
+            local name = "scripts_" .. fileNo .. ".txt"
+            put(name, table.concat(buf))
+            out(name .. " = " .. size .. " bytes")
+            fileNo, buf, size = fileNo + 1, {}, 0
+        end
+        JOB.onEnd[#JOB.onEnd + 1] = flush
+        for i, item in ipairs(scripts) do
+            local key
+            if type(getscripthash) == "function" then
+                local ok, h = pcall(getscripthash, item.inst)
+                if ok and type(h) == "string" and h ~= "" then key = item.inst.ClassName .. "\0" .. item.path .. "\0" .. h end
+            end
+            local code, mark
+            local e = CONFIG.resume and key and cache.entries[key]
+            if type(e) == "table" and type(e.file) == "string" and string.match(e.file, "^[%w_]+%.lua$") and type(e.digest) == "string" then
+                local ok, text = pcall(readfile, BASE .. "/cache_v3/" .. e.file)
+                if ok and type(text) == "string" and #text == tonumber(string.match(e.digest, "_(%d+)$")) then -- ยาวตรงกับที่จดไว้ = ไฟล์ไม่เสีย
+                    code, mark, fromCache = text, e.digest, fromCache + 1
+                end
+            end
+            if not code then
+                local ok, finished = false, false
+                local result
+                local thread = task.spawn(function() ok, result = pcall(decompile, item.inst); finished = true end)
+                local limit = os.clock() + CONFIG.decompileTimeout
+                while not finished and os.clock() < limit do pause() end
+                if not finished then pcall(task.cancel, thread); result = "decompile timed out" end
+                if finished and ok and type(result) == "string" then
+                    code, mark = result, digest(result)
+                    if key then
+                        local name = digest(key) .. "_" .. mark .. ".lua"
+                        if pcall(writefile, BASE .. "/cache_v3/" .. name, code) then
+                            cache.entries[key] = { file = name, digest = mark }
+                            fresh = fresh + 1
+                            if fresh >= 60 then saveCache() end
+                        end
+                    end
+                else
+                    failed = failed + 1
+                    result = "-- Could not decompile: " .. string.gsub(tostring(result), "[\r\n]", " ")
+                end
+                item.failed = not code and result
+            end
+            if not sb then snapshot["script | " .. clean(item.path)] = mark or "<unavailable>" end
+            if code then mapCalls(item, code) end
+            local block = "\n-- ==== " .. item.path .. " (" .. item.inst.ClassName .. ")" .. (running[item.inst] and " [running]" or "") .. "\n" .. (code or item.failed) .. "\n"
+            if size + #block > CONFIG.chunkSize then flush() end -- ไฟล์เดียวใหญ่เกินก็ไม่ตัดกลางสคริปต์
+            buf[#buf + 1] = block
+            size = size + #block
+            UI.step("code", i / (#scripts + 1), ("%d/%d%s"):format(i, #scripts, fromCache > 0 and (" • จำไว้แล้ว " .. fromCache) or ""))
+            breathe()
+        end
+        flush()
+        saveCache()
+        out("decompile failures: " .. failed)
+        out("resumed from cache: " .. fromCache)
+        JOB.failed = failed
+    end
+    UI.step("code", 1, ("%s สคริปต์"):format(commas(#scripts)))
+
+    ---------------------------------------------------------------- สรุป
+    UI.step("diff", 0, "หาว่าโค้ดไหนส่ง Remote")
+    do
+        local lines = { "โค้ดบรรทัดไหนส่ง Remote ไหน: เดาจากโค้ดอย่างเดียว (candidate) ไม่ได้ยืนยันว่ารันจริง",
+            "ค่าที่ส่งจริงตอนเล่น ดูใน 12_remote_trace.txt", "" }
+        local byRemote = {}
+        for _, c in ipairs(calls) do
+            lines[#lines + 1] = c.script .. ":" .. c.line .. " | " .. c.method
+            lines[#lines + 1] = "Receiver: " .. c.receiver .. " | " .. c.evidence
+            lines[#lines + 1] = "Candidates: " .. (#c.candidates > 0 and table.concat(c.candidates, ", ") or "UNRESOLVED / dynamic / alias")
+            lines[#lines + 1] = c.context .. "\n"
+            for _, r in ipairs(c.candidates) do byRemote[r] = byRemote[r] or {}; table.insert(byRemote[r], c.script .. ":" .. c.line) end
+            breathe()
+        end
+        lines[#lines + 1] = "==== Remote -> จุดที่น่าจะส่ง"
+        for _, r in ipairs(remotes) do
+            if r.wanted then lines[#lines + 1] = r.path .. " -> " .. (byRemote[r.path] and table.concat(byRemote[r.path], ", ") or "ไม่เจอในโค้ด") end
+            breathe()
+        end
+        put("11_remote_calls.txt", table.concat(lines, "\n"))
+        out("11_remote_calls.txt = โค้ดที่ส่ง Remote " .. #calls .. " จุด")
+    end
+
+    ---------------------------------------------------------------- เทียบกับครั้งก่อน
+    if not sb then
+        UI.step("diff", 0.25, "อ่านดัมป์ครั้งก่อน")
+        local meta = readJSON(BASE .. "/snapshot_v4.json")
+        local old, oldTime
+        if meta and type(meta.parts) == "number" then
+            old, oldTime = {}, meta.time
+            for i = 1, meta.parts do
+                for k, v in pairs(readJSON(BASE .. "/snapshot_v4_" .. i .. ".json") or {}) do old[k] = v end
+                breathe()
+            end
+        else -- ครั้งแรกหลังอัปเดต: ใช้ของ v3 ที่มีอยู่
+            meta = readJSON(BASE .. "/snapshot_latest.json")
+            if meta and type(meta.entries) == "table" then old, oldTime = meta.entries, meta.time end
+        end
+        breathe()
+        local diff = { "เทียบกับดัมป์ครั้งก่อน" .. (oldTime and (" (" .. tostring(oldTime) .. ")") or "") .. " • เฉพาะของที่เครื่องเราเห็น",
+            "\"หายไป\" อาจแค่ยังไม่โหลด / คนละเซิร์ฟ ไม่ได้แปลว่าเกมลบเสมอไป", "" }
+        local added, changed, gone = 0, 0, 0
+        if not old then
+            diff[#diff + 1] = "ยังไม่มีดัมป์ครั้งก่อนให้เทียบ เก็บครั้งนี้ไว้แล้ว ครั้งหน้าจะบอกได้ว่าเกมเปลี่ยนอะไร"
+        else
+            UI.step("diff", 0.45, "เทียบกับครั้งก่อน")
+            -- ตารางในโมดูล -> ที่อยู่ของแต่ละค่า (Rates.Common = 70) เทียบทีละค่า บอกเฉพาะที่เปลี่ยน
+            local function flat(text)
+                local map, order, stack = {}, {}, {}
+                for line in string.gmatch(text, "[^\n]+") do
+                    local pad, key, val = string.match(line, "^(%s*)(.-) = (.*)$")
+                    if key then
+                        local d = #pad // 2
+                        stack[d] = key
+                        if val ~= "{" then
+                            local names = {}
+                            for j = 1, d - 1 do names[j] = stack[j] or "?" end
+                            names[#names + 1] = key
+                            local p = table.concat(names, ".")
+                            if map[p] == nil then order[#order + 1] = p end
+                            map[p] = string.gsub(val, ",$", "")
+                        end
+                    end
+                    breathe()
+                end
+                return map, order
+            end
+            -- ไม่ใช่การอัปเดตของเกม: ของ Roblox เอง (v3 เคยเก็บ) และผู้เล่นคนอื่นที่เข้าออกเซิร์ฟ
+            local me = "Players." .. LocalPlayer.Name
+            local function matters(k)
+                local name = string.match(k, "^%w+ | (.*)$") or k
+                if CONFIG.skipRoblox and ROBLOX_SERVICE[string.match(name, "^[^%. ]+") or ""] then return false end
+                return string.sub(name, 1, 8) ~= "Players." or string.sub(name, 1, #me) == me
+            end
+            local ORDER = { remote = "1", module = "2", script = "3", value = "4", attribute = "5" } -- เรื่องสำคัญขึ้นก่อน
+            -- หาเฉพาะที่ต่างก่อน แล้วค่อยเรียงเฉพาะพวกนั้น (เรียงทั้งหมดหลายหมื่นรายการทีเดียว เกมสะดุด)
+            local list = {}
+            local function note(kind, k)
+                list[#list + 1] = { kind = kind, key = k, rank = (kind == "หายไป" and "9" or "0") .. (ORDER[string.match(k, "^%w+") or ""] or "9") .. k }
+            end
+            local seen, total = 0, #everything
+            for k, v in pairs(snapshot) do
+                local before = old[k]
+                if before ~= clean(v) and matters(k) then note(before == nil and "เพิ่ม" or "เปลี่ยน", k) end
+                seen = seen + 1
+                if seen % 1000 == 0 then UI.step("diff", 0.45 + 0.15 * math.min(1, seen / total)) end
+                breathe()
+            end
+            for k in pairs(old) do
+                if snapshot[k] == nil and matters(k) then note("หายไป", k) end
+                breathe()
+            end
+            sortBig(list, function(a, b) return a.rank < b.rank end)
+            for _, item in ipairs(list) do
+                local k = item.key
+                if item.kind == "หายไป" then
+                    gone = gone + 1
+                    diff[#diff + 1] = "หายไป " .. k
+                elseif item.kind == "เพิ่ม" then
+                    local v = clean(snapshot[k])
+                    added = added + 1
+                    diff[#diff + 1] = "เพิ่ม " .. k .. (#v <= 2000 and (" = " .. v) or (" (ยาว " .. #v .. " ตัวอักษร ดูใน 04_data)"))
+                else
+                    local v, before = clean(snapshot[k]), tostring(old[k])
+                    changed = changed + 1
+                    if string.sub(k, 1, 6) == "module" then
+                        diff[#diff + 1] = "เปลี่ยน " .. k
+                        local a, orderA = flat(before)
+                        local b, orderB = flat(v)
+                        local shown = 0
+                        local function line(text) shown = shown + 1; if shown <= 400 then diff[#diff + 1] = text end end
+                        for _, p in ipairs(orderB) do
+                            if a[p] == nil then line("    + " .. p .. " = " .. b[p]) elseif a[p] ~= b[p] then line("    ~ " .. p .. ": " .. a[p] .. "  ->  " .. b[p]) end
+                            breathe()
+                        end
+                        for _, p in ipairs(orderA) do if b[p] == nil then line("    - " .. p .. " = " .. a[p]) end; breathe() end
+                        if shown > 400 then diff[#diff + 1] = "    ... อีก " .. (shown - 400) .. " ค่า" end
+                        if shown == 0 then diff[#diff + 1] = #orderB == 0 and ("    เดิม " .. cut(before, 300) .. "\n    ใหม่ " .. cut(v, 300)) or "    (ลำดับ/รูปแบบเปลี่ยน ค่าเท่าเดิม)" end
+                    elseif string.sub(k, 1, 6) == "script" then
+                        diff[#diff + 1] = "เปลี่ยน " .. k .. "  (โค้ดถูกแก้)"
+                    else
+                        diff[#diff + 1] = "เปลี่ยน " .. k .. "\n    เดิม " .. before .. "\n    ใหม่ " .. v
+                    end
+                end
+                breathe()
+            end
+            table.insert(diff, 3, ("เพิ่ม %d • เปลี่ยน %d • หายไป %d"):format(added, changed, gone))
+            JOB.changes = ("เพิ่ม %d เปลี่ยน %d หาย %d"):format(added, changed, gone)
+        end
+        put("13_changes.txt", table.concat(diff, "\n"))
+        out("13_changes.txt = เทียบกับครั้งก่อน" .. (JOB.changes and (": " .. JOB.changes) or ": ยังไม่มีให้เทียบ"))
+        breathe()
+        -- เก็บครั้งนี้ไว้เทียบครั้งหน้า แบ่งเป็นไฟล์เล็กๆ (เดิมก้อนเดียวหลาย MB เขียนทีเกมค้าง)
+        UI.step("diff", 0.75, "จำไว้เทียบครั้งหน้า")
+        ensureFolder(BASE)
+        local part, size, parts, okAll = {}, 0, 0, true
+        local function flushPart()
+            if next(part) == nil then return end
+            parts = parts + 1
+            okAll = writeJSON(BASE .. "/snapshot_v4_" .. parts .. ".json", part) and okAll
+            part, size = {}, 0
+            breathe()
+        end
+        for k, v in pairs(snapshot) do
+            part[k] = clean(v)
+            size = size + #k + #v
+            if size > 300000 then flushPart() end
+        end
+        flushPart()
+        if okAll then writeJSON(BASE .. "/snapshot_v4.json", { version = 4, parts = parts, placeVersion = tostring(game.PlaceVersion), time = os.date("%Y-%m-%d %H:%M") }) end
+    end
+    UI.step("diff", 1, JOB.changes or "")
 end
 
--- 08: ไอดีเสียง / ท่าทาง / รูป
-stage = "ไอดีไฟล์"
-do
-    local lines, save = lineWriter("08_assets.txt", "ไอดีไฟล์ที่ใช้ในเกม (ไอดี  xจำนวนที่ใช้  ตัวอย่างที่อยู่)")
-    local groups = { Sound = {}, Animation = {}, Image = {} }
-    local function addId(kind, id, inst)
-        if not id or id == "" then return end
-        local g = groups[kind]
-        local e = g[id]
-        if not e then g[id] = { n = 1, at = path(inst) } else e.n += 1 end
+---------------------------------------------------------------- จับ Remote หลังดัมป์
+local function record(mode, seconds)
+    JOB.stage = "จับ Remote"
+    UI.show("rec", 14 + 112 + PAD)
+    UI.fold(true) -- ย่อเหลือแถบเดียว จะได้เห็นเกมแล้วกดปุ่มได้
+    if UI.gui and not UI.moved then tween(UI.win, 0.4, { Position = UDim2.new(0.5, 0, 0, 8) }) end
+    REC.start(seconds, mode == "sb", JOB.pool)
+    local savedAt = os.clock()
+    local function text() return REC.text(("จับจริง %.0f วินาที"):format(math.min(seconds, os.clock() - REC.t0))) end
+    while os.clock() < REC.untilT and not JOB.stop do
+        local left = REC.untilT - os.clock()
+        UI.sub(("เหลือ %s • ส่ง %s รับ %s"):format(clock(left), commas(REC.sent), commas(REC.got)))
+        UI.bar(1 - left / seconds)
+        if UI.gui then
+            UI.sent.Text, UI.got.Text = commas(REC.sent), commas(REC.got)
+            UI.lastRemote.Text = REC.note or (REC.last and ("ล่าสุด: " .. REC.last)) or "ยังไม่มีคำสั่ง"
+        end
+        if os.clock() - savedAt > 10 then -- เซฟเป็นระยะ เผื่อเกมหลุดกลางทาง
+            savedAt = os.clock()
+            pcall(writefile, ROOT .. "/12_remote_trace.txt", text())
+        end
+        task.wait(0.25)
     end
-    local pool = everything
-    pcall(function()
-        local pg2 = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        if pg2 then pool = table.clone(everything); for _, d in ipairs(pg2:GetDescendants()) do pool[#pool + 1] = d end end
+    REC.finish()
+    put("12_remote_trace.txt", text())
+    JOB.trace = REC.sent + REC.got
+end
+
+---------------------------------------------------------------- ตัวคุมงาน
+local function run()
+    if JOB.running then return end
+    local mode, seconds, name = CONFIG.mode, CONFIG.recordSeconds, JOB.placeName
+    if mode == "remote" and seconds <= 0 then seconds = 120 end
+    table.clear(JOB)
+    JOB.running, JOB.placeName, JOB.files, JOB.bytes, JOB.stage = true, name, 0, 0, "เริ่ม"
+    JOB.onEnd, JOB.modules, JOB.scripts = {}, 0, 0
+    local t0 = os.clock()
+    sliceAt = t0
+    UI.prepare(mode)
+    UI.show(mode == "remote" and "rec" or "run", mode == "remote" and 14 + 112 + PAD or 14 + UI.runHeight + PAD)
+    UI.recording(false)
+    task.spawn(function()
+        while JOB.running and UI.gui do UI.timer.Text = clock(os.clock() - t0); task.wait(0.5) end
     end)
-    for _, inst in ipairs(pool) do
-        pcall(function()
-            if inst:IsA("Sound") then addId("Sound", inst.SoundId, inst)
-            elseif inst:IsA("Animation") then addId("Animation", inst.AnimationId, inst)
-            elseif inst:IsA("ImageLabel") or inst:IsA("ImageButton") then addId("Image", inst.Image, inst)
-            elseif inst:IsA("Decal") then addId("Image", inst.Texture, inst) end
-        end)
+    local function guard(fn)
+        return xpcall(fn, function(e) return e == STOP and STOP or tostring(e) .. "\n" .. debug.traceback() end)
     end
-    for _, kind in ipairs({ "Sound", "Animation", "Image" }) do
-        local arr = {}
-        for id, e in pairs(groups[kind]) do arr[#arr + 1] = { id = id, n = e.n, at = e.at } end
-        table.sort(arr, function(a, b) return a.n > b.n end)
-        lines[#lines + 1] = ("## %s (%d)"):format(kind, #arr)
-        for i, e in ipairs(arr) do
-            if i > 2000 then lines[#lines + 1] = "… ตัดไว้แค่นี้"; break end
-            lines[#lines + 1] = ("%s  x%d  %s"):format(e.id, e.n, e.at)
-        end
-        lines[#lines + 1] = ""
+    local ok, err = guard(function()
+        ensureFolder("GameDump")
+        local base = "GameDump/" .. placeId .. "_" .. os.date("%m%d_%H%M") .. (mode == "sb" and "_SB" or mode == "remote" and "_REMOTE" or "")
+        local n = 1
+        ROOT = base
+        while type(isfolder) == "function" and isfolder(ROOT) do n = n + 1; ROOT = base .. "_" .. n end
+        ensureFolder(ROOT)
+        if CONFIG.intercept then saveIntercepted() end
+        dump(mode)
+    end)
+    local stopped = not ok and err == STOP
+    if (ok or stopped) and not UI.closed then JOB.stop = nil end
+    if ok and seconds > 0 and CONFIG.recordRemotes and not JOB.stop then
+        UI.recording(true)
+        ok, err = guard(function() record(mode, seconds) end)
+        if not ok and err == STOP then ok = true end -- กด "พอแล้ว" ตอนกำลังเริ่มจับ
+        REC.finish()
+        if not UI.closed then JOB.stop = nil end
     end
-    save()
+    for i = #JOB.onEnd, 1, -1 do pcall(JOB.onEnd[i]) end -- เขียนส่วนที่ค้าง + สรุป (หยุดกลางทางก็ยังได้ไฟล์)
+    JOB.onEnd = nil
+    if CONFIG.intercept then saveIntercepted() end
+    local bad = not ok and not stopped and (string.match(tostring(err), "^[^\n]*")) or nil -- บรรทัดแรก = สาเหตุ
+    if bad then
+        log("พังตอน " .. JOB.stage .. ": " .. tostring(err))
+        pcall(writefile, (ROOT or "GameDump") .. "/error.txt", "GameDump " .. VERSION .. "\nพังตอน " .. JOB.stage .. "\n" .. tostring(err))
+    end
+    local took = clock(os.clock() - t0)
+    local info = { bad = bad, warn = stopped, path = ROOT or "GameDump" }
+    if bad then
+        info.title, info.sub = "ดัมป์พังตอน " .. JOB.stage, "แคปหน้านี้ส่งมาได้เลย • ไฟล์ที่ได้ก่อนพังยังใช้ได้"
+    elseif stopped then
+        info.title, info.sub = "หยุดแล้ว", "บันทึกเท่าที่ได้ • " .. took
+    else
+        info.title = "ดัมป์เสร็จแล้ว"
+        info.sub = "ใช้เวลา " .. took .. (JOB.changes and (" • เทียบครั้งก่อน: " .. JOB.changes) or "") .. ((JOB.failed or 0) > 0 and (" • ถอดไม่ได้ " .. JOB.failed) or "")
+    end
+    info.stats = mode == "remote" and { { "ส่งไป", commas(REC.sent or 0) }, { "ส่งมา", commas(REC.got or 0) }, { "ไฟล์", tostring(JOB.files) } }
+        or { { "สคริปต์", commas(JOB.scripts) }, { "ไฟล์", tostring(JOB.files) }, { "ขนาดรวม", sizeText(JOB.bytes) } }
+    log(info.title .. " • " .. info.sub .. " • " .. info.path)
+    JOB.pool, REC.rows, REC.stat = nil, {}, {}
+    JOB.running = false
+    if not UI.closed then UI.finish(info) end
 end
-out("")
 
-out("==== สคริปต์ (" .. #scripts .. ")" .. (canDecompile and "" or "  * ตัวรันนี้ decompile ไม่ได้ มีแค่รายชื่อ"))
-local nRun = 0
-for _, s in ipairs(scripts) do
-    local on = running[s.inst]
-    if on then nRun += 1 end
-    out(s.inst.ClassName .. "  " .. s.path .. (on and "  [กำลังทำงาน]" or ""))
-end
-if typeof(getrunningscripts) == "function" then
-    out(("(กำลังทำงานอยู่ %d ตัว)"):format(nRun))
-else
-    out("(ตัวรันนี้ไม่มี getrunningscripts ดูไม่ได้ว่าตัวไหนกำลังทำงาน)")
-end
-
-local indexText = table.concat(index, "\n")
-writefile(ROOT .. "/00_index.txt", indexText)
-notify("เซฟสรุปแล้ว กำลัง decompile " .. #scripts .. " สคริปต์...")
-
-if not canDecompile then
-    notify("เสร็จ (ไม่มี decompile) ไฟล์: " .. ROOT .. "/00_index.txt")
+---------------------------------------------------------------- เริ่ม
+if type(writefile) ~= "function" or type(makefolder) ~= "function" then
+    notify("ตัวรันนี้ไม่มี writefile / makefolder เซฟไฟล์ไม่ได้")
     return
 end
-
-stage = "decompile"
-local fileNo, buf, size, failed = 1, {}, 0, 0
-local function flush()
-    if #buf == 0 then return end
-    writefile(ROOT .. "/scripts_" .. fileNo .. ".txt", table.concat(buf))
-    fileNo += 1
-    buf, size = {}, 0
-end
-local hashes = {}
-for i, s in ipairs(scripts) do
-    local hash
-    if typeof(getscripthash) == "function" then
-        pcall(function() hash = getscripthash(s.inst) end)
-    end
-    local body
-    if hash and hashes[hash] then
-        body = "-- (โค้ดเหมือนกับ " .. hashes[hash] .. ")\n"
-    else
-        -- บาง decompile ค้างกับสคริปต์ใหญ่: รอไม่เกิน 10 วิ แล้วข้ามไปตัวถัดไป
-        local ok, src, finished = false, "ค้างเกิน 10 วิ", false
-        task.spawn(function()
-            ok, src = pcall(decompile, s.inst)
-            finished = true
-        end)
-        local waitUntil = os.clock() + 10
-        while not finished and os.clock() < waitUntil do task.wait(0.05) end
-        if not finished then ok, src = false, "ค้างเกิน 10 วิ (ข้าม)" end
-        if ok and typeof(src) == "string" then
-            body = src
-        else
-            failed += 1
-            body = "-- decompile ไม่ได้: " .. tostring(src) .. "\n"
-        end
-        if hash then hashes[hash] = s.path end
-    end
-    local block = "\n-- ==== " .. s.path .. " (" .. s.inst.ClassName .. ")" .. (running[s.inst] and " [กำลังทำงาน]" or "") .. "\n" .. body .. "\n"
-    if size + #block > CONFIG.chunkSize then flush() end
-    buf[#buf + 1] = block
-    size += #block
-    if i % 10 == 0 then task.wait() end
-    if i % 100 == 0 then notify("decompile " .. i .. "/" .. #scripts) end
-end
-flush()
-
--- Save Intercepted ครั้งสุดท้าย
-saveIntercepted()
-
-notify(string.format("เสร็จ! %d สคริปต์ (พลาด %d) %d ไฟล์โค้ด อยู่ใน %s", #scripts, failed, fileNo - 1, ROOT))
-pcall(function()
-    if typeof(setclipboard) == "function" then setclipboard(indexText) end
+assert(LocalPlayer, "ต้องรันฝั่งผู้เล่น หลังเข้าเกมแล้ว")
+shared.__GameDumpV4 = UI
+task.spawn(function() -- ชื่อเกม (ถามเบื้องหลัง ไม่ต้องรอ)
+    local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+    JOB.placeName = ok and type(info) == "table" and info.Name or "?"
+    if UI.gui and UI.page == "start" and JOB.placeName ~= "?" then UI.sub(JOB.placeName) end
 end)
-end
-
-local ok, err = xpcall(main, debug.traceback)
-if not ok then
-    notify("Dump พังตอน " .. stage .. ": " .. tostring(err):sub(1, 150))
-    warn("[Dump] " .. tostring(err))
+local built, why = pcall(UI.build, function() task.spawn(run) end)
+if not built then -- เปิดหน้าต่างไม่ได้ ก็ยังดัมป์ได้
+    log("เปิดหน้าต่างไม่ได้: " .. tostring(why))
+    if UI.gui then pcall(function() UI.gui:Destroy() end); UI.gui = nil end
+    notify("เปิดหน้าต่างไม่ได้ ดัมป์ให้เลยแบบไม่มีหน้าต่าง")
+    task.spawn(run)
+elseif CONFIG.autoStart then
+    task.spawn(run)
 end
