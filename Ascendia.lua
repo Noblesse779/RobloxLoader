@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.1"
+local VERSION = "2.2"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -24,11 +24,11 @@ local function V3(x, y, z) return Vector3.new(x, y, z) end
 local Cfg = {
     -- ฟาร์ม
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
-    m1 = true, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
+    m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
     boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, weak = {},
     -- เควส
-    quest = false, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
+    quest = false, questFirst = true, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
     -- ของ
     equip = false, equipClass = false, keepWeapon = false, sell = false, sellRar = { Common = true }, sellCat = { Weapons = true, Armors = true, Accessories = true },
     sellAt = 10, keepHigh = true, mail = false, passClaim = true, passBoost = true, arrows = false, arrowMin = 50,
@@ -45,7 +45,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, coded = 0, cfgVer = 2,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, coded = 0, cfgVer = 3,
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -66,6 +66,10 @@ function Store.load()
         if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) and not (from and OWN[k]) then Cfg[k] = v end
     end
     if (tonumber(t.cfgVer) or 1) < 2 then Cfg.moveMode = DEFAULTS.moveMode end -- v1.9 เปลี่ยนจากบินเป็นวาร์ป (ครั้งเดียว)
+    if (tonumber(t.cfgVer) or 1) < 3 and Cfg.kaitun then -- v2.2 ไก่ตันเปิดสกิลทรีกับสุ่มครบทุกหัวข้อ (คนที่เปิดไก่ตันค้างไว้ ครั้งเดียว)
+        for k in DEFAULTS.treePick do Cfg.treePick[k] = true end
+        for _, k in { "tree", "spinRace", "spinLineage", "spinBlessing", "fast" } do Cfg[k] = true end
+    end
     Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
 function Store.save()
@@ -376,6 +380,20 @@ function F.reach()
     if F.rv then return F.rv, true end
     return 11, false
 end
+function F.middle(e) -- รวมมอนอยู่: ขยับไปกลางกลุ่ม และหันด้านกว้างของกล่องตีไปตามแนวที่มอนเรียงกัน
+    local sum, n, far, fd = Vector3.zero, 0, nil, 0
+    if Cfg.gather and e == F.foe and not e.boss then
+        for _, o in W.scan() do
+            if o.m ~= e.m and o.h.Health > 0 and o.r.Parent then
+                local v = (o.r.Position - e.r.Position) * V3(1, 0, 1); local d = v.Magnitude
+                if d < 8 then sum += v; n += 1; if d > fd then far, fd = v, d end end
+            end
+        end
+    end
+    if n == 0 or fd < 0.5 then return Vector3.zero, V3(0.05, 0, 0.3) end
+    local mid = sum / (n + 1); if mid.Magnitude > 2.5 then mid = mid.Unit * 2.5 end -- ตัวหลักต้องยังอยู่ในกล่องตี
+    local u = far.Unit; return mid, V3(-u.Z, 0, u.X) * 0.3
+end
 function F.spot(e) -- จุดยืน + หันหน้า
     local r = e.r; local c = r.Position
     local half = math.max(r.Size.X, r.Size.Z) / 2
@@ -390,8 +408,9 @@ function F.spot(e) -- จุดยืน + หันหน้า
     local pos = Cfg.pos
     if F.alt then pos = pos == "ลอยเหนือหัว" and "ด้านหลัง" or "ลอยเหนือหัว" end
     if pos == "ลอยเหนือหัว" then
-        local p = c + V3(0, r.Size.Y / 2 + math.clamp(Cfg.height, 2, 6.5), 0)
-        return CFrame.lookAt(p + V3(0.05, 0, 0.3), c)
+        local mid, tilt = F.middle(e)
+        local p = c + mid + V3(0, r.Size.Y / 2 + math.clamp(Cfg.height, 2, 6.5), 0)
+        return CFrame.lookAt(p + tilt, c + mid)
     end
     local look = r.CFrame.LookVector * V3(1, 0, 1); look = look.Magnitude > 0.05 and look.Unit or V3(0, 0, 1)
     if pos == "วนรอบตัว" then local a = os.clock() * 2.2; look = V3(math.cos(a), 0, math.sin(a)) end
@@ -548,7 +567,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
     local epoch, startHp, hpAt, swapped = X.epoch, e.h.Health, os.clock(), false
     local nm = W.name(e.t)
     if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
-    F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e
+    F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e; e.boss = boss
     local rg = W.data(e.t); rg = rg and type(rg.ranged) == "table" and type(rg.ranged.speed) == "number" and rg.ranged or nil
     do local _, h = char(); if F.rests() and h and h.Health / h.MaxHealth * 100 < Cfg.hpLow and not F.rest(e) then return "stop" end end
     if not e.r.Parent then return "lost" end
@@ -561,7 +580,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         if not e.m.Parent or not e.r.Parent then return e.h.Health <= 0 and "dead" or "lost" end
         if e.h.Health <= 0 then return "dead" end
         if valid and not valid() then return "stop" end
-        if e.h.Health < startHp - 0.01 then startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
+        if e.h.Health < startHp - 0.01 then F.dmg[e.t] = math.max(F.dmg[e.t] or 0, startHp - e.h.Health); startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
         if os.clock() - hpAt > (boss and 40 or 18) then return "stuck" end
         if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > 7 then swapped = true; F.alt = not F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
         -- เลือดน้อย: หนีออกนอกระยะแล้วพัก
@@ -616,6 +635,54 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
     end
     return "stop"
 end
+-- ตีไวขึ้น: สั่งฟันทุกเฟรมที่ถึงตัว ไม่ต้องรอรอบหาเป้าของเกม (ทุก 0.25 วิ) ช่วงห่างต่อครั้งเซิร์ฟเวอร์เป็นคนกำหนด
+on(Sv.RunService.Heartbeat, function()
+    local e = F.foe
+    if not (Cfg.fast and Cfg.m1 and F.nat and e and e.r.Parent and e.h.Health > 0) or gameBusy() then return end
+    local c, h, r = char(); if not c or h.Health <= 0 or c:GetAttribute("Mounted") == true or c:GetAttribute("MountBusy") == true then return end
+    if (e.r.Position - r.Position).Magnitude - math.max(e.r.Size.X, e.r.Size.Z) / 2 > F.reach() then return end
+    local M, WC = G.mod("Controllers.Menu"), G.mod("Controllers.WeaponController")
+    if WC and WC.Use and not (M and M.IsOpen == true) then G.call(WC.Use) end
+end)
+-- รวมมอน: แวะไปให้มอนเห็นทีละตัวแล้วกลับมาที่ตัวหลัก มอนจะวิ่งตามมากองเอง (ตำแหน่งมอนเป็นของเซิร์ฟเวอร์ ดึงตรงๆ แล้วตีไม่เข้า)
+F.dmg, F.pulled = {}, setmetatable({}, { __mode = "k" })
+function F.pullable(t) -- ตัวที่ไล่ตามคนและตีประชิด คืนระยะไกลสุดที่ล่อได้
+    local d = W.data(t); local mv = d and type(d.movement) == "table" and d.movement
+    if not mv or W.isBoss(t) or SEA[t] or type(d.ranged) == "table" then return nil end
+    if (tonumber(mv.detectionRange) or 0) < 10 or (tonumber(mv.chaseSpeed) or 0) <= 0 then return nil end
+    return math.min(60, (tonumber(mv.loseTargetRange) or 60) - 8)
+end
+function F.pull(e, set, valid) -- คืน false = มีอย่างอื่นมาแทรก ให้หยุด
+    local _, ranged = F.reach()
+    if not Cfg.gather or ranged or not F.pullable(e.t) or e.h.MaxHealth <= (F.dmg[e.t] or 0) * 2 then return true end -- ตาย 1-2 ที ตีทีละตัวไวกว่า
+    local list, near = {}, 1
+    for _, o in W.scan() do
+        local far = o.m ~= e.m and set[o.t] and o.h.Health > 0 and o.r.Parent and (F.skip[o.m] or 0) < os.clock() and F.pullable(o.t)
+        if far then
+            local d = (o.r.Position - e.r.Position).Magnitude
+            if d < 9 then near += 1 elseif d < far and os.clock() - (F.pulled[o.m] or -99) > 12 then table.insert(list, { o = o, d = d }) end
+        end
+    end
+    table.sort(list, function(a, b) return a.d < b.d end)
+    local n = math.min(#list, Cfg.gatherMax - near); if n <= 0 then return true end
+    F.native(false, false)
+    for i = n, 1, -1 do -- ไกลสุดก่อน แล้วไล่กลับมาหาตัวหลัก
+        local o = list[i].o
+        if valid and not valid() then return false end
+        if o.r.Parent and o.h.Health > 0 then
+            say(("รวมมอน • %s %d/%d"):format(W.name(o.t), n - i + 1, n)); F.pulled[o.m] = os.clock()
+            if not Mv.go(o.r.Position + V3(0, o.r.Size.Y / 2 + 4, 0), 3) then return false end
+            local p0, stop = o.r.Position, os.clock() + 0.6
+            while o.r.Parent and os.clock() < stop and (o.r.Position - p0).Magnitude < 1.5 do task.wait(0.05) end
+        end
+    end
+    return true
+end
+function F.crowd(set) -- ยังมีมอนที่ต้องตีอยู่ใกล้ๆ
+    local _, _, r = char(); if not r then return false end
+    for _, o in W.scan() do if set[o.t] and o.h.Health > 0 and o.r.Parent and (F.skip[o.m] or 0) < os.clock() and (o.r.Position - r.Position).Magnitude < 45 then return true end end
+    return false
+end
 function F.drops() -- ของที่ตกใกล้ๆ
     local out = {}
     local _, _, r = char(); if not r then return out end
@@ -630,6 +697,7 @@ function F.drops() -- ของที่ตกใกล้ๆ
 end
 function F.collect(secs)
     if not Cfg.loot then return end
+    F.lootAt = os.clock()
     local epoch, stop, tried = X.epoch, os.clock() + (secs or 6), {}
     F.native(false, false); task.wait(0.35)
     while X.alive and X.epoch == epoch and os.clock() < stop do
@@ -643,9 +711,13 @@ function F.collect(secs)
         while pick[1].Parent and os.clock() < t do task.wait(0.05) end
     end
 end
-function F.killed(e, boss)
-    F.kills += 1
+function F.killed(e, boss, set)
+    F.kills += 1; F.pulled[e.m] = nil
+    for m in F.pulled do -- ตัวที่รวมมาแล้วตายพร้อมกัน
+        local h = m.Parent and m:FindFirstChildOfClass("Humanoid"); if not h or h.Health <= 0 then F.pulled[m] = nil; if h then F.kills += 1 end end
+    end
     if boss then F.prog[e.t] = nil; if Cfg.weak[e.t] then Cfg.weak[e.t] = nil; Store.dirty = true end; F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
+    if set and (Cfg.fast or Cfg.gather) and os.clock() - (F.lootAt or -99) < 12 and F.crowd(set) then return end -- ตีต่อให้คอมโบไม่ขาด แล้วค่อยเก็บของทีเดียว
     F.collect(boss and 10 or 4)
 end
 function F.nearest(set, boss)
@@ -663,8 +735,9 @@ end
 function F.hunt(set, valid) -- หามอนในชุดที่ต้องการแล้วตี (มอนไม่โหลดมา = บินไปจุดเกิดเอง)
     local e = F.nearest(set)
     if e then
+        if not F.pull(e, set, valid) then return true end
         local r = F.fight(e, false, valid)
-        if r == "dead" then F.killed(e, false) elseif r == "stuck" then F.skip[e.m] = os.clock() + 60; log("ข้าม " .. W.name(e.t) .. " ตีไม่เข้า") elseif r == "lost" then task.wait(0.1) end
+        if r == "dead" then F.killed(e, false, set) elseif r == "stuck" then F.skip[e.m] = os.clock() + 60; log("ข้าม " .. W.name(e.t) .. " ตีไม่เข้า") elseif r == "lost" then task.wait(0.1) end
         return true
     end
     -- วนไปตามจุดเกิด: ใกล้สุดที่ยังไม่เพิ่งไป
@@ -1128,6 +1201,10 @@ function U.dismantle()
 end
 ---------------------------------------------------------------- สกิล / สุ่ม / อื่นๆ
 local T = {}
+function T.spinning() -- ยังสุ่มเผ่า/ตระกูล/พรไม่จบ: อย่าเพิ่งลงแต้มกองรวม เพราะได้ของใหม่แล้วแต้มจะค้างอยู่ในสายเดิม
+    for k, s in T.SPIN do if Cfg[k] and T.rolls(s) > 0 and (RANK[(T.rarity(s, DV("", s.cur)))] or 0) < (RANK[Cfg[k .. "Min"]] or 5) then return true end end
+    return false
+end
 function T.step() -- อัปสกิลทรีทีละช่อง คืนข้อความ
     local ST, Wp = G.mod("Data.SkillTrees"), G.mod("Data.Weapons"); if not (ST and Wp) then return nil end
     local wn = DV("", "Equipment", "Weapon"); local wd
@@ -1137,11 +1214,12 @@ function T.step() -- อัปสกิลทรีทีละช่อง ค�
     if not ok then return nil end
     local saved = {}
     local sf = D("SkillTrees"); for _, v in sf and sf:GetChildren() or {} do if v:IsA("StringValue") then saved[v.Name] = v.Value end end
-    local best
-    for _, kind in { "Weapon", "Race", "Blessing", "Movement", "Ki" } do
-        local id = trees[kind]; local tree = Cfg.treePick[kind] and id and ST.Trees[id]
+    local best, low; local hold = T.spinning()
+    for _, kind in { "Weapon", "Race", "Blessing", "Movement", "Ki" } do -- อาวุธมีแต้มของตัวเอง ที่เหลือใช้กองเดียวกัน เลยลงสายที่ได้แต้มน้อยสุดก่อน
+        local id = trees[kind]; local tree = Cfg.treePick[kind] and id and not (hold and kind ~= "Weapon") and ST.Trees[id]
         if tree and (kind ~= "Weapon" or wd) then
             local _, set = G.call(ST.WithGiven, id, ST.Decode(saved[id]), DV(nil, "KeptNodes", id))
+            local mine; local o0, used = G.call(ST.Spent, id, type(set) == "table" and set or {}); used = o0 and tonumber(used) or 0
             local _, pts = G.call(ST.Available, id, level(), DV(0, "BonusSkillPoints"), saved)
             for nid, node in tree.Nodes do
                 if type(set) == "table" and not set[nid] and (node.Cost or 0) <= (pts or 0) and (T.bad and T.bad[id .. nid] or 0) < os.clock() then
@@ -1150,18 +1228,20 @@ function T.step() -- อัปสกิลทรีทีละช่อง ค�
                     local mats = true
                     for m, need in type(node.Materials) == "table" and node.Materials or {} do if DV(0, "Inventory", "Materials", m) < need then mats = false end end
                     if o1 and why == nil and mats and marks() - (tonumber(mc) or 0) >= Cfg.reserve then
-                        local s = (node.Skill and -50 or 0) + (node.Cost or 0)
-                        if not best or s < best.s or (s == best.s and nid < best.node) then best = { s = s, tree = id, node = nid, name = node.Name or nid } end
+                        local s = (node.Skill and -50 or Cfg.fast and type(node.Effects) == "table" and (tonumber(node.Effects.AttackSpeed) or 0) > 0 and -40 or 0) + (node.Cost or 0)
+                        if not mine or s < mine.s or (s == mine.s and nid < mine.node) then mine = { s = s, tree = id, node = nid, name = node.Name or nid } end
                     end
                 end
             end
-            if best then break end
+            if mine and (not best or used < low) then best, low = mine, used end
+            if best and kind == "Weapon" then break end
         end
     end
     if not best then return nil end
+    T.bad = T.bad or {}; T.bad[best.tree .. best.node] = os.clock() + 6 -- รอข้อมูลใหม่ลงมา จะได้ไม่กดช่องเดิมซ้ำ
     local r, err = G.req("Skills", { Action = "Unlock", Tree = best.tree, Node = best.node })
     if r and r.ok then log("ปลดสกิล " .. best.name, "ok"); return best.name end
-    T.bad = T.bad or {}; T.bad[best.tree .. best.node] = os.clock() + 120
+    T.bad[best.tree .. best.node] = os.clock() + 120
     log("ปลดสกิล " .. best.name .. " ไม่ได้: " .. tostring(r and r.message or err))
     return nil
 end
@@ -1248,6 +1328,7 @@ local SPIN = {
     spinLineage = { act = "RollLineage", rolls = "LineageRolls", cur = "Lineage", mod = "Data.Lineages", key = "lineage", th = "ตระกูล" },
     spinBlessing = { act = "RollBlessing", rolls = "BlessingRolls", cur = "Blessing", mod = "Data.Blessings", key = "blessing", th = "พร" },
 }
+T.SPIN = SPIN
 function T.rarity(s, id) local m = G.mod(s.mod); local d = m and m.Definitions and m.Definitions[id]; return d and d.Rarity, d and d.Name or id end
 function T.rolls(s) return (tonumber(DV(0, s.rolls)) or 0) + (tonumber(LP:GetAttribute("AccountSpins_" .. s.cur)) or 0) end
 function T.spin(k) -- หมุนเฉพาะสิทธิ์ฟรีที่มี หยุดเมื่อได้ระดับที่ตั้ง ไม่ใช้ Robux/Crowns
@@ -1931,7 +2012,13 @@ function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
 function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray end
 function Brain.quiet() -- งานที่ไม่ต้องเดิน
     if Cfg.bind and I.due("bind", 20) then T.bindNew() end
-    if Cfg.tree and I.due("tree", 4) then T.step() end
+    if Cfg.tree and not T.busy and I.due("tree", 4) then -- แยกไปทำข้างหลัง ลงแต้มรวดเดียวจนหมด ไม่ต้องหยุดฟาร์มรอ
+        T.busy = true
+        task.spawn(function()
+            local ok, e = pcall(function() while X.alive and Cfg.tree and T.step() do task.wait(0.5) end end)
+            T.busy = nil; if not ok then warn("[AscendiaTH] tree " .. tostring(e)) end
+        end)
+    end
     for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] and I.due(k, 2) then T.spin(k) end end
     if Cfg.mail and I.due("mail", 180) then T.mail() end
     if Cfg.passClaim and I.due("pass", 60) then task.spawn(T.pass) end
@@ -1960,7 +2047,8 @@ function Brain.step() -- true = ทำงานไปแล้ว
     end
     if Cfg.pray and I.due("pray", 20) and T.pray() then return true end
     if Brain.fighting() and N.ready() then return N.step() end
-    if Cfg.boss then local b = B.next(); if b then return B.run(b) end end
+    local qf = Cfg.quest and Cfg.questFirst
+    if Cfg.boss and not qf then local b = B.next(); if b then return B.run(b) end end
     local chk = 0
     local function valid() -- เจอบอสเกิดระหว่างตีมอน -> ไปบอสก่อน
         if not Cfg.boss or os.clock() - chk < 1.5 then return true end
@@ -1970,7 +2058,8 @@ function Brain.step() -- true = ทำงานไปแล้ว
         if Q.take() then return true end
         local set, boss = Q.targets()
         if boss then for _, b in W.bosses() do if b.t == boss and b.alive and not b.dungeon and (B.skip[b.key] or 0) < os.clock() then return B.run(b) end end end
-        if set then return F.hunt(set, valid) end
+        if set then return F.hunt(set, not qf and valid or nil) end
+        if qf and Cfg.boss then local b = B.next(); if b then return B.run(b) end end -- เควสที่ทำได้หมดแล้วค่อยไปบอส
     end
     if Cfg.farm then
         local set = F.mobSet()
@@ -2365,10 +2454,11 @@ end
 ---------------------------------------------------------------- เนื้อหาแต่ละหน้า
 local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "trade", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
 function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
-local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
+local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "fast", "spinRace", "spinLineage", "spinBlessing", "antiAfk", "rejoin", "autorun", "autoEnter" }
 X.hook.kaitun = function(v)
     if not v then X.stopAll(); return end
     X.K.bad, X.K.coded = 0, nil
+    local all = {}; for k in DEFAULTS.treePick do all[k] = true end; X.set("treePick", all) -- สกิลทรีครบทุกสาย
     for _, k in KAITUN do if not Cfg[k] and not Cfg.kaiOff[k] then X.set(k, true) end end
 end
 function X.touch(k, v) -- จำว่าผู้ใช้ปิดอะไรเอง ไก่ตันรอบหน้าจะไม่เปิดทับ
@@ -2399,7 +2489,7 @@ do
         local a = Ui.card(P, 1, "เริ่มเร็ว")
         Ui.note(a, "เปิดชุดแนะนำ: ฟาร์มตามเลเวล + บอส + เควส + กล่อง + เก็บของ + ใส่ของดีสุด + หลบสกิล + พักเลือด", 2)
         Ui.button(a, "เปิดชุดแนะนำ", function()
-            for _, k in { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "antiAfk", "autoLevel", "m1" } do if not Cfg[k] then X.set(k, true) end end
+            for _, k in { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "antiAfk", "autoLevel", "m1", "fast" } do if not Cfg[k] then X.set(k, true) end end
             notify("เปิดชุดแนะนำแล้ว", "ปรับเพิ่มได้ในแต่ละหน้า", "gold")
         end, "main")
         Ui.button(a, "หยุดทุกอย่าง", function() X.stopAll(); notify("หยุดทุกอย่างแล้ว", "ปิดงานออโต้ทั้งหมด") end, "bad")
@@ -2429,7 +2519,9 @@ do
         Ui.slider(a, "levelGap", "ตีมอนสูงกว่าเราได้", 0, 20, 1, " เลเวล")
         Ui.toggle(a, "swimmers", "ตีมอนในน้ำด้วย")
         local b = Ui.card(P, 1, "การโจมตี")
-        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
+        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "fast", "ตีไวขึ้น", "ฟันต่อเนื่องไม่มีช่วงว่าง คอมโบไม่ขาด")
+        Ui.toggle(b, "gather", "รวมมอน", "ล่อมอนใกล้ๆ มากองแล้วตีทีเดียว"); Ui.slider(b, "gatherMax", "รวมทีละไม่เกิน", 2, 8, 1, " ตัว")
+        Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
         Ui.choice(b, "pos", "จุดยืน", { "ลอยเหนือหัว", "ด้านหลัง", "วนรอบตัว" }); Ui.slider(b, "height", "ความสูงเหนือหัว", 2, 6.5, 0.5, " ม."); Ui.slider(b, "dist", "ระยะห่างจากตัว", 1, 6, 0.5, " ม.")
         local c = Ui.card(P, 2, "เอาตัวรอด / เก็บของ")
         Ui.toggle(c, "dodge", "หลบสกิลอัตโนมัติ", "ออกนอกวงแดง และเบี่ยงหลบลูกไฟ"); Ui.toggle(c, "retreat", "เลือดน้อยหนีไปพัก", "ตอนเปิดไก่ตัน ใช้สวิตช์ที่หน้าหลักแทน"); Ui.slider(c, "hpLow", "พักเมื่อเลือดต่ำกว่า", 10, 80, 5, "%"); Ui.slider(c, "hpBack", "กลับไปตีเมื่อเลือดถึง", 40, 100, 5, "%")
@@ -2460,7 +2552,7 @@ do
     P = Ui.page("quest", "📜", "เควส", "รับเควส ทำเควส เปิดกล่องให้เอง")
     do
         local a = Ui.card(P, 1, "ออโต้เควส")
-        Ui.toggle(a, "quest", "ออโต้เควสกระดาน", "รับครบ 3 อัน แล้วไปตีมอนตามเควส"); Ui.toggle(a, "questBoss", "รวมเควสล่าบอส"); Ui.toggle(a, "chest", "เปิดกล่องเควสของเรา")
+        Ui.toggle(a, "quest", "ออโต้เควสกระดาน", "รับครบ 3 อัน แล้วไปตีมอนตามเควส"); Ui.toggle(a, "questFirst", "ทำเควสก่อนตีบอส", "เควสหมดแล้วค่อยไปบอส เลเวลขึ้นไวกว่า"); Ui.toggle(a, "questBoss", "รวมเควสล่าบอส"); Ui.toggle(a, "chest", "เปิดกล่องเควสของเรา")
         local b = Ui.card(P, 1, "ระดับเควสที่รับ"); Ui.chips(b, "questTiers", function() return { { "F", "F" }, { "C", "C" }, { "B", "B" }, { "A", "A" }, { "S", "S" } } end, 5)
         local c = Ui.card(P, 2, "เควสที่รับได้ตอนนี้"); local ln = Ui.lines(c, 8); local nt = Ui.note(c, "", 1)
         P.tick = function()
