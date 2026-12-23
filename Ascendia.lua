@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.6"
+local VERSION = "1.7"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -31,12 +31,14 @@ local Cfg = {
     quest = false, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
     -- ของ
     equip = false, equipClass = false, keepWeapon = false, sell = false, sellRar = { Common = true }, sellCat = { Weapons = true, Armors = true, Accessories = true },
-    sellAt = 10, keepHigh = true, mail = false, arrows = false, arrowMin = 50,
+    sellAt = 10, keepHigh = true, mail = false, passClaim = true, passBoost = true, arrows = false, arrowMin = 50,
     -- ตีบวก
     upgrade = false, upTo = 5, reserve = 500, craft = false, craftId = "", dismantle = false, disRar = { Rare = true },
     -- สกิล / สุ่ม
     tree = false, treePick = { Weapon = true, Movement = false, Ki = false, Blessing = false, Race = false }, bind = false, pray = false,
     spinRace = false, spinRaceMin = "Legendary", spinLineage = false, spinLineageMin = "Legendary", spinBlessing = false, spinBlessingMin = "Divine",
+    -- เทรด
+    trade = false, tradeWho = "", tradeMode = "รับของอย่างเดียว", tradeCat = {}, tradeRar = {}, tradeMarks = 0,
     -- เดินทาง
     moveMode = "บินลื่นๆ", speed = 120,
     -- ผู้เล่น
@@ -1265,6 +1267,42 @@ function T.mail()
     if n > 0 then log("รับจดหมาย " .. n .. " ฉบับ", "gold") end
     return n
 end
+-- Battle Pass: ใช้ตัวเช็กของเกมเองว่าอันไหนรับได้ (ไม่ซื้อ Premium / ไม่ข้ามขั้น)
+function T.passAsk(...)
+    local P, args = T.pp, table.pack(...); local done, r, err = false, nil, nil
+    task.spawn(function() local ok, a, b = G.call(P.request, P, table.unpack(args, 1, args.n)); done = true; if ok then r, err = a, b else err = trim(a) end end)
+    local stop = os.clock() + 12; while not done and os.clock() < stop do task.wait() end
+    return r, err or (not done and "หมดเวลา" or nil)
+end
+function T.pass(manual) -- คืนจำนวนที่รับได้, เหตุผลถ้าไม่ได้
+    if T.passing then return 0, "กำลังรับอยู่" end
+    if not T.pp then
+        local M = G.mod("Controllers.Menu.Tabs.Store.BattlePass.Progress"); if not M then return 0, "หน้า Battle Pass ยังโหลดไม่เสร็จ" end
+        local ok, p = G.call(M.new); if not ok then return 0, trim(p) end
+        T.pp = p
+    end
+    T.passing = true
+    local n, saved, why = 0, 0, nil
+    local r, err = T.passAsk("Sync")
+    if not r then why = err or "เซิร์ฟเวอร์ไม่ตอบ" else
+        T.passTier = T.pp.tier
+        local now_, boost = {}, {}
+        local ok, list = G.call(T.pp.available, T.pp)
+        for _, v in ok and type(list) == "table" and list or {} do table.insert(v.boost and boost or now_, v.id) end
+        if #boost > 0 and not (Cfg.passBoost and (manual or Cfg.farm or Cfg.boss or Cfg.quest)) then saved = #boost; boost = {} end -- บูสต์เริ่มนับทันที เก็บไว้ตอนฟาร์ม
+        for _, ids in { now_, boost } do
+            if #ids > 0 then
+                local got, e = T.passAsk("Claim", ids)
+                for _, v in got or {} do n += 1; log("Battle Pass: ได้ " .. tostring(v.name), "gold") end
+                if not got then why = e end
+            end
+        end
+        if n > 0 then notify("รับรางวัล Battle Pass", n .. " อย่าง", "gold") end
+    end
+    if why and T.passWhy ~= why then log("รับ Battle Pass ไม่ได้: " .. tostring(why)) end
+    T.passWhy, T.passing = why, false
+    return n, why, saved
+end
 function T.prayReady() return (tonumber(LP:GetAttribute("PrayReadyAt")) or 0) <= now() end
 function T.pray()
     if floorNo() ~= 1 or not T.prayReady() then return false end
@@ -1410,6 +1448,124 @@ function X.set(k, v)
     if X.hook[k] then task.spawn(X.hook[k], v) end
     for _, f in X.ui[k] or {} do task.spawn(f, v) end
 end
+---------------------------------------------------------------- เทรด (เฉพาะคนที่เลือก)
+local TR = { wait = 0, bad = {}, fails = 0, sent = 0, note = "" }
+function TR.who() local p = Cfg.tradeWho ~= "" and Sv.Players:FindFirstChild(Cfg.tradeWho); return p and p:IsA("Player") and p ~= LP and p or nil end
+function TR.bag() -- ของที่จะส่ง: ไม่แตะของที่ใส่ ล็อก หัวใจ หรือผูกมัด
+    local eq, out = I.equipped(), {}
+    for _, cat in { "Weapons", "Armors", "Accessories", "Auras" } do
+        local f = Cfg.tradeCat[cat] and D("Inventory", cat)
+        for _, o in f and f:GetChildren() or {} do
+            local _, rar, d = I.item(val(o, "ItemId"))
+            if d and Cfg.tradeRar[rar] and not eq[o.Name] and d.Untradeable ~= true and type(val(o, "GrantedById")) ~= "number" and not TR.bad[cat .. "/" .. o.Name]
+                and val(o, "Bound") ~= true and val(o, "Starter") ~= true and val(o, "Locked") ~= true and val(o, "Favorited") ~= true and val(o, "Untradeable") ~= true then
+                table.insert(out, { cat = cat, key = o.Name, name = d.DisplayName or o.Name, rank = RANK[rar] or 0 })
+            end
+        end
+    end
+    local f = Cfg.tradeCat.Materials and D("Inventory", "Materials")
+    for _, o in f and f:GetChildren() or {} do
+        local n = o:IsA("ValueBase") and tonumber(o.Value) or 0; local c, rar, d = I.item(o.Name)
+        if n >= 1 and c == "Materials" and Cfg.tradeRar[rar] and d.Untradeable ~= true and not TR.bad["Materials/" .. o.Name] then
+            table.insert(out, { cat = "Materials", key = o.Name, name = d.DisplayName or o.Name, amount = math.floor(n), rank = RANK[rar] or 0 })
+        end
+    end
+    table.sort(out, function(a, b) if a.rank ~= b.rank then return a.rank > b.rank end return a.cat .. a.key < b.cat .. b.key end)
+    return out
+end
+function TR.money() return TR.paid and 0 or math.clamp(math.floor(Cfg.tradeMarks), 0, math.max(0, math.floor(marks()))) end
+function TR.ask(a, b) b = b or {}; b.Action = a; return G.req("Trade", b) end
+function TR.off(s, kind) X.set("trade", false); TR.note = s; log("เทรด: " .. s, kind); notify("เทรด", s, kind) end
+function TR.fail(s) TR.fails += 1; TR.note = s; TR.wait = os.clock() + 12; log("เทรดไม่สำเร็จ: " .. s); if TR.fails >= 4 then TR.off("ไม่สำเร็จ 4 รอบ เลยปิดให้", "bad") end end
+function TR.with(p) return LP:GetAttribute("TradeWith") == p.UserId end
+function TR.side(s) -- จำนวนของ + เงินฝั่งนั้น
+    s = type(s) == "table" and s or {}; return type(s.Items) == "table" and #s.Items or 0, (tonumber(s.Marks) or 0), (tonumber(s.Crowns) or 0)
+end
+function TR.deal(p, give) -- อยู่ในหน้าเทรดกับ p แล้ว ทำจนจบ คืน true = สำเร็จ
+    local name, put, pay = p.DisplayName, {}, 0
+    local function cancel(why) if TR.with(p) then TR.ask("Cancel") end; return false, why end
+    if give then
+        for _, it in TR.bag() do
+            if #put >= 12 then break end
+            if not (X.alive and Cfg.trade and TR.with(p)) then return cancel("ยกเลิก") end
+            say("กำลังใส่ของ: " .. it.name)
+            local r = TR.ask("Add", { Category = it.cat, Key = it.key, Amount = it.amount }); local ok = false
+            for _, v in r and type(r.Mine) == "table" and r.Mine.Items or {} do if v.Category == it.cat and v.Key == it.key then ok = true end end
+            if ok then table.insert(put, it) elseif r then TR.bad[it.cat .. "/" .. it.key] = true; log("ใส่ " .. it.name .. " ไม่ได้: " .. tostring(r.message or "เทรดไม่ได้")) end
+        end
+        pay = TR.money(); if pay > 0 then TR.ask("SetCurrency", { Marks = pay, Crowns = 0 }) end
+        if #put == 0 and pay == 0 then return cancel("ไม่มีของที่ใส่ได้") end
+    end
+    local stop, sure = os.clock() + 120, false
+    while X.alive and os.clock() < stop do
+        if not Cfg.trade then return cancel("ปิดเทรด") end
+        local s = TR.ask("State")
+        if s and s.Active ~= nil then
+            if s.Active ~= true or not TR.with(p) then
+                local left = put[1] and D("Inventory", put[1].cat); left = left and left:FindFirstChild(put[1].key)
+                local ok = s.Good == true or (put[1] ~= nil and (not left or (put[1].amount ~= nil and left.Value < put[1].amount))) or (not put[1] and sure and s.Good ~= false)
+                if ok then TR.sent += #put; if pay > 0 then TR.paid = true end end
+                return ok, s.Message or (not ok and "อีกฝ่ายยกเลิก" or nil)
+            end
+            local n, m, c = TR.side(s.Mine); local tn, tm, tc = TR.side(s.Theirs)
+            local rd, cf = s.Ready or {}, s.Confirmed or {}
+            if n ~= #put or m ~= pay or c ~= 0 then say("ของฝั่งเราไม่ตรงกับที่ตั้งไว้ กดยืนยันเองในเกม") -- กันยืนยันของที่ไม่ได้ตั้งใจให้
+            elseif cf.Mine then say("รอ " .. name .. " ยืนยัน")
+            elseif rd.Mine and rd.Theirs then
+                if (tonumber(s.LockLeft) or 0) <= 0 then say("ยืนยันเทรด"); TR.ask("Confirm"); sure = true else say("รอปลดล็อกปุ่มยืนยัน") end
+            elseif not rd.Mine then
+                if give or tn > 0 or tm > 0 or tc > 0 then TR.ask("Ready", { Value = true }) else say("รอ " .. name .. " ใส่ของ") end
+            else say("รอ " .. name .. " กดพร้อม") end
+        end
+        task.wait(0.5)
+    end
+    return cancel("รอนานเกินไป")
+end
+function TR.step() -- true = กำลังเทรดอยู่ งานอื่นรอก่อน
+    if os.clock() < TR.wait then return TR.stay == true end
+    TR.stay = nil
+    if LP:GetAttribute("PaidTradeBlocked") == true then TR.off("บัญชีนี้เกมไม่ให้เทรด", "bad"); return false end
+    if level() < 10 then TR.off("ต้องเลเวล 10 ขึ้นไป", "bad"); return false end
+    local p = TR.who()
+    if not p then TR.note = Cfg.tradeWho == "" and "ยังไม่ได้เลือกคน" or ("รอ " .. Cfg.tradeWho .. " เข้าเซิร์ฟ"); return false end
+    local give = Cfg.tradeMode == "ส่งของให้เขา"
+    if give and not TR.with(p) and #TR.bag() == 0 and TR.money() == 0 then TR.off(TR.sent > 0 and ("ส่งครบแล้ว " .. TR.sent .. " รายการ") or TR.paid and "ส่ง Marks แล้ว" or "ไม่มีของตามที่เลือกไว้", (TR.sent > 0 or TR.paid) and "gold" or nil); return false end
+    if not TR.with(p) then
+        if LP:GetAttribute("TradeWith") ~= nil then return false end -- กำลังเทรดกับคนอื่นเอง ไม่ยุ่ง
+        if LP:GetAttribute("TradeInviteFrom") == p.UserId and (tonumber(LP:GetAttribute("TradeInviteUntil")) or 0) > now() then
+            F.native(false, false); Mv.release(); say("รับคำขอเทรดจาก " .. p.DisplayName)
+            local r, err = TR.ask("Accept"); if not r or r.ok == false then TR.fail(tostring(r and r.message or err)); return true end
+        elseif not give then TR.note = "รอ " .. p.DisplayName .. " ส่งคำขอมา"; return false
+        else
+            local function at() local c = p.Character; return c and c:FindFirstChild("HumanoidRootPart") end
+            if not at() then TR.note = "มองไม่เห็นตัว " .. p.DisplayName .. " ให้มาอยู่ใกล้กันก่อน"; return false end
+            F.native(false, false); say("ไปหา " .. p.DisplayName)
+            local _, _, r0 = char(); if not r0 then return false end
+            if (r0.Position - at().Position).Magnitude > 14 and not Mv.goGround(at().Position + V3(0, 0, 6), 2) then return true end
+            Mv.release()
+            local r, err = TR.ask("Request", { UserId = p.UserId })
+            if not r or r.ok == false then TR.fail(tostring(r and r.message or err)); return true end
+            say("รอ " .. p.DisplayName .. " กดรับ")
+        end
+        local stop = os.clock() + (give and 31 or 5)
+        while X.alive and Cfg.trade and not TR.with(p) and os.clock() < stop do task.wait(0.2) end
+        if not Cfg.trade then return true end
+        if not TR.with(p) then TR.fail(p.DisplayName .. " ไม่ได้กดรับ"); return true end
+    else F.native(false, false); Mv.release() end
+    local ok, why = TR.deal(p, give)
+    I.closeMenu()
+    if ok then TR.fails = 0; TR.wait = os.clock() + 1.5; TR.stay = give; TR.note = "เทรดกับ " .. p.DisplayName .. " สำเร็จ"; log(TR.note, "gold"); notify("เทรดสำเร็จ", p.DisplayName, "gold")
+    elseif Cfg.trade then TR.fail(tostring(why or "ถูกยกเลิก")) end
+    return true
+end
+X.TR = TR
+Cfg.trade = false -- เปิดสคริปต์ใหม่ต้องกดเปิดเทรดเองทุกครั้ง กันส่งของโดยไม่ตั้งใจ
+X.hook.trade = function(v) TR.wait, TR.fails, TR.bad = 0, 0, {}; if v then TR.sent, TR.paid, TR.note = 0, nil, ""; if not X.manual then X.epoch += 1 end end end
+on(Sv.RunService.Heartbeat, function() -- คนที่เลือกขอเทรดมา: หยุดตีก่อน คำขออยู่ได้แค่ 30 วิ
+    local till = Cfg.trade and not X.manual and tonumber(LP:GetAttribute("TradeInviteUntil")) or 0
+    if till == TR.till or till <= now() then return end
+    local p = TR.who(); if p and LP:GetAttribute("TradeInviteFrom") == p.UserId then TR.till = till; TR.wait = 0; X.epoch += 1 end
+end)
 local Brain = {}
 function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
 function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray end
@@ -1418,6 +1574,7 @@ function Brain.quiet() -- งานที่ไม่ต้องเดิน
     if Cfg.tree and I.due("tree", 4) then T.step() end
     for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] and I.due(k, 2) then T.spin(k) end end
     if Cfg.mail and I.due("mail", 180) then T.mail() end
+    if Cfg.passClaim and I.due("pass", 60) then task.spawn(T.pass) end
     if Cfg.equip and I.due("equip", 10) then I.equip() end
 end
 function Brain.step() -- true = ทำงานไปแล้ว
@@ -1486,6 +1643,7 @@ function Brain.loop()
             if gameBusy() then say("รอเข้าเกม / หน้าสร้างตัวละคร"); if F.nat then F.native(false, false) end; Mv.hold = nil; task.wait(0.4); return end
             if Cfg.kaitun then L.starter() end
             Brain.quiet()
+            if Cfg.trade and not X.manual and TR.step() then X.auto = true; return end
             if not Brain.any() then
                 if X.auto then X.auto = false; if F.nat then F.restore() end; if not Cfg.fly then Mv.release() end; if Mv.hold then X.auto = true end; say("ว่าง") elseif not X.manual then say("ว่าง") end
                 task.wait(0.15); return
@@ -1842,9 +2000,9 @@ do
     end
 end
 ---------------------------------------------------------------- เนื้อหาแต่ละหน้า
-local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
+local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "trade", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
 function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
-local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "bind", "tree", "mail", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
+local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "bind", "tree", "mail", "passClaim", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
 X.hook.kaitun = function(v) if v then for _, k in KAITUN do if not Cfg[k] then X.set(k, true) end end else X.stopAll() end end
 do
     local Th, C3 = Ui.Th, Color3.fromRGB
@@ -1946,7 +2104,9 @@ do
         local a = Ui.card(P, 1, "สวมใส่")
         Ui.toggle(a, "equip", "ใส่ของดีที่สุดให้เอง", "อาวุธ เกราะ เครื่องประดับ 2 ช่อง"); Ui.toggle(a, "equipClass", "ใช้อาวุธแบบเดิมเท่านั้น", "ไม่สลับสายอาวุธ"); Ui.toggle(a, "keepWeapon", "ไม่เปลี่ยนอาวุธให้", "ถือเล่มที่เราเลือกใส่เอง")
         Ui.button(a, "ใส่ของดีสุดตอนนี้", function() local n = I.equip(); notify("ใส่ของแล้ว", n > 0 and ("เปลี่ยน " .. n .. " ชิ้น") or "ใส่ดีที่สุดอยู่แล้ว") end)
-        local b = Ui.card(P, 1, "อื่นๆ"); Ui.toggle(b, "mail", "รับจดหมายอัตโนมัติ"); Ui.toggle(b, "arrows", "ซื้อลูกธนูเมื่อใกล้หมด", "เฉพาะตอนถือธนู ครั้งละ 100 ดอก"); Ui.slider(b, "arrowMin", "ซื้อเมื่อเหลือน้อยกว่า", 10, 300, 10, " ดอก")
+        local b = Ui.card(P, 1, "อื่นๆ"); Ui.toggle(b, "mail", "รับจดหมายอัตโนมัติ"); Ui.toggle(b, "passClaim", "รับรางวัล Battle Pass ให้เอง"); Ui.toggle(b, "passBoost", "รับบูสต์ 3 เท่าด้วย", "นับเวลาทันที เลยรับเฉพาะตอนฟาร์ม")
+        Ui.button(b, "รับรางวัล Battle Pass ตอนนี้", function() local n, why, saved = T.pass(true); if n == 0 then notify(why and "ยังรับไม่ได้" or "ไม่มีรางวัลค้าง", why or ((saved or 0) > 0 and "เหลือบูสต์ " .. saved .. " อัน (ปิดรับบูสต์ไว้)" or "ขั้นที่ถึงรับครบแล้ว"), why and "bad" or nil) end end)
+         Ui.toggle(b, "arrows", "ซื้อลูกธนูเมื่อใกล้หมด", "เฉพาะตอนถือธนู ครั้งละ 100 ดอก"); Ui.slider(b, "arrowMin", "ซื้อเมื่อเหลือน้อยกว่า", 10, 300, 10, " ดอก")
         local c = Ui.card(P, 2, "ขายของ")
         Ui.toggle(c, "sell", "ขายของอัตโนมัติ", "บินไปขายที่ร้านแล้วกลับมาทำต่อ"); Ui.slider(c, "sellAt", "ขายเมื่อมีของครบ", 1, 100, 1, " ชิ้น"); Ui.toggle(c, "keepHigh", "เก็บของที่เลเวลเรายังไม่ถึง")
         Ui.note(c, "ระดับที่ขาย", 1); Ui.chips(c, "sellRar", rl, 2)
@@ -2026,6 +2186,31 @@ do
         Ui.toggle(a, "fly", "บิน", "เดินปกติเพื่อบินตามกล้อง Space = ขึ้น"); Ui.slider(a, "flySpeed", "ความเร็วบินเอง", 20, 250, 10)
         local b = Ui.card(P, 2, "มองทะลุ (ESP)"); Ui.toggle(b, "espBoss", "บอส"); Ui.toggle(b, "espMob", "มอน"); Ui.toggle(b, "espPlayer", "ผู้เล่น"); Ui.toggle(b, "espChest", "กล่องเควส")
         local c = Ui.card(P, 2, "ลดแลค"); Ui.toggle(c, "lowGfx", "ลดภาพ / ปิดเอฟเฟกต์"); Ui.toggle(c, "no3d", "ปิดภาพ 3D", "ประหยัดเครื่องตอนเปิดทิ้งไว้")
+    end
+    ---- เทรด
+    P = Ui.page("trade", "🤝", "เทรด", "ส่งหรือรับของกับคนที่เลือก")
+    do
+        local a = Ui.card(P, 1, "เทรดอัตโนมัติ"); Ui.toggle(a, "trade", "เปิดเทรด", "เฉพาะคนที่เลือกไว้เท่านั้น"); Ui.choice(a, "tradeMode", "โหมด", { "รับของอย่างเดียว", "ส่งของให้เขา" })
+        local st = Ui.note(a, "", 2)
+        local w = Ui.card(P, 1, "เทรดกับใคร")
+        local people = Ui.chips(w, "tradeWho", function()
+            local t, seen = {}, false
+            for _, p in Sv.Players:GetPlayers() do if p ~= LP then table.insert(t, { p.Name, p.DisplayName == p.Name and p.Name or p.DisplayName .. " @" .. p.Name }); seen = seen or p.Name == Cfg.tradeWho end end
+            if Cfg.tradeWho ~= "" and not seen then table.insert(t, { Cfg.tradeWho, Cfg.tradeWho .. " (ไม่อยู่)" }) end
+            table.sort(t, function(x, y) return x[2]:lower() < y[2]:lower() end); return t
+        end, 1)
+        local b = Ui.card(P, 2, "ของที่จะส่ง"); Ui.note(b, "ใช้เฉพาะโหมดส่งของ • ชนิด", 1)
+        Ui.chips(b, "tradeCat", function() return { { "Weapons", "อาวุธ" }, { "Armors", "เกราะ" }, { "Accessories", "ประดับ" }, { "Auras", "ออร่า" }, { "Materials", "วัสดุ" } } end, 3)
+        Ui.note(b, "ระดับ", 1); Ui.chips(b, "tradeRar", function() local t = {}; for _, r in { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Divine" } do table.insert(t, { r, r, RC[r] }) end; return t end, 2)
+        local tb = Ui.input(b, "จำนวน Marks ที่จะส่ง (ใส่ 0 = ไม่ส่ง)")
+        Ui.button(b, "ตั้งจำนวน Marks", function() local n = tonumber((tb.Text:gsub("[,%s]", ""))); if not n or n < 0 or n ~= n or n > 1e12 then notify("ใส่เป็นตัวเลข", "เช่น 5000", "bad"); return end; X.TR.paid = nil; X.set("tradeMarks", math.floor(n)); tb.Text = "" end)
+        local nt = Ui.note(b, "", 4, Th.gold)
+        P.show = people
+        P.tick = function()
+            people(); st.Text = Cfg.trade and (X.TR.note ~= "" and X.TR.note or "กำลังทำงาน") or "เลือกคนก่อน แล้วค่อยเปิด"
+            local l = X.TR.bag(); local s = {}; for i = 1, math.min(3, #l) do s[i] = l[i].name .. (l[i].amount and " x" .. l[i].amount or "") end
+            nt.Text = ("จะส่ง %d รายการ + %s Marks\n%s\nไม่ส่งของที่ใส่ ล็อก หรือกดหัวใจ"):format(#l, comma(Cfg.tradeMarks), #l > 0 and table.concat(s, ", ") .. (#l > 3 and " ..." or "") or "ยังไม่ได้เลือกชนิดและระดับ")
+        end
     end
     ---- ตั้งค่า
     P = Ui.page("set", "⚙️", "ตั้งค่า", "โค้ด เซิร์ฟเวอร์ และการบันทึก")
