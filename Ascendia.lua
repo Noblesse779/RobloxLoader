@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.8"
+local VERSION = "2.9"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -55,7 +55,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 4,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 5,
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -87,6 +87,7 @@ function Store.load()
             Cfg.moveMode, Cfg.speed, Cfg.kaiMove = "บินลื่นๆ", 100, true
         end
     end
+    if (tonumber(t.cfgVer) or 1) < 5 and not Cfg.nextWorld and not Cfg.kaiOff.nextWorld then Cfg.nextWorld = true end -- v2.9 รุ่นก่อนพลาด 4 ครั้งแล้วปิดสวิตช์นี้เองถาวร เปิดคืนให้ (คนที่ปิดเองไม่แตะ)
     Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
 function Store.save()
@@ -2084,8 +2085,9 @@ end
 function N.open(i) return DV(false, "Travel", "Worlds", i.to) == true or DV(false, "Travel", "Beacons", i.gate) == true end
 function N.boss(i) -- บอสเฝ้าประตู (หอคอยมีหลายห้องก๊อปปี้ เอาห้องที่เราอยู่)
     local _, _, r = char(); local best, bd = nil, math.huge
-    for _, b in W.bosses() do if b.t == i.boss then local d = r and (b.pos - r.Position).Magnitude or 0; if d < bd then best, bd = b, d end end end
-    return best, bd
+    local out = LP:GetAttribute("InDungeon") == nil -- ยังอยู่ข้างนอก: ขอแค่มีห้องไหนสักห้องที่บอสเกิดอยู่
+    for _, b in W.bosses() do if b.t == i.boss then local d = r and (b.pos - r.Position).Magnitude or 0; local s = d + (out and not b.alive and 1e6 or 0); if s < bd then best, bd = b, s end end end
+    return best, best and r and (best.pos - r.Position).Magnitude or bd
 end
 function N.inside() -- อยู่ในหอคอยจริงไหม (ดูทั้งสถานะและตำแหน่ง)
     if LP:GetAttribute("InDungeon") == nil then return false end
@@ -2095,9 +2097,9 @@ function N.inside() -- อยู่ในหอคอยจริงไหม (�
     return b == nil or d < 2500
 end
 function N.fail(why)
-    N.fails += 1; N.wait = os.clock() + 120 * N.fails; N.note = why
+    N.fails += 1; N.wait = os.clock() + math.min(600, 120 * N.fails); N.note = why
     log("ไปโลกถัดไปไม่สำเร็จ: " .. why, "bad")
-    if N.fails >= 4 and Cfg.nextWorld then X.set("nextWorld", false); notify("หยุดไปโลกถัดไป", why, "bad") end
+    if N.fails == 4 then notify("ยังไปโลกถัดไปไม่ได้", why .. " • จะลองใหม่ทุก 10 นาที", "bad") end -- ไม่ปิดสวิตช์เอง เดี๋ยวเลเวลขึ้นก็ไปได้
     return true
 end
 function N.halt(why) -- จบกลางทาง: โดนสั่งหยุดเฉยๆ ไม่นับว่าพลาด แต่ตาย/ติดปัญหานับ
@@ -2124,9 +2126,12 @@ function N.enter() -- เข้าหอคอยทางประตูปก�
     say("ไปหน้าหอคอย"); F.native(false, false)
     if not Mv.go(D_[2], 4) then return false end
     for _, b in W.beacons() do -- เปิดบีคอนหน้าหอคอยก่อน ตายแล้วจะได้เกิดใกล้ๆ
-        if b.id == D_[3] and not b.open then
-            if not Mv.goGround(b.pos + V3(0, 0, 9), 3) then return false end
-            task.wait(0.6); local r = G.req("Beacons", { Action = "Attune", Id = b.id }); if r and r.ok then log("เปิดบีคอน " .. b.name, "ok") end
+        local old = B.spawnId(); local mv = Cfg.bossSpawn and old ~= b.id and (B.noSpawn[b.id] or 0) < os.clock() -- เปิดแล้วก็ต้องกดซ้ำ จุดเกิดถึงจะย้ายมา
+        if b.id == D_[3] and (not b.open or mv) then
+            local ok = B.setSpawn(b); if ok == nil then return false end
+            if not b.open then log("เปิดบีคอน " .. b.name, "ok") end
+            if ok and mv then if Cfg.homeSpawn == "" then Cfg.homeSpawn = old elseif Cfg.homeSpawn == b.id then Cfg.homeSpawn = "" end; Store.dirty = true; B.homeTry = 0; log("ตั้งจุดเกิดที่ " .. b.name, "ok")
+            elseif not ok then B.noSpawn[b.id] = os.clock() + 600 end
             if not Mv.go(D_[2], 4) then return false end
         end
     end
@@ -2212,19 +2217,25 @@ function N.travel(i)
     H.queue()
     if Cfg.farm and not Cfg.autoLevel then X.set("autoLevel", true) end -- มอน/บอสที่เลือกไว้ไม่มีในโลกใหม่
     if next(Cfg.bosses) then X.set("bosses", {}) end
+    Cfg.homeSpawn = "" -- จุดเกิดเดิมเป็นของโลกเก่า
     Store.save(); N.fails = 0; N.wait = os.clock() + 60
     log("กำลังข้ามไป " .. i.name, "gold"); notify("กำลังไป " .. i.name, "รอโหลดสักครู่", "gold"); say("กำลังข้ามไป " .. i.name)
     local t = os.clock() + 45; while X.alive and os.clock() < t do task.wait(0.5) end
     return false, "เกมรับแล้วแต่ไม่ย้ายให้"
 end
-function N.ready()
-    if not Cfg.nextWorld or os.clock() < N.wait then return false end
-    local i = N.info(); if not i or level() < i.need then return false end
-    if N.open(i) then return true end
-    if B.weak(i.boss) then return false end
-    local b = N.boss(i); if b and Cfg.kaitun and not K.ready(b) then return false end
-    return b ~= nil and (b.alive or N.inside())
+function N.why() -- ทำไมยังไม่ไปโลกถัดไป (nil = ไปได้เลย)
+    if not Cfg.nextWorld then return "ปิดสวิตช์ไว้ (หน้าเดินทาง)" end
+    local i = N.info(); if not i then return "อยู่โลกสุดท้ายแล้ว" end
+    if level() < i.need then return "รอเลเวล " .. i.need end
+    if os.clock() < N.wait then return (N.note ~= "" and N.note .. " • " or "") .. "ลองใหม่ใน " .. clock(N.wait - os.clock()) end
+    if N.open(i) then return nil end
+    if B.weak(i.boss) then return "ยังตี " .. W.name(i.boss) .. " ไม่ไหว พักก่อน" end
+    local b = N.boss(i); if not b then return "ไม่เห็นบอส " .. W.name(i.boss) end
+    if Cfg.kaitun and level() < i.need + 2 and not K.ready(b) then return "ขาด " .. table.concat(K.lack(b), ", ") end -- เลเวลเกินมา 2 แล้วไปเลย ไม่รอของ
+    if not b.alive and not N.inside() then return "รอ " .. b.name .. " เกิด" .. (b.left and " " .. clock(b.left) or "") end
+    return nil
 end
+function N.ready() return N.why() == nil end
 function N.step() -- ทำต่อเนื่องจนข้ามโลก หรือจนติดอะไรสักอย่าง
     local i = N.info(); if not i then return N.fail("ไม่มีโลกถัดไปแล้ว") end
     N.note = ""
@@ -2777,7 +2788,7 @@ do
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
         Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
         Ui.toggle(k, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(k, "reviveBoss", "ตายตอนสู้บอสให้คืนชีพ", "ใช้คริสตัลที่มี หมดแล้วเกิดใหม่ธรรมดา"); Ui.slider(k, "reviveAt", "เริ่มคืนชีพตอนตายครั้งที่", 1, 10, 1, "")
-        Ui.toggle(k, "kaiUpMax", "ไก่ตัน: ตีบวกอาวุธจนสุด", "ตีอาวุธที่ถือถึง +20 หรือจนคริสตัล/Marks หมด")
+        Ui.toggle(k, "kaiUpMax", "ไก่ตัน: ตีบวกอาวุธจนสุด", "ตีอาวุธที่ถือถึง +20 หรือจนของหมด")
         Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
@@ -2792,7 +2803,7 @@ do
         local c = Ui.card(P, 2, "บันทึกล่าสุด"); local ll = {}
         for i = 1, 9 do ll[i] = Ui.note(c, "", 1); ll[i].TextWrapped = false; ll[i].TextTruncate = Enum.TextTruncate.AtEnd end
         P.tick = function()
-            kt.Text = X.K.text()
+            kt.Text = X.K.text() .. (Cfg.kaitun and D("Progression") and "\nโลกถัดไป: " .. (X.N.why() or "กำลังไป") or "")
             local lv, xp = level(), DV(0, "Progression", "Experience"); local need = 0
             local PR = G.mod("Data.Progression"); if PR and PR.GetRequiredExperience then local ok, n = G.call(PR.GetRequiredExperience, lv); if ok then need = n end end
             tiles[1][1].Text = tostring(lv); tiles[1][2].Text = need > 0 and ("EXP %d%% • +%s/ชม."):format(math.min(100, xp / need * 100), comma(St.rate(St.xp))) or "+" .. comma(St.xp)
