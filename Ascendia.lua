@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.9"
+local VERSION = "3.0"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -36,7 +36,7 @@ local Cfg = {
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
     m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
-    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, bossSpawn = true, homeSpawn = "", reviveBoss = true, reviveAt = 2, weak = {},
+    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, bossFocus = true, bossFocusLv = 40, tower = true, bossSpawn = true, homeSpawn = "", reviveBoss = true, reviveAt = 2, weak = {},
     -- เควส
     quest = false, questFirst = true, questRound = 3, bossRound = 3, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, bossQuestOnly = false, chest = false,
     -- ของ
@@ -306,7 +306,12 @@ end
 function W.areas(t)
     local out = {}
     local q = RS:FindFirstChild("QuestAreas"); q = q and q:FindFirstChild(t)
-    for _, v in q and q:GetChildren() or {} do if v:IsA("Vector3Value") then table.insert(out, v.Value) end end
+    local l, inner = q and q:GetChildren() or {}, false
+    for _, v in l do if v.Name:find("^RootHalls") then inner = true end end
+    for _, v in l do
+        local deep = v.Name:find("^RootHalls") ~= nil -- อยู่ในหอคอย: ถ้าตอนนี้เข้าไม่ได้ก็ไม่นับ | "TowerGate" เป็นแค่ป้ายชี้ทางเข้า ไม่มีมอนอยู่
+        if v:IsA("Vector3Value") and not (inner and v.Name == "TowerGate") and not (deep and not X.N.canEnter()) then table.insert(out, v.Value) end
+    end
     return out
 end
 function W.bosses() -- { key, t, lv, name, alive, pos, left }
@@ -613,6 +618,7 @@ end
 function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck" | "weak"
     local epoch, startHp, hpAt, swapped = X.epoch, e.h.Health, os.clock(), false
     local nm = W.name(e.t)
+    if F.altOf[e.t] ~= nil then F.alt = F.altOf[e.t] end -- จุดยืนที่ตีตัวนี้เข้า จำไว้ใช้ครั้งหน้า
     Aim.on()
     if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
     F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e; e.boss = boss
@@ -630,7 +636,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         if valid and not valid() then return "stop" end
         if e.h.Health < startHp - 0.01 then F.dmg[e.t] = math.max(F.dmg[e.t] or 0, startHp - e.h.Health); startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
         if os.clock() - hpAt > (boss and 40 or 18) then return "stuck" end
-        if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > 7 then swapped = true; F.alt = not F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
+        if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > 7 then swapped = true; F.alt = not F.alt; F.altOf[e.t] = F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
         -- เลือดน้อย: หนีออกนอกระยะแล้วพัก
         if F.hp and h.Health < F.hp then F.big = math.max(F.big or 0, F.hp - h.Health)
             if rg and F.hp - h.Health > h.MaxHealth * 0.04 and os.clock() - (F.cast or -9) > 1 then F.cast = os.clock() end -- โดนระยะประชิดจนมองลูกไม่ทัน ก็นับเป็นจังหวะยิง
@@ -693,7 +699,8 @@ on(Sv.RunService.Heartbeat, function()
     if WC and WC.Use and not (M and M.IsOpen == true) then G.call(WC.Use) end
 end)
 -- รวมมอน: แวะไปให้มอนเห็นทีละตัวแล้วกลับมาที่ตัวหลัก มอนจะวิ่งตามมากองเอง (ตำแหน่งมอนเป็นของเซิร์ฟเวอร์ ดึงตรงๆ แล้วตีไม่เข้า)
-F.dmg, F.pulled = {}, setmetatable({}, { __mode = "k" })
+F.dmg, F.slain, F.altOf, F.pulled = {}, {}, {}, setmetatable({}, { __mode = "k" })
+local N_KEY = { Moonfang = true } -- บอสที่ต้องล้มก่อนหอคอยถึงจะเปิดให้เข้า
 function F.pullable(t) -- ตัวที่ไล่ตามคนและตีประชิด คืนระยะไกลสุดที่ล่อได้
     local d = W.data(t); local mv = d and type(d.movement) == "table" and d.movement
     if not mv or W.isBoss(t) or SEA[t] or type(d.ranged) == "table" then return nil end
@@ -782,7 +789,7 @@ function F.rise(prompt) -- ตอบหน้าต่าง "You have fallen"
     G.req("Revive", { Use = false }, 5)
 end
 function F.killed(e, boss, set)
-    F.kills += 1; F.pulled[e.m] = nil
+    F.kills += 1; F.pulled[e.m] = nil; if boss then F.slain[e.t] = true; if N_KEY[e.t] then X.N.shut = nil end end
     for m in F.pulled do -- ตัวที่รวมมาแล้วตายพร้อมกัน
         local h = m.Parent and m:FindFirstChildOfClass("Humanoid"); if not h or h.Health <= 0 then F.pulled[m] = nil; if h then F.kills += 1 end end
     end
@@ -822,6 +829,7 @@ function F.hunt(set, valid) -- หามอนในชุดที่ต้อ�
         end
     end
     if not best then say("ไม่เจอมอนที่เลือกในชั้นนี้"); task.wait(1); return false end
+    if not X.N.cross(best) then return true end -- มอนอยู่คนละฝั่งประตูหอคอย: เข้า/ออกทางประตูก่อน
     F.area[tostring(best)] = os.clock()
     say("ไปหา " .. W.name(bt))
     if not Mv.go(best + V3(0, 14, 0), 6) then return true end
@@ -865,10 +873,11 @@ function B.weak(t) -- ตัวที่เพิ่งตีไม่ไหว:
     Cfg.weak[t] = nil; Store.dirty = true; F.prog[t] = nil; return false
 end
 function B.mark(t) return Cfg.quest and X.Q and X.Q.bossMarks()[t] or 0 end -- 2 = ถือเควสอยู่ 1 = มีเควสให้รับ 0 = ไม่มี
+function B.focus() return Cfg.boss and Cfg.bossFocus and level() >= Cfg.bossFocusLv end -- เลเวลถึงแล้ว เน้นบอสก่อนเควส/มอน
 function B.wanted(b)
     local any = false; for _, v in Cfg.bosses do if v then any = true end end
     if any then return Cfg.bosses[b.key] == true and (not Cfg.kaitun or X.K.ready(b)) end
-    if Cfg.bossLow and Cfg.farm and b.lv <= level() - 10 and B.mark(b.t) == 0 then return false end -- ต่ำกว่าเรา 10 เลเวล เกมให้รางวัลแค่ 1 ใน 4
+    if Cfg.bossLow and Cfg.farm and not B.focus() and b.lv <= level() - 10 and B.mark(b.t) == 0 then return false end -- ต่ำกว่าเรา 10 เลเวล เกมให้รางวัลแค่ 1 ใน 4
     if Cfg.kaitun then return not b.dungeon and X.K.ready(b) end -- ไก่ตัน: เลเวลถึงและของครบก่อนค่อยไป
     return not b.dungeon and b.lv <= level() + Cfg.bossGap
 end
@@ -934,7 +943,8 @@ function B.home(turn) -- ตีบอสเสร็จ: คืนจุดเ�
     local id = Cfg.homeSpawn; if id == "" then return false end
     local cur = B.spawnId()
     if cur == id or (B.mine and cur ~= B.mine) then Cfg.homeSpawn = ""; Store.dirty = true; return false end -- คืนแล้ว หรือผู้เล่นย้ายเอง
-    if (B.homeAt or 0) > os.clock() then return false end
+    if X.N.inside() then X.N.at = os.clock() end
+    if (B.homeAt or 0) > os.clock() or os.clock() - (X.N.at or -999) < 120 then return false end -- ฟาร์มอยู่ในหอคอย ยังไม่ต้องบินออกไปคืน
     for _, b in W.bosses() do
         local on = B.on and B.on.key == b.key and os.clock() - B.on.at < 120
         if not B.weak(b.t) and (B.skip[b.key] or 0) < os.clock() then
@@ -954,6 +964,7 @@ function B.run(b, inside)
         local ok, why = X.N.enter()
         if not ok then if why then B.skip[b.key] = os.clock() + 180; log("ไปหา " .. b.name .. " ไม่ได้: " .. why, "bad") end return true end
     end
+    if not b.dungeon and not X.N.cross(b.pos) then return true end
     if not B.prep(b) then return true end
     say("ไปหาบอส " .. b.name)
     F.native(false, false)
@@ -965,14 +976,16 @@ function B.run(b, inside)
         repeat e = F.nearest(set); if e then break end; task.wait(0.15) until os.clock() > stop or not X.alive
     end
     if not e then B.skip[b.key] = os.clock() + 60; log("ยังไม่เห็นตัวบอส " .. b.name .. " พัก 1 นาที"); return true end
-    local r = F.fight(e, true)
+    B.done(F.fight(e, true), e, b)
+    return true
+end
+function B.done(r, e, b)
     if r == "dead" then F.killed(e, true)
     elseif r == "weak" then
         F.native(false, false)
         Cfg.weak[b.t] = { at = os.time(), lv = level(), pow = B.power() }; Store.dirty = true; F.prog[b.t] = nil
         log(("บอส %s ฟื้นทันเราตี ข้ามไปก่อน (ลองใหม่เมื่อเลเวล %d หรืออีก %d นาที)"):format(b.name, level() + 2, Cfg.bossRetry), "gold"); notify("ข้ามบอสไปก่อน", b.name .. " ยังตีไม่ไหว ไปทำอย่างอื่นก่อน")
-    elseif r == "stuck" then B.skip[b.key] = os.clock() + 120; log("บอส " .. b.name .. " ตีไม่เข้า พัก 2 นาที") end
-    return true
+    elseif r == "stuck" then B.skip[b.key] = os.clock() + 120; F.skip[e.m] = os.clock() + 120; log("บอส " .. b.name .. " ตีไม่เข้า พัก 2 นาที") end
 end
 ---------------------------------------------------------------- เควส
 local Q = { fail = {}, tries = {}, again = {}, slow = {}, done = 0, boss = 0 }
@@ -1864,7 +1877,7 @@ function L.starter() -- ไก่ตัน: ตัวใหม่ยังไม
     if r and r.ok then log("เลือกอาวุธเริ่มต้น " .. pick, "gold"); g:Destroy() else log("เลือกอาวุธเริ่มต้นไม่ได้: " .. tostring(r and r.message or err)) end
 end
 ---------------------------------------------------------------- ตัวคุมงานหลัก (ทำทีละอย่าง ไม่แย่งตัวละครกัน)
-local MOVEKEYS = { farm = true, boss = true, quest = true, questFirst = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, bossGiveUp = true, questTiers = true, questBoss = true, bossQuestOnly = true }
+local MOVEKEYS = { farm = true, boss = true, quest = true, questFirst = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, bossGiveUp = true, questTiers = true, questBoss = true, bossQuestOnly = true, bossFocus = true, bossFocusLv = true, tower = true }
 X.hook, X.ui = {}, {}
 function X.set(k, v)
     Cfg[k] = v; Store.dirty = true
@@ -2068,7 +2081,7 @@ function K.text()
     for _, b in W.bosses() do
         if not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
     end
-    return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (Cfg.quest and Cfg.questFirst and Cfg.boss and "\n" .. (Q.boss > 0 and ("รอบนี้: คิวบอส เหลือ %d ตัว"):format(Q.boss) or ("รอบนี้: เควส %d/%d แล้วไปบอส"):format(Q.done, Cfg.questRound)) or "") .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
+    return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (B.focus() and "\nเน้นบอส (เลเวล " .. Cfg.bossFocusLv .. "+)" .. (X.Tw.on() and " • หอคอย: " .. (X.Tw.why() or "กำลังไป") or "") or Cfg.quest and Cfg.questFirst and Cfg.boss and "\n" .. (Q.boss > 0 and ("รอบนี้: คิวบอส เหลือ %d ตัว"):format(Q.boss) or ("รอบนี้: เควส %d/%d แล้วไปบอส"):format(Q.done, Cfg.questRound)) or "") .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
 end
 X.K = K
 local N = { wait = 0, fails = 0, note = "" }
@@ -2083,6 +2096,22 @@ function N.info() -- อ่านจากตารางของเกม: ป
     end
 end
 function N.open(i) return DV(false, "Travel", "Worlds", i.to) == true or DV(false, "Travel", "Beacons", i.gate) == true end
+function N.beat(t) return DV(false, "Defeated", t) == true end -- เกมจดไว้แล้วว่าเราเคยล้มตัวนี้
+function N.key() -- บอสที่ต้องล้มก่อนหอคอยถึงจะเปิด (เกมบอกในบันทึกอัปเดต) nil = ผ่านแล้ว
+    if floorNo() ~= 1 or N.inside() then return nil end
+    for t in N_KEY do
+        local q = D("Index", "MobsDefeated", t); local seen = F.slain[t] or q and q:IsA("ValueBase") and q.Value ~= false and q.Value ~= 0
+        if not N.beat(t) and (N.shut or not seen) then for _, b in W.bosses() do if b.t == t then return b end end end
+    end
+    return nil
+end
+function N.pass() -- true = ไปหอคอยได้เลย | false = เพิ่งไปจัดการบอสที่ต้องล้มก่อน
+    local k = N.key(); if not (k and k.alive) or (B.skip[k.key] or 0) > os.clock() or B.weak(k.t) then return true end
+    log("ไปล้ม " .. k.name .. " ก่อน หอคอยถึงจะเปิดให้เข้า")
+    if Q.forBoss(k) then B.run(k) end
+    return false
+end
+function N.canEnter() return floorNo() ~= 1 or N.inside() or (N.noDoor or 0) < os.clock() and not (N.shut and N.key()) end
 function N.boss(i) -- บอสเฝ้าประตู (หอคอยมีหลายห้องก๊อปปี้ เอาห้องที่เราอยู่)
     local _, _, r = char(); local best, bd = nil, math.huge
     local out = LP:GetAttribute("InDungeon") == nil -- ยังอยู่ข้างนอก: ขอแค่มีห้องไหนสักห้องที่บอสเกิดอยู่
@@ -2120,6 +2149,28 @@ function N.prompt(name)
     end
     return best, bp
 end
+function N.stand(pr, at) -- ไปยืนหน้าประตูในระยะกด
+    local reach = math.max(3, math.min(6, (tonumber(pr.MaxActivationDistance) or 10) * 0.6))
+    local _, _, r = char(); if not r then return false end
+    local out = (r.Position - at) * V3(1, 0, 1); out = out.Magnitude > 0.5 and out.Unit or V3(0, 0, -1)
+    if not Mv.go(at + out * reach, 1) then return false end
+    local g = Mv.ground(at + out * reach, 30); if g and math.abs(g.Y + 3.5 - at.Y) < 7 then Mv.hold = CFrame.lookAt(g + V3(0, 3.5, 0), V3(at.X, g.Y + 3.5, at.Z)) end
+    return true
+end
+function N.press(pr, there) -- กดค้างแบบเดียวกับปุ่มในเกม คืน true เมื่อเกมย้ายเราแล้ว | nil = ตาย
+    for try = 1, 3 do
+        if try == 3 and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr)
+        else pcall(function() pr:InputHoldBegin() end); task.wait((tonumber(pr.HoldDuration) or 0) + 0.25); pcall(function() pr:InputHoldEnd() end) end
+        local keep = Mv.hold; Mv.hold = nil -- ปล่อยตัวให้เกมย้ายเรา
+        local t = os.clock() + 7
+        while X.alive and os.clock() < t and not there() do task.wait(0.1) end
+        if there() then return true end
+        if not char() then return nil end
+        Mv.hold = keep
+    end
+    return false
+end
+do local ev = RS:FindFirstChild("DungeonNotice"); if ev and ev:IsA("RemoteEvent") then on(ev.OnClientEvent, function(s) if type(s) == "string" then N.heard, N.heardAt = s:sub(1, 120), os.clock() end end) end end -- ข้อความจากเกมเรื่องหอคอย
 function N.enter() -- เข้าหอคอยทางประตูปกติ (กดค้างแบบเดียวกับปุ่มในเกม) คืน true | false, เหตุผล (nil = โดนสั่งหยุด)
     if N.inside() then return true end
     local D_ = N.DOOR[floorNo()]; if not D_ then return false, "ชั้นนี้ไม่มีหอคอย" end
@@ -2138,29 +2189,45 @@ function N.enter() -- เข้าหอคอยทางประตูปก�
     local pr, at; local stop = os.clock() + 8
     repeat pr, at = N.prompt(D_[1]); if not pr then task.wait(0.5) end until pr or os.clock() > stop or not X.alive
     if not pr then return false, "หาประตูหอคอยไม่เจอ" end
-    local reach = math.max(3, math.min(6, (tonumber(pr.MaxActivationDistance) or 10) * 0.6))
-    local _, _, r = char(); if not r then return false end
-    local out = (r.Position - at) * V3(1, 0, 1); out = out.Magnitude > 0.5 and out.Unit or V3(0, 0, -1)
-    if not Mv.go(at + out * reach, 1) then return false end
-    local g = Mv.ground(at + out * reach, 30); if g and math.abs(g.Y + 3.5 - at.Y) < 7 then Mv.hold = CFrame.lookAt(g + V3(0, 3.5, 0), V3(at.X, g.Y + 3.5, at.Z)) end
+    if not N.stand(pr, at) then return false end
     say("กำลังเปิดประตูหอคอย"); task.wait(0.5)
-    local was = LP:GetAttribute("PortalArrived")
-    local function there() return LP:GetAttribute("InDungeon") ~= nil and N.inside() or LP:GetAttribute("PortalArrived") ~= was end
-    for try = 1, 3 do
-        if try == 3 and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, pr)
-        else pcall(function() pr:InputHoldBegin() end); task.wait((tonumber(pr.HoldDuration) or 0) + 0.25); pcall(function() pr:InputHoldEnd() end) end
-        local keep = Mv.hold; Mv.hold = nil -- ปล่อยตัวให้เกมย้ายเราเข้าไป
-        local t = os.clock() + 7
-        while X.alive and os.clock() < t and not there() do task.wait(0.1) end
-        if there() then break end
-        if not char() then return false end
-        Mv.hold = keep
+    local was, t0 = LP:GetAttribute("PortalArrived"), os.clock()
+    local ok = N.press(pr, function() return LP:GetAttribute("InDungeon") ~= nil and N.inside() or LP:GetAttribute("PortalArrived") ~= was end)
+    if ok == nil then return false end
+    if not ok then
+        N.noDoor = os.clock() + 300
+        if floorNo() == 1 then N.shut = true end
+        local k = N.key()
+        return false, "เกมไม่ให้เข้าหอคอย" .. (k and " ต้องล้ม " .. k.name .. " ก่อน" or "") .. ((N.heardAt or -1) >= t0 and " (เกมบอก: " .. N.heard .. ")" or "")
     end
-    if not there() then return false, "กดเข้าหอคอยแล้วเกมไม่ให้เข้า" end
+    N.shut, N.noDoor, N.at = nil, nil, os.clock()
     local t = os.clock() + 10; while X.alive and os.clock() < t and not N.inside() do task.wait(0.1) end
     task.wait(1.5)
     if not N.inside() then return false, "เข้าหอคอยไม่สำเร็จ" end
     return true
+end
+function N.leave() -- ออกจากหอคอยทางประตูที่เข้ามา คืน true = อยู่ข้างนอกแล้ว
+    if not N.inside() then return true end
+    if floorNo() ~= 1 then return true end
+    local _, _, r = char(); if not r then return false end
+    say("ออกจากหอคอย"); F.native(false, false)
+    if not Mv.go(V3(N.base(r.Position), 606, -6012), 4) then return false end
+    local pr, at; local stop = os.clock() + 6
+    repeat pr, at = N.prompt("LeaveRootHalls"); if not pr then task.wait(0.4) end until pr or os.clock() > stop or not X.alive
+    if not pr or not N.stand(pr, at) then return char() ~= nil and not pr end -- หาประตูไม่เจอ: บินออกไปตรงๆ แทน
+    task.wait(0.4)
+    local ok = N.press(pr, function() return not N.inside() end); if ok then task.wait(1) end
+    return ok ~= nil
+end
+function N.base(p) return math.floor((p.X - 200) / 1500 + 0.5) * 1500 end -- หอคอยมีหลายห้องก๊อปปี้ ห่างกัน 1500
+function N.cross(p) -- จุดหมายอยู่คนละฝั่งประตูหอคอยกับเรา: เข้า/ออกทางประตูก่อน คืน false = ยังไปไม่ได้
+    if floorNo() ~= 1 then return true end
+    local deep = p.Z < -5000
+    if deep == N.inside() then return true end
+    if not deep then return N.leave() end
+    if not N.pass() then return false end
+    local ok, why = N.enter(); if not ok and why then N.noDoor = os.clock() + 300; F.as = nil; log(why, "bad") end
+    return ok
 end
 function N.gate(i) -- หาตัวประตูโลก (โหลดมาเมื่อเข้าใกล้)
     local best, bd = nil, math.huge; local _, _, r = char(); if not r then return nil end
@@ -2229,10 +2296,14 @@ function N.why() -- ทำไมยังไม่ไปโลกถัดไป
     if level() < i.need then return "รอเลเวล " .. i.need end
     if os.clock() < N.wait then return (N.note ~= "" and N.note .. " • " or "") .. "ลองใหม่ใน " .. clock(N.wait - os.clock()) end
     if N.open(i) then return nil end
+    local k = N.key() -- หอคอยยังไม่เปิดให้เข้า ต้องล้มตัวนี้ก่อน
+    if k and B.weak(k.t) then return "ยังตี " .. k.name .. " ไม่ไหว (ต้องล้มก่อน หอคอยถึงจะเปิด)" end
+    if k and not k.alive and N.shut then return "รอ " .. k.name .. " เกิด" .. (k.left and " " .. clock(k.left) or "") .. " (ต้องล้มก่อน หอคอยถึงจะเปิด)" end
+    if N.beat(i.boss) then return nil end -- เคยล้มแล้ว เหลือแค่ไปเปิดประตูโลก
     if B.weak(i.boss) then return "ยังตี " .. W.name(i.boss) .. " ไม่ไหว พักก่อน" end
-    local b = N.boss(i); if not b then return "ไม่เห็นบอส " .. W.name(i.boss) end
+    local b = N.boss(i) or { t = i.boss, lv = W.lv(i.boss), name = W.name(i.boss), alive = true } -- รายชื่อบอสในหอคอยอาจยังไม่โหลดจนกว่าจะเข้าไป
     if Cfg.kaitun and level() < i.need + 2 and not K.ready(b) then return "ขาด " .. table.concat(K.lack(b), ", ") end -- เลเวลเกินมา 2 แล้วไปเลย ไม่รอของ
-    if not b.alive and not N.inside() then return "รอ " .. b.name .. " เกิด" .. (b.left and " " .. clock(b.left) or "") end
+    if not b.alive and not F.slain[i.boss] and (N.inside() or (b.left or 0) > 0) then return "รอ " .. b.name .. " เกิด" .. (b.left and " " .. clock(b.left) or "") end
     return nil
 end
 function N.ready() return N.why() == nil end
@@ -2240,10 +2311,16 @@ function N.step() -- ทำต่อเนื่องจนข้ามโล�
     local i = N.info(); if not i then return N.fail("ไม่มีโลกถัดไปแล้ว") end
     N.note = ""
     if not N.open(i) then
+        if not N.pass() then return true end
         local ok, why = N.enter()
         if not ok then return N.halt(why) end
-        local b = N.boss(i)
-        if b and b.alive then
+        local b, _, _, r = N.boss(i), char(); if not r then return N.halt() end
+        if not b and floorNo() == 1 then b = { key = i.boss, t = i.boss, lv = W.lv(i.boss), name = W.name(i.boss), alive = true, dungeon = true, pos = V3(N.base(r.Position) + 192, 197.5, -6450) } end
+        if b and not b.alive and not N.beat(i.boss) and not F.slain[i.boss] then -- เข้ามาแล้วบอสยังไม่เกิด อย่าไปกดประตูที่ยังล็อกอยู่
+            local t = os.clock() + 5; repeat task.wait(0.5); b = N.boss(i) or b until b.alive or os.clock() > t or not X.alive
+            if not b.alive then return N.halt("รอ " .. b.name .. " เกิด") end
+        end
+        if b and b.alive and not N.beat(i.boss) then
             local n, t0 = F.bossKills, os.clock()
             log("ไปสู้ " .. b.name .. " เพื่อเปิดทางไป " .. i.name)
             B.run(b, true)
@@ -2257,7 +2334,7 @@ function N.step() -- ทำต่อเนื่องจนข้ามโล�
                 if (B.skip[b.key] or 0) > os.clock() then return N.fail("เข้าไม่ถึง " .. b.name) end
                 return true
             end
-            task.wait(1)
+            local t = os.clock() + 5; repeat task.wait(0.5) until N.beat(i.boss) or os.clock() > t or not X.alive -- รอเกมจดว่าล้มแล้ว
         end
         ok, why = N.unlock(i, b)
         if not ok then return N.halt(why) end
@@ -2272,6 +2349,100 @@ function N.text()
     local b = N.boss(i)
     local s = N.open(i) and "เปิดประตูแล้ว ข้ามได้เลย" or ("ต้องล้ม " .. W.name(i.boss) .. " (Lv." .. W.lv(i.boss) .. ") ในหอคอยก่อน" .. (b and not b.alive and b.left and " • เกิดใน " .. clock(b.left) or ""))
     return ("ถัดไป: %s • ไปเองเมื่อเลเวล %d (ตอนนี้ %d)\n%s%s"):format(i.name, i.need, level(), s, N.note ~= "" and "\nรอบล่าสุด: " .. N.note or "")
+end
+---------------------------------------------------------------- บอสในหอคอย (มอนข้างในไม่โหลดจนกว่าจะเข้าไป เลยต้องเข้าแล้วเดินดูทีละห้อง)
+local Tw = { wait = 0, went = {}, got = {}, deaths = 0, empty = 0, KIND = { ElderBeholder = true, ArcaneGuardian = true }, LAST = "Bramwell" }
+X.Tw = Tw
+function Tw.on() return Cfg.boss and Cfg.tower and floorNo() == 1 and level() >= 38 and next(Cfg.bosses) == nil end
+function Tw.why() -- nil = ไปได้เลย
+    if not Tw.on() then return "ปิดอยู่" end
+    if os.clock() < Tw.wait then return "รอบหน้าอีก " .. clock(Tw.wait - os.clock()) end
+    local k = N.key(); if k and not k.alive and N.shut then return "ต้องล้ม " .. k.name .. " ก่อน" end
+    return nil
+end
+function Tw.ready() return Tw.why() == nil end
+function Tw.points(at) -- ทุกห้องในหอคอยก๊อปปี้ที่เราอยู่
+    local x0, out = N.base(at), {}
+    local function add(p)
+        if p.Z > -5000 or p.Y < 100 or math.abs(p.X - x0 - 200) > 740 then return end
+        for _, q in out do if (q - p).Magnitude < 40 then return end end
+        table.insert(out, p)
+    end
+    local dg, near, nd = workspace:FindFirstChild("Dungeons"), nil, math.huge
+    for _, c in dg and dg:GetChildren() or {} do if c:IsA("Model") then local d = (c:GetPivot().Position - at).Magnitude; if d < nd then near, nd = c, d end end end
+    for _, n in { "Maze", "MossGallery" } do
+        local f = near and near:FindFirstChild(n)
+        for _, m in f and f:GetChildren() or {} do
+            local k = m:GetAttribute("Kind"); if m:IsA("Model") and (k == "Hall" or k == "Room") then add((m:GetPivot() * CFrame.new(0, 6, -24)).Position) end
+        end
+    end
+    local q = RS:FindFirstChild("QuestAreas")
+    for _, t in q and q:GetChildren() or {} do for _, v in t:GetChildren() do if v:IsA("Vector3Value") and v.Name:find("^RootHalls") then add(v.Value + V3(0, 6, 0)) end end end
+    for _, p in { V3(0, 366, -6076), V3(96, 366, -6172) } do add(p + V3(x0, 0, 0)) end
+    return out, V3(x0 + 192, 209, -6450)
+end
+function Tw.find(last) -- บอส/ตัวใหญ่ที่เห็นอยู่ตอนนี้ (Bramwell อยู่ห้องล่างสุด ไว้ตัวสุดท้าย)
+    local _, _, r = char(); if not r then return nil end
+    local best, bd = nil, math.huge
+    for _, e in W.scan() do
+        local p = e.r.Position
+        if (Tw.KIND[e.t] or W.isBoss(e.t)) and p.Z < -5000 and p.Y > 100 and N.base(p) == N.base(r.Position) and (last or e.t ~= Tw.LAST)
+            and (Tw.got[e.t] or 0) < 3 and e.h.Health > 0 and (F.skip[e.m] or 0) < os.clock() and not B.weak(e.t) then -- ตัวที่เกิดไวตีไม่เกิน 3 ต่อรอบ จะได้ไปห้องอื่น
+            local d = (p - r.Position).Magnitude; if d < bd then best, bd = e, d end
+        end
+    end
+    return best
+end
+function Tw.over(gap, why) Tw.wait = os.clock() + gap; table.clear(Tw.went); table.clear(Tw.got); Tw.from = nil; if why then log(why, "gold") end end
+function Tw.run() -- เดินทั่วหอคอยหนึ่งรอบ ตีบอสทุกตัวที่เจอ
+    if not N.pass() then return true end
+    local epoch = X.epoch
+    local ok, why = N.enter()
+    if not ok then if why then Tw.over(300); log("เข้าหอคอยไม่ได้: " .. why, "bad") end return true end
+    Tw.from = Tw.from or F.bossKills
+    local _, _, r = char(); if not r then return true end
+    local pts, hollow = Tw.points(r.Position)
+    local function sweep(last) -- true = ตีหมดแล้วไปต่อได้
+        local e = Tw.find(last)
+        while e do
+            local n = F.bossKills; say("เจอ " .. W.name(e.t) .. " ในหอคอย")
+            B.done(F.fight(e, true), e, { key = "tower_" .. e.t, t = e.t, name = W.name(e.t) })
+            if F.bossKills > n then Tw.deaths = 0; Tw.got[e.t] = (Tw.got[e.t] or 0) + 1 end
+            if not char() then
+                Tw.deaths += 1; if Tw.deaths >= 5 then Tw.deaths = 0; Tw.over(900, "ตายในหอคอย 5 รอบติด พักไปทำอย่างอื่นก่อน 15 นาที") end
+                return false
+            end
+            if not X.alive or X.epoch ~= epoch or not Tw.on() or N.ready() then return false end
+            e = Tw.find(last)
+        end
+        return true
+    end
+    while #pts > 0 do -- จากชั้นบนลงล่าง ห้องใกล้สุดก่อน
+        if not sweep() then return true end
+        local _, _, me = char(); if not me then return true end
+        local top = 0; for _, p in pts do top = math.max(top, p.Y) end
+        local bi, bd = 1, math.huge
+        for i, p in pts do local d = (p - me.Position).Magnitude; if p.Y > top - 60 and d < bd then bi, bd = i, d end end
+        local p = table.remove(pts, bi); local k = tostring(p)
+        if os.clock() - (Tw.went[k] or -999) > 300 and (p - hollow).Magnitude > 60 then -- ตายแล้วกลับมาไม่ต้องเริ่มดูใหม่ทุกห้อง
+            say("ตรวจห้องในหอคอย • เหลือ " .. #pts + 1); F.native(false, false)
+            if not Mv.go(p, 4) then return true end
+            local t = os.clock() + 1.2; while X.alive and os.clock() < t and not Tw.find() do task.wait(0.1) end
+            Tw.went[k] = os.clock()
+        end
+    end
+    if not sweep() then return true end
+    local b, left = nil, nil; for _, q in W.bosses() do if q.t == Tw.LAST and N.base(q.pos) == N.base(hollow) then b = q end end
+    if not B.weak(Tw.LAST) and not (b and not b.alive) then
+        say("ไปห้องบอสล่างสุด"); if not Mv.go(hollow, 6) then return true end
+        local t = os.clock() + 4; while X.alive and os.clock() < t and not Tw.find(true) do task.wait(0.15) end
+        if not sweep(true) then return true end
+    end
+    for _, q in W.bosses() do if q.t == Tw.LAST and q.left and q.left > 0 and N.base(q.pos) == N.base(hollow) then left = q.left end end
+    local n = F.bossKills - Tw.from; Tw.empty = n > 0 and 0 or Tw.empty + 1
+    Tw.over(n > 0 and math.clamp(left or 120, 60, 300) or math.min(900, 240 * Tw.empty), n > 0 and ("เคลียร์หอคอยครบรอบ ล้มบอส %d ตัว"):format(n) or "ดูครบทุกห้องในหอคอยแล้ว ไม่เจอบอสที่ตีได้")
+    if not N.ready() then N.leave() end
+    return true
 end
 local Brain = {}
 function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
@@ -2313,22 +2484,24 @@ function Brain.step() -- true = ทำงานไปแล้ว
     end
     if Cfg.pray and I.due("pray", 20) and T.pray() then return true end
     if Brain.fighting() and N.ready() then return N.step() end
-    local qf = Cfg.quest and Cfg.questFirst
+    local qf, focus = Cfg.quest and Cfg.questFirst, B.focus()
+    if Cfg.boss and (focus or not qf or Q.boss > 0) and Tw.ready() then return Tw.run() end
     local function hit(b) -- รับเควสของบอสก่อน แล้วค่อยไปตี | nil = ช่องเควสเต็ม ไปเคลียร์เควสก่อน
-        if not b or Q.full(b) then return nil end
+        if not b or not focus and Q.full(b) then return nil end
         if not Q.forBoss(b) then return true end
         if Cfg.quest and Cfg.bossQuestOnly and B.mark(b.t) ~= 2 then B.skip[b.key] = os.clock() + 60; return true end
         return B.run(b)
     end
-    if qf and Cfg.boss and Q.boss > 0 then local h = hit(B.next()); if h ~= nil then return h end end -- เควสครบรอบแล้ว ถึงคิวบอส (ยังไม่เกิด = ทำเควสรอไปก่อน)
+    if qf and Cfg.boss and (focus or Q.boss > 0) then local h = hit(B.next()); if h ~= nil then return h end end -- เควสครบรอบแล้ว ถึงคิวบอส (ยังไม่เกิด = ทำเควสรอไปก่อน)
     if Cfg.boss and not qf then local h = hit(B.next()); if h ~= nil then return h end end
-    if B.home(Cfg.boss and (not qf or Q.boss > 0)) then return true end
+    if not (focus and Tw.on()) and B.home(Cfg.boss and (not qf or Q.boss > 0)) then return true end -- เน้นบอสอยู่ = ให้จุดเกิดอยู่แถวบอสไปเลย
     local chk = 0
     local function valid() -- เจอบอสเกิดระหว่างตีมอน -> ไปบอสก่อน
         if not Cfg.boss or os.clock() - chk < 1.5 then return true end
-        chk = os.clock(); local b = B.next(); return b == nil or Q.full(b)
+        chk = os.clock(); if (focus or not qf or Q.boss > 0) and Tw.ready() then return false end
+        local b = B.next(); return b == nil or not focus and Q.full(b)
     end
-    local function turn() return Q.boss <= 0 or valid() end -- ระหว่างทำเควส: แวะบอสเฉพาะตอนยังตีบอสไม่ครบรอบ
+    local function turn() return not focus and Q.boss <= 0 or valid() end -- ระหว่างทำเควส: แวะบอสเฉพาะตอนยังตีบอสไม่ครบรอบ
     if Cfg.quest then
         local set, boss = Q.targets()
         if not (set or boss) then Q.fill = true end
@@ -2783,10 +2956,11 @@ do
         end
         top.h = 76
         local k = Ui.card(P, 1, "ไก่ตัน")
-        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 5)
+        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 7)
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
         Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
+        Ui.toggle(k, "bossFocus", "เลเวลสูงแล้วเน้นตีบอส", "บอสเกิดเมื่อไหร่ไปตีก่อนเควส"); Ui.slider(k, "bossFocusLv", "เริ่มเน้นบอสตอนเลเวล", 1, 200, 1, ""); Ui.toggle(k, "tower", "ตีบอสในหอคอยทุกตัว", "เข้าไปดูทีละห้อง เลเวล 38 ขึ้นไป")
         Ui.toggle(k, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(k, "reviveBoss", "ตายตอนสู้บอสให้คืนชีพ", "ใช้คริสตัลที่มี หมดแล้วเกิดใหม่ธรรมดา"); Ui.slider(k, "reviveAt", "เริ่มคืนชีพตอนตายครั้งที่", 1, 10, 1, "")
         Ui.toggle(k, "kaiUpMax", "ไก่ตัน: ตีบวกอาวุธจนสุด", "ตีอาวุธที่ถือถึง +20 หรือจนของหมด")
         Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
@@ -2842,6 +3016,7 @@ do
     do
         local a = Ui.card(P, 1, "ล่าบอส")
         Ui.toggle(a, "boss", "ออโต้ล่าบอส", "เกิดเมื่อไหร่ไปตีทันที"); Ui.slider(a, "bossGap", "ตีบอสสูงกว่าเราได้", 0, 60, 1, " เลเวล"); Ui.choice(a, "bossOrder", "ลำดับ", { "เลเวลสูงก่อน", "เลเวลต่ำก่อน", "ใกล้ก่อน" })
+        Ui.toggle(a, "bossFocus", "เลเวลสูงแล้วเน้นตีบอส", "บอสเกิดเมื่อไหร่ไปตีก่อนเควส"); Ui.slider(a, "bossFocusLv", "เริ่มเน้นบอสตอนเลเวล", 1, 200, 1, ""); Ui.toggle(a, "tower", "ตีบอสในหอคอยทุกตัว", "เข้าไปดูทีละห้อง เลเวล 38 ขึ้นไป")
         Ui.toggle(a, "bossLow", "ข้ามบอสที่เลเวลต่ำไป", "ต่ำกว่าเรา 10 เลเวล ได้รางวัลแค่ 1 ใน 4"); Ui.toggle(a, "bossHop", "บอสหมดแล้วย้ายเซิร์ฟ"); Ui.slider(a, "bossHopMin", "ย้ายเมื่อต้องรอเกิน", 1, 30, 1, " นาที")
         Ui.toggle(a, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(a, "reviveBoss", "ตายตอนสู้บอสให้คืนชีพ", "ใช้คริสตัลที่มี หมดแล้วเกิดใหม่ธรรมดา"); Ui.slider(a, "reviveAt", "เริ่มคืนชีพตอนตายครั้งที่", 1, 10, 1, ""); Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
         Ui.button(a, "ลองบอสที่ข้ามไว้ใหม่ตอนนี้", function() local n = 0; for t in Cfg.weak do n += 1; Cfg.weak[t] = nil; F.prog[t] = nil end; Store.dirty = true; X.epoch += 1; notify("บอสที่ข้ามไว้", n > 0 and ("กลับไปลอง " .. n .. " ตัว") or "ไม่มีตัวที่ข้ามไว้") end)
