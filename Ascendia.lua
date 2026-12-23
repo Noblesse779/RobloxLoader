@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.2.1"
+local VERSION = "2.3"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -46,7 +46,7 @@ local Cfg = {
     upgrade = false, upTo = 5, reserve = 500, craft = false, craftId = "", dismantle = false, disRar = { Rare = true },
     -- สกิล / สุ่ม
     tree = false, treePick = { Weapon = true, Movement = false, Ki = false, Blessing = false, Race = false }, bind = false, pray = false,
-    spinRace = false, spinRaceMin = "Legendary", spinLineage = false, spinLineageMin = "Legendary", spinBlessing = false, spinBlessingMin = "Divine",
+    spinRace = false, spinRaceMin = "Legendary", spinLineage = false, spinLineageMin = "Legendary", spinBlessing = false, spinBlessingMin = "Legendary",
     -- เทรด
     trade = false, tradeWho = "", tradeMode = "รับของอย่างเดียว", tradeCat = {}, tradeRar = {}, tradeMarks = 0,
     -- เดินทาง
@@ -55,7 +55,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, coded = 0, cfgVer = 3,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 4,
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -79,6 +79,13 @@ function Store.load()
     if (tonumber(t.cfgVer) or 1) < 3 and Cfg.kaitun then -- v2.2 ไก่ตันเปิดสกิลทรีกับสุ่มครบทุกหัวข้อ (คนที่เปิดไก่ตันค้างไว้ ครั้งเดียว)
         for k in DEFAULTS.treePick do Cfg.treePick[k] = true end
         for _, k in { "tree", "spinRace", "spinLineage", "spinBlessing", "fast" } do Cfg[k] = true end
+    end
+    if (tonumber(t.cfgVer) or 1) < 4 then -- v2.3 (ครั้งเดียว)
+        if Cfg.spinBlessingMin == "Divine" then Cfg.spinBlessingMin = "Legendary" end
+        if Cfg.kaitun then -- สวิตช์สุ่มถูกปิดเองเพราะเกมไม่ให้สุ่มในเกม เปิดคืนให้ และใช้ค่าไก่ตันชุดใหม่
+            for _, k in { "spinRace", "spinLineage", "spinBlessing", "fast", "gather" } do if not Cfg.kaiOff[k] then Cfg[k] = true end end
+            Cfg.moveMode, Cfg.speed, Cfg.kaiMove = "บินลื่นๆ", 100, true
+        end
     end
     Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
@@ -566,7 +573,7 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
         if h.Health < hp - 0.5 and gap.Magnitude < 5 then far += 80; turn += 0.7; goal = pick(); gap = goal - r.Position end -- ยังโดนอยู่ = หนีไกลขึ้นอีก
         hp = h.Health
         local v = F.shot(r.Position); if v and gap.Magnitude < 5 then goal = F.aside(r.Position, v, home); gap = goal - r.Position end
-        local step = math.max(200, Cfg.speed) * math.min(dt, 0.1)
+        local step = math.max(60, Cfg.speed) * math.min(dt, 0.1)
         local p = (gap.Magnitude <= step or Cfg.moveMode == "วาร์ปทันที") and goal or r.Position + gap.Unit * step
         Mv.hold = CFrame.new(p)
         say(("%s %d%%"):format(gap.Magnitude > 5 and "หนีไปพัก • เลือด" or "พักเลือด", pct))
@@ -635,7 +642,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         if (r.Position - spot.Position).Magnitude > 60 then
             if not Mv.go(spot.Position, 3) then return "stop" end
         else -- เลื่อนตามตัวแบบลื่น ไม่กระโดดทีเดียว
-            local gap, step = (spot.Position - r.Position), math.max(Cfg.speed, 100) * 0.06 * (dodging and 3 or 1.5)
+            local gap, step = (spot.Position - r.Position), math.max(60, Cfg.speed) * 0.06
             if gap.Magnitude > step and Cfg.moveMode ~= "วาร์ปทันที" then Mv.hold = spot.Rotation + (r.Position + gap.Unit * step) else Mv.hold = spot end
         end
         if os.clock() - hpAt > 4 and I_due("menu", 4) then X.I.closeMenu() end -- เมนูเกมเปิดค้าง = เกมหยุดตีให้
@@ -1211,10 +1218,14 @@ function U.dismantle()
 end
 ---------------------------------------------------------------- สกิล / สุ่ม / อื่นๆ
 local T = {}
-function T.spinning() -- ยังสุ่มเผ่า/ตระกูล/พรไม่จบ: อย่าเพิ่งลงแต้มกองรวม เพราะได้ของใหม่แล้วแต้มจะค้างอยู่ในสายเดิม
-    for k, s in T.SPIN do if Cfg[k] and T.rolls(s) > 0 and (RANK[(T.rarity(s, DV("", s.cur)))] or 0) < (RANK[Cfg[k .. "Min"]] or 5) then return true end end
-    return false
+function T.short(k) -- เปิดสุ่มไว้ ยังไม่ถึงระดับที่ตั้ง และยังมีสิทธิ์ฟรีเหลือ
+    local s = T.SPIN[k]; if not Cfg[k] or T.rolls(s) <= 0 then return false end
+    local cur = DV("", s.cur); if T.got[k] == cur then T.got[k] = nil end
+    cur = T.got[k] or cur; local rar = T.rarity(s, cur) -- ข้อมูลเกมยังไม่ลงมา ยึดผลที่เซิร์ฟเวอร์ตอบ
+    if cur ~= "" and not rar then return false end -- ไม่รู้ระดับของที่มี อย่าเสี่ยงสุ่มทับ
+    return (RANK[rar] or 0) < (RANK[Cfg[k .. "Min"]] or 5)
 end
+function T.next() for _, k in T.SPINS do if (T.miss[k] or 0) < 3 and T.short(k) then return k end end return nil end
 function T.step() -- อัปสกิลทรีทีละช่อง คืนข้อความ
     local ST, Wp = G.mod("Data.SkillTrees"), G.mod("Data.Weapons"); if not (ST and Wp) then return nil end
     local wn = DV("", "Equipment", "Weapon"); local wd
@@ -1224,9 +1235,9 @@ function T.step() -- อัปสกิลทรีทีละช่อง ค�
     if not ok then return nil end
     local saved = {}
     local sf = D("SkillTrees"); for _, v in sf and sf:GetChildren() or {} do if v:IsA("StringValue") then saved[v.Name] = v.Value end end
-    local best, low; local hold = T.spinning()
+    local best, low; local hold = { Race = T.short("spinRace"), Blessing = T.short("spinBlessing") } -- จะได้ของใหม่ตอนสุ่มรอบหน้า ลงสายเดิมไปแต้มจะค้าง
     for _, kind in { "Weapon", "Race", "Blessing", "Movement", "Ki" } do -- อาวุธมีแต้มของตัวเอง ที่เหลือใช้กองเดียวกัน เลยลงสายที่ได้แต้มน้อยสุดก่อน
-        local id = trees[kind]; local tree = Cfg.treePick[kind] and id and not (hold and kind ~= "Weapon") and ST.Trees[id]
+        local id = trees[kind]; local tree = Cfg.treePick[kind] and id and not hold[kind] and ST.Trees[id]
         if tree and (kind ~= "Weapon" or wd) then
             local _, set = G.call(ST.WithGiven, id, ST.Decode(saved[id]), DV(nil, "KeptNodes", id))
             local mine; local o0, used = G.call(ST.Spent, id, type(set) == "table" and set or {}); used = o0 and tonumber(used) or 0
@@ -1338,20 +1349,26 @@ local SPIN = {
     spinLineage = { act = "RollLineage", rolls = "LineageRolls", cur = "Lineage", mod = "Data.Lineages", key = "lineage", th = "ตระกูล" },
     spinBlessing = { act = "RollBlessing", rolls = "BlessingRolls", cur = "Blessing", mod = "Data.Blessings", key = "blessing", th = "พร" },
 }
-T.SPIN = SPIN
+T.SPIN, T.SPINS, T.miss, T.got = SPIN, { "spinRace", "spinLineage", "spinBlessing" }, {}, {}
 function T.rarity(s, id) local m = G.mod(s.mod); local d = m and m.Definitions and m.Definitions[id]; return d and d.Rarity, d and d.Name or id end
 function T.rolls(s) return (tonumber(DV(0, s.rolls)) or 0) + (tonumber(LP:GetAttribute("AccountSpins_" .. s.cur)) or 0) end
-function T.spin(k) -- หมุนเฉพาะสิทธิ์ฟรีที่มี หยุดเมื่อได้ระดับที่ตั้ง ไม่ใช้ Robux/Crowns
-    local s = SPIN[k]; local min = RANK[Cfg[k .. "Min"]] or 5
-    local cur = DV("", s.cur); local rar, nm = T.rarity(s, cur)
-    if (RANK[rar] or 0) >= min then X.set(k, false); log("ได้" .. s.th .. " " .. nm .. " (" .. rar .. ") ตามที่ตั้งแล้ว หยุดสุ่ม", "gold"); notify("ได้ตามที่ตั้งแล้ว", nm .. " • " .. rar, "gold"); return end
-    if T.rolls(s) <= 0 then X.set(k, false); log("สิทธิ์สุ่ม" .. s.th .. "หมดแล้ว"); return end
+function T.spin(k) -- หมุน 1 ครั้งด้วยสิทธิ์ฟรี ไม่ใช้ Robux/Crowns (เกมให้สุ่มเฉพาะที่หน้าแต่งตัวละคร)
+    local s = SPIN[k]; local rar = T.rarity(s, DV("", s.cur)); local left = T.rolls(s)
+    say(("สุ่ม%sก่อนเข้าเกม • เหลือ %d ครั้ง"):format(s.th, left))
     local r, err = G.req("Creator", { Action = s.act, Confirmed = (RANK[rar] or 0) >= RANK.Legendary }, 15)
     if r and r.ok then
-        local got = r[s.key]; local rr, nn = T.rarity(s, got)
+        T.miss[k], T.got[k] = 0, r[s.key]
+        local rr, nn = T.rarity(s, r[s.key])
         log(("สุ่ม%s ได้ %s (%s)"):format(s.th, tostring(nn), tostring(rr)), (RANK[rr] or 0) >= 5 and "gold" or nil)
-        task.wait(1.2)
-    else X.set(k, false); log("สุ่ม" .. s.th .. "ไม่ได้: " .. tostring(r and r.message or err)); notify("สุ่มไม่ได้", tostring(r and r.message or err), "bad") end
+        local stop = os.clock() + 4 -- รอข้อมูลใหม่ลงมาก่อน ไม่งั้นจะสุ่มทับของดีที่เพิ่งได้
+        repeat task.wait(0.1) until os.clock() > stop or (DV("", s.cur) == r[s.key] and T.rolls(s) < left)
+        task.wait(0.9)
+        if (RANK[rr] or 0) >= (RANK[Cfg[k .. "Min"]] or 5) then notify("ได้" .. s.th .. "ตามที่ตั้งแล้ว", tostring(nn) .. " • " .. tostring(rr), "gold")
+        elseif T.rolls(s) <= 0 then log("สิทธิ์สุ่ม" .. s.th .. "หมดแล้ว") end
+    else
+        T.miss[k] = (T.miss[k] or 0) + 1; task.wait(1.5)
+        if T.miss[k] >= 3 then log("สุ่ม" .. s.th .. "ไม่ได้ ข้ามไปก่อน: " .. tostring(r and r.message or err), "bad") end
+    end
 end
 local CODES = { "SubscribeToiaMiLb", "SmallDelay", "KANESRIGHTABTDATDOE", "ANUBISFIX", "FLOOR3NEW", "ANUBIS", "TUSKDUNGEON", "AURAFIXMONDAY", "LOVEYAGUYS", "LOVEUGUYS", "FORTHECOM", "Wrath", "400CCU", "500CCU", "Rework", "Sunshine", "WhoDecidedThat", "FADE", "100CCU", "Floor2", "IceDragon", "Subaru", "GLOOMWEAVER", "RELEASE", "IBY", "TACO" }
 function T.redeem(code)
@@ -1569,6 +1586,12 @@ function L.go(name, body) -- Pick / Play แล้วรอเกมเปลี
         if body.Action == "Pick" then G.req("Slots", { Action = "TravelReady" }, 12) end
     end
 end
+function L.wantSpin()
+    if T.next() then return true end
+    if not Cfg.kaitun or X.K.codes() then return false end -- ยังไม่ได้ใส่โค้ด: โค้ดอาจให้สิทธิ์สุ่มเพิ่ม ไปใส่ที่หน้านั้นเลย
+    for _, k in T.SPINS do local s = SPIN[k]; local cur = DV("", s.cur); local rar = T.rarity(s, cur); if Cfg[k] and (cur == "" or rar) and (RANK[rar] or 0) < (RANK[Cfg[k .. "Min"]] or 5) then return true end end
+    return false
+end
 function L.step() -- true = ยังไม่เข้าเกม
     if L.done or not Cfg.autoEnter then return false end
     local st = L.stage()
@@ -1581,6 +1604,7 @@ function L.step() -- true = ยังไม่เข้าเกม
         say("รอเข้าเกม"); return true
     end
     L.used = true
+    if st == "SaveSlots" then L.spun, L.via, L.tries = nil, nil, 0; table.clear(T.miss); table.clear(T.got) end
     local ready, g = L.shown(st)
     if not ready or os.clock() < L.next then say(L.why or "กำลังเข้าเกม"); return true end
     if L.n >= 6 then say("เข้าเกมเองไม่ได้ กดเข้าเองได้เลย"); return true end
@@ -1594,12 +1618,22 @@ function L.step() -- true = ยังไม่เข้าเกม
         if not idx then say(why); if L.why ~= why then L.why = why; notify("เลือกเซฟเองก่อน", why, "bad") end; L.next = os.clock() + 3; return true end
         L.why = nil; L.go("เลือกเซฟ", { Action = "Pick", Index = idx })
     elseif st == "SlotMenu" then
+        if not L.spun and not LP:FindFirstChild("Data") and os.clock() - L.at < 10 then say("รอข้อมูลเซฟ"); return true end
+        if not L.spun and L.wantSpin() then -- ยังสุ่มไม่ถึงระดับที่ตั้ง: ไปหน้าแต่งตัวละครก่อน
+            L.tries = (L.tries or 0) + 1
+            if L.tries <= 3 then
+                say("ไปหน้าสุ่มก่อนเข้าเกม"); L.via = true; L.go("เปิดหน้าสุ่ม", { Action = "Customize" }); return true
+            end
+            L.via = nil; log("เปิดหน้าสุ่มไม่ได้ เข้าเกมไปก่อน", "bad")
+        end
+        L.spun = true
         say("กำลังกดเล่น"); L.go("กดเล่น", { Action = "Play" })
-    elseif not Cfg.kaitun then say("อยู่หน้าสร้างตัวละคร กด Finish เมื่อแต่งเสร็จ")
-    else -- ไก่ตัน: สุ่มฟรีตามที่เปิดไว้ก่อน แล้วกด Finish
-        if X.K.first(true) then return true end
-        for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] then say("สุ่มก่อนเข้าเกม"); T.spin(k); return true end end
-        say("กำลังสร้างตัวละคร")
+    else -- หน้าแต่งตัวละคร: สุ่มฟรีตามที่เปิดไว้จนได้ระดับที่ตั้งหรือสิทธิ์หมด แล้วกด Finish
+        L.spun = true
+        if Cfg.kaitun and X.K.first(not L.via) then return true end
+        local k = T.next(); if k then T.spin(k); return true end
+        if not (Cfg.kaitun or L.via) then say("อยู่หน้าสร้างตัวละคร กด Finish เมื่อแต่งเสร็จ"); return true end
+        say(L.via and "สุ่มเสร็จแล้ว กำลังเข้าเกม" or "กำลังสร้างตัวละคร")
         local r, err = G.req("Creator", { Action = "Finish" }, 14)
         if r and r.ok then L.next = os.clock() + 8 else L.fail("สร้างตัวละคร", r, err) end
     end
@@ -1744,7 +1778,7 @@ on(Sv.RunService.Heartbeat, function() -- คนที่เลือกขอ�
 end)
 ---------------------------------------------------------------- ไปโลกถัดไป: เข้าหอคอย -> ล้มบอสเฝ้าประตู -> เปิดประตูโลก -> ข้ามไป
 ---------------------------------------------------------------- ไก่ตัน: โค้ด -> เผ่า -> เลเวล+ของ -> บอส -> โลกถัดไป
-local K = { skip = {}, bad = 0 }
+local K = { skip = {} }
 local BLANK = { FindFirstChild = function() return nil end } -- ของที่ยังไม่มีจริง ใช้คิดคะแนนล่วงหน้า
 function K.codes(new) -- ใส่โค้ดครบแล้วหรือยัง (ตัวใหม่ใส่ใหม่เสมอ)
     if new then return K.codedNew == true end
@@ -1752,29 +1786,14 @@ function K.codes(new) -- ใส่โค้ดครบแล้วหรือ�
     return K.coded == true or (os.time() - Cfg.coded < 6 * 3600 and f ~= nil and #f:GetChildren() > 0)
 end
 function K.raceOk() local rar, nm = T.rarity(SPIN.spinRace, DV("", "Race")); return (RANK[rar] or 0) >= (RANK[Cfg.spinRaceMin] or 5), nm, rar end
-function K.race(new) -- สุ่มเผ่าด้วยสิทธิ์ฟรีจนได้ระดับที่ตั้ง (เริ่มต้น Legendary) ไม่ใช้ Robux
-    local s = SPIN.spinRace; local ok, nm, rar = K.raceOk()
-    if ok then if K.got ~= nm then K.got = nm; log(("ได้เผ่า %s (%s) แล้ว ไม่สุ่มต่อ"):format(tostring(nm), tostring(rar)), "gold") end return false end
-    if T.rolls(s) <= 0 or K.bad >= 3 then return false end
-    say(("ไก่ตัน 2/5 • สุ่มเผ่า เหลือ %d ครั้ง"):format(T.rolls(s))); F.native(false, false)
-    local r, err = G.req("Creator", { Action = s.act, Confirmed = (RANK[rar] or 0) >= RANK.Legendary }, 15)
-    if r and r.ok then
-        K.bad = 0; local rr, nn = T.rarity(s, r[s.key]); log(("สุ่มเผ่าได้ %s (%s)"):format(tostring(nn), tostring(rr)), (RANK[rr] or 0) >= 5 and "gold" or nil); task.wait(1.2)
-    else
-        K.bad += 1; task.wait(1)
-        if K.bad >= 3 then log("สุ่มเผ่าตอนนี้ไม่ได้: " .. tostring(r and r.message or err) .. (new and "" or " (เกมให้สุ่มที่หน้าสร้างตัวละคร)")) end
-    end
-    return true
-end
-function K.first(new) -- สองขั้นแรก คืน true = ยังทำอยู่
-    if new and not K.new then K.new = true; K.bad = 0 end
+function K.first(new) -- ใส่โค้ด (การสุ่มอยู่ที่หน้าแต่งตัวละคร ดู L.step) คืน true = ยังทำอยู่
     if not K.codes(new) then
         say("ไก่ตัน 1/5 • ใส่โค้ดทั้งหมด"); F.native(false, false)
         T.redeemAll(function() return Cfg.kaitun end)
-        if Cfg.kaitun then K.coded = true; if new then K.codedNew = true end; Cfg.coded = os.time(); Store.dirty = true; K.bad = 0 end
+        if Cfg.kaitun then K.coded = true; if new then K.codedNew = true end; Cfg.coded = os.time(); Store.dirty = true end
         return true
     end
-    return K.race(new)
+    return false
 end
 function K.lack(b) -- ยังขาดอะไรก่อนไปตีบอสตัวนี้
     local out = {}
@@ -1813,9 +1832,14 @@ function K.want() -- ของที่คราฟแล้วดีขึ้�
 end
 function K.gear()
     local b = K.want(); if not b then return false end
-    K.skip[b.id] = os.clock() + 300
-    say("ไก่ตัน • คราฟ " .. b.name)
-    U.craft(b.id); I.next.equip = 0
+    local epoch = X.epoch
+    for _ = 1, 4 do -- ไปทีเดียวทำให้ครบทุกชิ้น ไม่ต้องบินไปกลับหลายรอบ
+        K.skip[b.id] = os.clock() + 300
+        say("ไก่ตัน • คราฟ " .. b.name)
+        U.craft(b.id); task.wait(0.6)
+        b = X.alive and Cfg.kaitun and X.epoch == epoch and K.want(); if not b then break end
+    end
+    I.next.equip = 0; I.next.gear = os.clock() + (Cfg.moveMode == "วาร์ปทันที" and 20 or 120)
     return true
 end
 function K.text()
@@ -1824,7 +1848,8 @@ function K.text()
     local ok, nm, rar = K.raceOk()
     local s = ("เผ่า %s (%s)%s"):format(tostring(nm), tostring(rar), ok and "" or " • เหลือสุ่ม " .. T.rolls(SPIN.spinRace))
     if not K.codes() then return "ขั้น 1/5 ใส่โค้ด\n" .. s end
-    if not ok and T.rolls(SPIN.spinRace) > 0 and K.bad < 3 then return "ขั้น 2/5 สุ่มเผ่า\n" .. s end
+    if LP:GetAttribute("InCreator") == true and T.next() then return "ขั้น 2/5 สุ่มก่อนเข้าเกม\n" .. s end
+    if not ok and T.short("spinRace") then s ..= " (สุ่มต่อที่ล็อบบี้)" end
     local nxt, ready
     for _, b in W.bosses() do
         if not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
@@ -2036,7 +2061,6 @@ function Brain.quiet() -- งานที่ไม่ต้องเดิน
             T.busy = nil; if not ok then warn("[AscendiaTH] tree " .. tostring(e)) end
         end)
     end
-    for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] and I.due(k, 2) then T.spin(k) end end
     if Cfg.mail and I.due("mail", 180) then T.mail() end
     if Cfg.passClaim and I.due("pass", 60) then task.spawn(T.pass) end
     if Cfg.equip and I.due("equip", 10) then I.equip() end
@@ -2471,11 +2495,12 @@ end
 ---------------------------------------------------------------- เนื้อหาแต่ละหน้า
 local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "trade", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
 function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
-local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "fast", "spinRace", "spinLineage", "spinBlessing", "antiAfk", "rejoin", "autorun", "autoEnter" }
+local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "fast", "gather", "spinRace", "spinLineage", "spinBlessing", "antiAfk", "rejoin", "autorun", "autoEnter" }
 X.hook.kaitun = function(v)
     if not v then X.stopAll(); return end
-    X.K.bad, X.K.coded = 0, nil
+    X.K.coded = nil; table.clear(T.miss)
     local all = {}; for k in DEFAULTS.treePick do all[k] = true end; X.set("treePick", all) -- สกิลทรีครบทุกสาย
+    if not Cfg.kaiMove then Cfg.kaiMove = true; X.set("moveMode", "บินลื่นๆ"); X.set("speed", 100) end -- ตั้งให้ครั้งแรกครั้งเดียว ปรับเองทีหลังได้
     for _, k in KAITUN do if not Cfg[k] and not Cfg.kaiOff[k] then X.set(k, true) end end
 end
 function X.touch(k, v) -- จำว่าผู้ใช้ปิดอะไรเอง ไก่ตันรอบหน้าจะไม่เปิดทับ
@@ -2501,6 +2526,8 @@ do
         local k = Ui.card(P, 1, "ไก่ตัน")
         Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 4)
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
+        Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
+        Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
         local a = Ui.card(P, 1, "เริ่มเร็ว")
@@ -2536,7 +2563,7 @@ do
         Ui.slider(a, "levelGap", "ตีมอนสูงกว่าเราได้", 0, 20, 1, " เลเวล")
         Ui.toggle(a, "swimmers", "ตีมอนในน้ำด้วย")
         local b = Ui.card(P, 1, "การโจมตี")
-        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "fast", "ตีไวขึ้น", "ฟันต่อเนื่องไม่มีช่วงว่าง คอมโบไม่ขาด")
+        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องไม่มีช่วงว่าง คอมโบไม่ขาด")
         Ui.toggle(b, "gather", "รวมมอน", "ล่อมอนใกล้ๆ มากองแล้วตีทีเดียว"); Ui.slider(b, "gatherMax", "รวมทีละไม่เกิน", 2, 8, 1, " ตัว")
         Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
         Ui.choice(b, "pos", "จุดยืน", { "ลอยเหนือหัว", "ด้านหลัง", "วนรอบตัว" }); Ui.slider(b, "height", "ความสูงเหนือหัว", 2, 6.5, 0.5, " ม."); Ui.slider(b, "dist", "ระยะห่างจากตัว", 1, 6, 0.5, " ม.")
@@ -2638,8 +2665,13 @@ do
         local c = Ui.card(P, 2, "สุ่ม (ใช้เฉพาะสิทธิ์ฟรีที่มี)"); local nt = Ui.note(c, "", 3, Th.text)
         local rr = { "Rare", "Epic", "Legendary", "Divine", "Mythic" }
         Ui.toggle(c, "spinRace", "สุ่มเผ่า"); Ui.choice(c, "spinRaceMin", "หยุดเมื่อได้", rr); Ui.toggle(c, "spinLineage", "สุ่มตระกูล"); Ui.choice(c, "spinLineageMin", "หยุดเมื่อได้", rr); Ui.toggle(c, "spinBlessing", "สุ่มพร"); Ui.choice(c, "spinBlessingMin", "หยุดเมื่อได้", rr)
-        Ui.note(c, "ของเดิมจะถูกแทนที่ทุกครั้งที่สุ่ม\nไม่ใช้ Robux และไม่ใช้ Crowns", 2, Th.gold)
-        P.tick = function() local t = {}; for _, k in { "spinRace", "spinLineage", "spinBlessing" } do local s = SPIN[k]; local r, n = T.rarity(s, DV("", s.cur)); table.insert(t, ("%s: %s%s • เหลือ %d ครั้ง"):format(s.th, n ~= "" and tostring(n) or "ไม่มี", r and " (" .. r .. ")" or "", T.rolls(s))) end; nt.Text = table.concat(t, "\n") end
+        Ui.note(c, "สุ่มได้ที่หน้าล็อบบี้เท่านั้น จะสุ่มให้ก่อนเข้าเกม\nถึงระดับที่ตั้ง หรือสิทธิ์หมด = เข้าเกมเลย", 2, Th.gold)
+        Ui.button(c, "กลับไปสุ่มที่ล็อบบี้", function()
+            if not (T.short("spinRace") or T.short("spinLineage") or T.short("spinBlessing")) then notify("ไม่มีอะไรให้สุ่ม", "เปิดสวิตช์สุ่มก่อน หรือได้ถึงระดับที่ตั้ง/สิทธิ์หมดแล้ว"); return end
+            if LP:GetAttribute("InCreator") == true or LP:GetAttribute("InSlotMenu") == true then notify("อยู่ล็อบบี้แล้ว", "เดี๋ยวสุ่มให้เอง"); return end
+            H.queue(true); H.rejoin()
+        end)
+        P.tick = function() local t = {}; for _, k in T.SPINS do local s = SPIN[k]; local r, n = T.rarity(s, DV("", s.cur)); table.insert(t, ("%s: %s%s • เหลือ %d ครั้ง"):format(s.th, n ~= "" and tostring(n) or "ไม่มี", r and " (" .. r .. ")" or "", T.rolls(s))) end; nt.Text = table.concat(t, "\n") end
     end
     ---- เดินทาง
     P = Ui.page("travel", "🧭", "เดินทาง", "บินไปจุดต่างๆ และเปิดบีคอน")
