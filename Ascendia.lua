@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.3"
+local VERSION = "2.4"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -38,7 +38,7 @@ local Cfg = {
     -- บอส
     boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, weak = {},
     -- เควส
-    quest = false, questFirst = true, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
+    quest = false, questFirst = true, questRound = 3, bossRound = 3, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
     -- ของ
     equip = false, equipClass = false, keepWeapon = false, sell = false, sellRar = { Common = true }, sellCat = { Weapons = true, Armors = true, Accessories = true },
     sellAt = 10, keepHigh = true, mail = false, passClaim = true, passBoost = true, arrows = false, arrowMin = 50,
@@ -854,7 +854,7 @@ function B.run(b, inside)
     return true
 end
 ---------------------------------------------------------------- เควส
-local Q = { fail = {}, tries = {}, again = {} }
+local Q = { fail = {}, tries = {}, again = {}, done = 0, boss = 0 }
 function Q.active()
     local out, n = {}, 0
     local QD = G.mod("Data.Quests"); local f = D("Quests", "Active")
@@ -866,6 +866,19 @@ function Q.active()
         end
     end
     return out, n
+end
+function Q.round() -- นับรอบ: เควสจบครบตามที่ตั้ง -> ได้สิทธิ์ไปตีบอสตามจำนวนที่ตั้ง แล้ววนใหม่
+    if D("Quests", "Active") then
+        local cur = Q.active()
+        for id, a in Q.seen or {} do if not cur[id] and not a.def.Outside then Q.done += 1 end end
+        Q.seen = cur
+    end
+    local k = F.bossKills - (Q.kills or F.bossKills); Q.kills = F.bossKills
+    if k > 0 and Q.boss > 0 then Q.boss = math.max(0, Q.boss - k); if Q.boss == 0 then log("ตีบอสครบรอบแล้ว กลับไปทำเควส", "ok") end end
+    if Q.done >= Cfg.questRound then
+        Q.done = 0; Q.boss = Cfg.bossRound
+        if Cfg.quest and Cfg.questFirst and Cfg.boss then log(("เควสครบ %d อัน ไปตีบอส %d ตัว"):format(Cfg.questRound, Cfg.bossRound), "gold") end
+    end
 end
 function Q.canHunt(mob)
     if W.isBoss(mob) then
@@ -928,7 +941,7 @@ function Q.take() -- รับเควสให้เต็ม 3 อัน
     local max = QD.MaxActive or 3
     if n >= max or (Q.wait or 0) > os.clock() then return false end
     local of = Q.offers()
-    if #of == 0 then Q.wait = os.clock() + 20; return false end
+    if #of == 0 then Q.wait, Q.took = os.clock() + 20, nil; return false end
     -- ไปกระดานของเควสที่ดีสุด แล้วรับทุกอันที่กระดานนั้น
     local bid = of[1].board
     F.native(false, false); say("ไปรับเควสที่กระดาน")
@@ -942,7 +955,7 @@ function Q.take() -- รับเควสให้เต็ม 3 อัน
             else Q.fail[o.id] = os.clock() + 120; log("รับเควสไม่ได้: " .. tostring(r and r.message or err)) end
         end
     end
-    Q.wait = os.clock() + 3
+    Q.wait, Q.took = os.clock() + 3, true
     return true
 end
 function Q.loot(p, tier, old) -- ยืนรอของกระเด็นออกจากกล่อง (เกมเล่นท่าเปิด 0.45-2.4 วิก่อน) แล้วเก็บให้ครบ
@@ -1650,7 +1663,7 @@ function L.starter() -- ไก่ตัน: ตัวใหม่ยังไม
     if r and r.ok then log("เลือกอาวุธเริ่มต้น " .. pick, "gold"); g:Destroy() else log("เลือกอาวุธเริ่มต้นไม่ได้: " .. tostring(r and r.message or err)) end
 end
 ---------------------------------------------------------------- ตัวคุมงานหลัก (ทำทีละอย่าง ไม่แย่งตัวละครกัน)
-local MOVEKEYS = { farm = true, boss = true, quest = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, bossGiveUp = true, questTiers = true, questBoss = true }
+local MOVEKEYS = { farm = true, boss = true, quest = true, questFirst = true, autoLevel = true, levelGap = true, mobs = true, swimmers = true, bosses = true, bossGap = true, bossGiveUp = true, questTiers = true, questBoss = true }
 X.hook, X.ui = {}, {}
 function X.set(k, v)
     Cfg[k] = v; Store.dirty = true
@@ -1854,7 +1867,7 @@ function K.text()
     for _, b in W.bosses() do
         if not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
     end
-    return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
+    return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (Cfg.quest and Cfg.questFirst and Cfg.boss and "\n" .. (Q.boss > 0 and ("รอบนี้: คิวบอส เหลือ %d ตัว"):format(Q.boss) or ("รอบนี้: เควส %d/%d แล้วไปบอส"):format(Q.done, Cfg.questRound)) or "") .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
 end
 X.K = K
 local N = { wait = 0, fails = 0, note = "" }
@@ -2066,6 +2079,7 @@ function Brain.quiet() -- งานที่ไม่ต้องเดิน
     if Cfg.equip and I.due("equip", 10) then I.equip() end
 end
 function Brain.step() -- true = ทำงานไปแล้ว
+    Q.round()
     if Cfg.chest and Q.chest() then return true end
     if Cfg.sell and I.due("sell", 10) then
         local _, n = I.junk(Cfg.sellRar, Cfg.sellCat)
@@ -2089,17 +2103,24 @@ function Brain.step() -- true = ทำงานไปแล้ว
     if Cfg.pray and I.due("pray", 20) and T.pray() then return true end
     if Brain.fighting() and N.ready() then return N.step() end
     local qf = Cfg.quest and Cfg.questFirst
+    if qf and Cfg.boss and Q.boss > 0 then local b = B.next(); if b then return B.run(b) end end -- เควสครบรอบแล้ว ถึงคิวบอส (ยังไม่เกิด = ทำเควสรอไปก่อน)
     if Cfg.boss and not qf then local b = B.next(); if b then return B.run(b) end end
     local chk = 0
     local function valid() -- เจอบอสเกิดระหว่างตีมอน -> ไปบอสก่อน
         if not Cfg.boss or os.clock() - chk < 1.5 then return true end
         chk = os.clock(); return B.next() == nil
     end
+    local function turn() return Q.boss <= 0 or valid() end -- ระหว่างทำเควส: แวะบอสเฉพาะตอนยังตีบอสไม่ครบรอบ
     if Cfg.quest then
-        if Q.take() then return true end
         local set, boss = Q.targets()
+        if not (set or boss) then Q.fill = true end
+        if not qf or Q.fill then -- โหมดสลับรอบ: รับให้เต็มทีเดียว ทำให้หมดก่อนค่อยกลับมารับใหม่
+            if Q.take() then return true end
+            if qf and Q.took and (Q.wait or 0) > os.clock() and select(2, Q.active()) < 3 then say("ไปรับเควสที่กระดาน"); task.wait(0.2); return true end
+            Q.fill = nil; set, boss = Q.targets()
+        end
         if boss then for _, b in W.bosses() do if b.t == boss and b.alive and not b.dungeon and (B.skip[b.key] or 0) < os.clock() then return B.run(b) end end end
-        if set then return F.hunt(set, not qf and valid or nil) end
+        if set then return F.hunt(set, qf and turn or valid) end
         if qf and Cfg.boss then local b = B.next(); if b then return B.run(b) end end -- เควสที่ทำได้หมดแล้วค่อยไปบอส
     end
     if Cfg.farm then
@@ -2524,9 +2545,10 @@ do
         end
         top.h = 76
         local k = Ui.card(P, 1, "ไก่ตัน")
-        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 4)
+        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 5)
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
+        Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
         Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
@@ -2596,7 +2618,7 @@ do
     P = Ui.page("quest", "📜", "เควส", "รับเควส ทำเควส เปิดกล่องให้เอง")
     do
         local a = Ui.card(P, 1, "ออโต้เควส")
-        Ui.toggle(a, "quest", "ออโต้เควสกระดาน", "รับครบ 3 อัน แล้วไปตีมอนตามเควส"); Ui.toggle(a, "questFirst", "ทำเควสก่อนตีบอส", "เควสหมดแล้วค่อยไปบอส เลเวลขึ้นไวกว่า"); Ui.toggle(a, "questBoss", "รวมเควสล่าบอส"); Ui.toggle(a, "chest", "เปิดกล่องเควสของเรา")
+        Ui.toggle(a, "quest", "ออโต้เควสกระดาน", "รับครบ 3 อัน แล้วไปตีมอนตามเควส"); Ui.toggle(a, "questFirst", "สลับเควสกับบอสเป็นรอบ", "ปิด = บอสเกิดเมื่อไหร่ไปตีก่อนเสมอ"); Ui.slider(a, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(a, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว"); Ui.toggle(a, "questBoss", "รวมเควสล่าบอส"); Ui.toggle(a, "chest", "เปิดกล่องเควสของเรา")
         local b = Ui.card(P, 1, "ระดับเควสที่รับ"); Ui.chips(b, "questTiers", function() return { { "F", "F" }, { "C", "C" }, { "B", "B" }, { "A", "A" }, { "S", "S" } } end, 5)
         local c = Ui.card(P, 2, "เควสที่รับได้ตอนนี้"); local ln = Ui.lines(c, 8); local nt = Ui.note(c, "", 1)
         P.tick = function()
