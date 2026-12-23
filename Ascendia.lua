@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.9"
+local VERSION = "2.0"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -45,7 +45,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiOff = {}, coded = 0, cfgVer = 2,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, coded = 0, cfgVer = 2,
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false,
 }
 local DEFAULTS = {}
@@ -503,6 +503,7 @@ function F.round(e)
     P = { p = F.pct(e), at = os.clock(), seen = os.clock(), bad = 0, max = reset and 1 or 2 }
     F.prog[e.t] = P; return P, false
 end
+function F.rests() if Cfg.kaitun then return Cfg.kaiRest end return Cfg.retreat end -- ไก่ตัน: ปกติไม่หนี ตีจนตายแล้วกลับมาใหม่
 function F.rest(e, P) -- หนีออกนอกระยะยิงแล้วพักจนเลือดกลับมา คืน false = ให้หยุด
     local epoch = X.epoch
     F.native(false, false)
@@ -526,7 +527,7 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
     end
     local goal, hp = pick(), h0.Health
     log(("เลือดเหลือ %d%% หนีออกไปพัก"):format(h0.Health / h0.MaxHealth * 100))
-    while X.alive and X.epoch == epoch and Cfg.retreat and not gameBusy() do
+    while X.alive and X.epoch == epoch and F.rests() and not gameBusy() do
         local dt = task.wait()
         local _, h, r = char(); if not r then return false end
         local pct = h.Health / h.MaxHealth * 100
@@ -549,7 +550,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
     if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
     F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e
     local rg = W.data(e.t); rg = rg and type(rg.ranged) == "table" and type(rg.ranged.speed) == "number" and rg.ranged or nil
-    do local _, h = char(); if Cfg.retreat and h and h.Health / h.MaxHealth * 100 < Cfg.hpLow and not F.rest(e) then return "stop" end end
+    do local _, h = char(); if F.rests() and h and h.Health / h.MaxHealth * 100 < Cfg.hpLow and not F.rest(e) then return "stop" end end
     if not e.r.Parent then return "lost" end
     if not Mv.go(F.spot(e).Position, 3) then return "stop" end
     local P, no; if boss and Cfg.bossGiveUp and e.r.Parent then P, no = F.round(e); if no then return "weak" end end
@@ -567,7 +568,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         if F.hp and h.Health < F.hp then F.big = math.max(F.big or 0, F.hp - h.Health)
             if rg and F.hp - h.Health > h.MaxHealth * 0.04 and os.clock() - (F.cast or -9) > 1 then F.cast = os.clock() end -- โดนระยะประชิดจนมองลูกไม่ทัน ก็นับเป็นจังหวะยิง
         end; F.hp = h.Health
-        if Cfg.retreat and h.Health / h.MaxHealth * 100 < F.lowAt(h) then
+        if F.rests() and h.Health / h.MaxHealth * 100 < F.lowAt(h) then
             if P then P.wait, P.rests = true, true end
             if not F.rest(e, P) then return "stop" end
             F.hp = nil; hpAt = os.clock()
@@ -1840,11 +1841,15 @@ function N.step() -- ทำต่อเนื่องจนข้ามโล�
         if not ok then return N.halt(why) end
         local b = N.boss(i)
         if b and b.alive then
-            local n = F.bossKills
+            local n, t0 = F.bossKills, os.clock()
             log("ไปสู้ " .. b.name .. " เพื่อเปิดทางไป " .. i.name)
             B.run(b, true)
             if F.bossKills == n then
-                if not char() then return N.fail("ตายระหว่างสู้ " .. b.name) end
+                if not char() then
+                    local p = F.prog[b.t] -- ได้สู้จริงรอบนี้ค่อยกลับไปต่อ (สู้ไม่ไหวจะเลิกเองด้วยระบบข้ามบอส) ตายก่อนถึงตัวนับว่าพลาด
+                    if Cfg.kaitun and not F.rests() and p and p.seen > t0 then log("ตายระหว่างสู้ " .. b.name .. " เกิดใหม่แล้วกลับไปตีต่อ"); return true end
+                    return N.fail("ตายระหว่างสู้ " .. b.name)
+                end
                 if B.weak(b.t) then return N.fail("ยังตี " .. b.name .. " ไม่ไหว") end
                 if (B.skip[b.key] or 0) > os.clock() then return N.fail("เข้าไม่ถึง " .. b.name) end
                 return true
@@ -2303,7 +2308,7 @@ end
 ---------------------------------------------------------------- เนื้อหาแต่ละหน้า
 local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "trade", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
 function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
-local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
+local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
 X.hook.kaitun = function(v)
     if not v then X.stopAll(); return end
     X.K.bad, X.K.coded = 0, nil
@@ -2331,6 +2336,7 @@ do
         top.h = 76
         local k = Ui.card(P, 1, "ไก่ตัน")
         Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 4)
+        Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
         local a = Ui.card(P, 1, "เริ่มเร็ว")
@@ -2369,7 +2375,7 @@ do
         Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
         Ui.choice(b, "pos", "จุดยืน", { "ลอยเหนือหัว", "ด้านหลัง", "วนรอบตัว" }); Ui.slider(b, "height", "ความสูงเหนือหัว", 2, 6.5, 0.5, " ม."); Ui.slider(b, "dist", "ระยะห่างจากตัว", 1, 6, 0.5, " ม.")
         local c = Ui.card(P, 2, "เอาตัวรอด / เก็บของ")
-        Ui.toggle(c, "dodge", "หลบสกิลอัตโนมัติ", "ออกนอกวงแดง และเบี่ยงหลบลูกไฟ"); Ui.toggle(c, "retreat", "เลือดน้อยหนีไปพัก", "บินออกนอกระยะยิงของบอส"); Ui.slider(c, "hpLow", "พักเมื่อเลือดต่ำกว่า", 10, 80, 5, "%"); Ui.slider(c, "hpBack", "กลับไปตีเมื่อเลือดถึง", 40, 100, 5, "%")
+        Ui.toggle(c, "dodge", "หลบสกิลอัตโนมัติ", "ออกนอกวงแดง และเบี่ยงหลบลูกไฟ"); Ui.toggle(c, "retreat", "เลือดน้อยหนีไปพัก", "ตอนเปิดไก่ตัน ใช้สวิตช์ที่หน้าหลักแทน"); Ui.slider(c, "hpLow", "พักเมื่อเลือดต่ำกว่า", 10, 80, 5, "%"); Ui.slider(c, "hpBack", "กลับไปตีเมื่อเลือดถึง", 40, 100, 5, "%")
         Ui.toggle(c, "loot", "เก็บของที่ดรอป")
         local d = Ui.card(P, 2, "เลือกมอนเอง")
         Ui.note(d, "ใช้ตอนปิด \"เลือกมอนตามเลเวล\"", 1)
