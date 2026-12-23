@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.5"
+local VERSION = "1.6"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -40,7 +40,7 @@ local Cfg = {
     -- เดินทาง
     moveMode = "บินลื่นๆ", speed = 120,
     -- ผู้เล่น
-    walk = false, walkSpeed = 40, infJump = false, noclip = false, fly = false, flySpeed = 80,
+    walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
     autoEnter = true, slot = "เล่นล่าสุด", kaitun = false,
@@ -1522,6 +1522,27 @@ end
 on(Sv.RunService.Heartbeat, function()
     if Cfg.walk then local _, h = char(); if h and h.WalkSpeed < Cfg.walkSpeed then h.WalkSpeed = Cfg.walkSpeed end end
 end)
+-- โดนตีแล้วไม่ล้ม/ไม่กระเด็น: ต่อข้อแขนขากลับและหยุดแรงเหวี่ยงในเครื่องเรา (เลือดและสตันยังเป็นไปตามเกม)
+local Rag = { at = 0, n = 0 }
+function Rag.step()
+    local c, h, r = char()
+    if not (Cfg.noRag and r) or c:GetAttribute("Ragdolled") ~= true or LP:GetAttribute("PvPOn") == true then Rag.c = nil; return end
+    local n = c:GetAttribute("RagdollRehit") or 0
+    if Rag.c ~= c or Rag.n ~= n then Rag.c, Rag.n, Rag.at = c, n, os.clock() end
+    local t = c:FindFirstChild("Torso")
+    for _, d in t and t:GetChildren() or {} do
+        if d:IsA("Motor6D") then if not d.Enabled then d.Enabled = true end
+        elseif d.Name == "RagdollSocket" and d.Enabled then d.Enabled = false end
+    end
+    for _, limb in c:GetChildren() do
+        local k = limb:FindFirstChild("RagdollCollider"); if k and k.CanCollide then k.CanCollide = false end
+    end
+    if h:GetState() == Enum.HumanoidStateType.Physics then h:ChangeState(Enum.HumanoidStateType.Running) end
+    if os.clock() - Rag.at < 0.25 then -- ช่วงที่เกมเหวี่ยงตัวเรา
+        for _, p in c:GetChildren() do if p:IsA("BasePart") then p.AssemblyLinearVelocity = Vector3.zero; p.AssemblyAngularVelocity = Vector3.zero end end
+    end
+end
+on(Sv.RunService.Stepped, Rag.step); on(Sv.RunService.Heartbeat, Rag.step)
 on(Sv.UserInputService.JumpRequest, function()
     if Cfg.infJump and not Mv.hold then local _, h = char(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end
 end)
@@ -2001,7 +2022,7 @@ do
     ---- ผู้เล่น
     P = Ui.page("me", "👤", "ผู้เล่น / ESP", "เดินเร็ว บิน มองทะลุ")
     do
-        local a = Ui.card(P, 1, "ตัวละคร"); Ui.toggle(a, "walk", "เดินเร็ว"); Ui.slider(a, "walkSpeed", "ความเร็วเดิน", 20, 120, 2); Ui.toggle(a, "infJump", "กระโดดไม่จำกัด"); Ui.toggle(a, "noclip", "เดินทะลุกำแพง")
+        local a = Ui.card(P, 1, "ตัวละคร"); Ui.toggle(a, "walk", "เดินเร็ว"); Ui.slider(a, "walkSpeed", "ความเร็วเดิน", 20, 120, 2); Ui.toggle(a, "infJump", "กระโดดไม่จำกัด"); Ui.toggle(a, "noclip", "เดินทะลุกำแพง"); Ui.toggle(a, "noRag", "โดนตีแล้วไม่ล้ม ไม่กระเด็น", "เลือดยังลดตามปกติ")
         Ui.toggle(a, "fly", "บิน", "เดินปกติเพื่อบินตามกล้อง Space = ขึ้น"); Ui.slider(a, "flySpeed", "ความเร็วบินเอง", 20, 250, 10)
         local b = Ui.card(P, 2, "มองทะลุ (ESP)"); Ui.toggle(b, "espBoss", "บอส"); Ui.toggle(b, "espMob", "มอน"); Ui.toggle(b, "espPlayer", "ผู้เล่น"); Ui.toggle(b, "espChest", "กล่องเควส")
         local c = Ui.card(P, 2, "ลดแลค"); Ui.toggle(c, "lowGfx", "ลดภาพ / ปิดเอฟเฟกต์"); Ui.toggle(c, "no3d", "ปิดภาพ 3D", "ประหยัดเครื่องตอนเปิดทิ้งไว้")
