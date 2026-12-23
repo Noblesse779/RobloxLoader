@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.0"
+local VERSION = "2.1"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -46,7 +46,7 @@ local Cfg = {
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
     autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, coded = 0, cfgVer = 2,
-    antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false,
+    antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
 for k, v in Cfg do DEFAULTS[k] = type(v) == "table" and table.clone(v) or v end
@@ -1354,7 +1354,63 @@ local H = {}
 local SELF = "https://raw.githubusercontent.com/Noblesse779/RobloxLoader/claude/laughing-dirac-lxunj4/Ascendia.lua"
 function H.queue(force)
     local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-    if q and (Cfg.autorun or force) and not H.queued then H.queued = true; pcall(q, 'task.wait(4) loadstring(game:HttpGet("' .. SELF .. '"))()') end
+    if q and (Cfg.autorun or force) and not H.queued then H.queued = true; pcall(q, ('task.wait(4); ((getgenv and getgenv()) or _G).__AscendiaSmall = %d; loadstring(game:HttpGet("%s"))()'):format(game.PlaceId, SELF)) end
+end
+---- รันครั้งแรก: ไปเซิร์ฟที่คนน้อยที่สุดก่อนเริ่มงาน (แมพละครั้งเดียว ย้ายเสร็จแล้วไม่ย้ายซ้ำ)
+local MARK = "AscendiaTH/small_" .. tostring(LP.UserId) .. ".json"
+function H.arrived() -- เพิ่งย้ายมาด้วยฟังก์ชันนี้แล้วหรือยัง (กันย้ายวนไม่จบ เผื่อตัวรันเปิดสคริปต์ให้เองทุกเซิร์ฟ)
+    if env.__AscendiaSmall == game.PlaceId then return true end
+    local ok, t = pcall(function() return isfile and isfile(MARK) and Sv.HttpService:JSONDecode(readfile(MARK)) or nil end)
+    if not ok or type(t) ~= "table" then return false end
+    return t.job == game.JobId or (t.place == game.PlaceId and os.time() - (tonumber(t.at) or 0) < 180)
+end
+function H.mark(job)
+    pcall(function()
+        if makefolder and not (isfolder and isfolder("AscendiaTH")) then makefolder("AscendiaTH") end
+        writefile(MARK, Sv.HttpService:JSONEncode({ job = job or "", place = game.PlaceId, at = job and os.time() or 0 }))
+    end)
+end
+function H.smaller() -- เซิร์ฟที่ไปแล้วคนน้อยกว่าตรงนี้จริง (นับรวมเรา) น้อยสุดขึ้นก่อน | nil = ดึงรายชื่อไม่ได้
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(game.PlaceId)
+    local data
+    for try = 1, 3 do
+        local ok, t = pcall(function() return Sv.HttpService:JSONDecode(game:HttpGet(url)) end)
+        if ok and type(t) == "table" and type(t.data) == "table" then data = t.data; break end
+        if try < 3 then task.wait(3 * try) end
+    end
+    if not data then return nil end
+    local list, here = {}, #Sv.Players:GetPlayers()
+    for _, s in data do
+        local n, max = tonumber(s.playing), tonumber(s.maxPlayers)
+        if type(s.id) == "string" and s.id ~= game.JobId and n and max and n >= 1 and n < max and n + 1 < here then table.insert(list, { id = s.id, n = n, max = max }) end
+    end
+    table.sort(list, function(a, b) return a.n < b.n end)
+    return list
+end
+function H.first() -- จบแล้วยังอยู่ที่เดิม = ไม่ต้องย้ายหรือย้ายไม่ได้ ให้ทำงานต่อที่เซิร์ฟนี้
+    if not Cfg.smallFirst or H.arrived() or (tonumber(game.PrivateServerOwnerId) or 0) ~= 0 then return end
+    local epoch = X.epoch
+    local function go() return X.alive and Cfg.smallFirst and X.epoch == epoch end
+    say("กำลังหาเซิร์ฟคนน้อย")
+    local list = H.smaller()
+    if not go() then return end
+    if not list then log("ดึงรายชื่อเซิร์ฟไม่ได้ เล่นเซิร์ฟนี้ต่อ", "bad"); notify("หาเซิร์ฟคนน้อยไม่ได้", "ดึงรายชื่อเซิร์ฟไม่ได้ เล่นเซิร์ฟนี้ต่อ", "bad"); return end
+    if #list == 0 then log("เซิร์ฟนี้คนน้อยที่สุดแล้ว", "ok"); return end
+    H.busy = true
+    local failed = false
+    local con = Sv.TeleportService.TeleportInitFailed:Connect(function(who) if who == LP then failed = true end end)
+    for i = 1, math.min(5, #list) do -- อันแรกเต็มหรือปิดไปแล้ว ลองอันถัดไป
+        if not go() then break end
+        local s = list[i]; failed = false
+        say(("กำลังไปเซิร์ฟที่มี %d/%d คน"):format(s.n, s.max)); notify("กำลังย้ายไปเซิร์ฟคนน้อย", ("มี %d/%d คน %s"):format(s.n, s.max, (queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)) and "รอสักครู่" or "ถึงแล้วรันสคริปต์อีกครั้ง"), "gold")
+        H.queue(true); Store.save(); H.mark(s.id)
+        local ok = pcall(function() Sv.TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
+        local stop = os.clock() + 25
+        while ok and not failed and os.clock() < stop do task.wait(0.2) end
+        if i < #list then task.wait(1.5) end
+    end
+    con:Disconnect(); H.mark(nil); H.busy = nil
+    if go() then log("ย้ายไปเซิร์ฟคนน้อยไม่สำเร็จ เล่นเซิร์ฟนี้ต่อ", "bad"); notify("ย้ายเซิร์ฟไม่สำเร็จ", "เล่นเซิร์ฟนี้ต่อ", "bad") end
 end
 function H.hop()
     H.queue(); Store.save()
@@ -2059,6 +2115,7 @@ X.hook.lowGfx = function(v)
     end
 end
 on(Sv.GuiService.ErrorMessageChanged, function()
+    if H.busy then return end -- ย้ายไปเซิร์ฟคนน้อยไม่ติด กำลังลองอันถัดไปอยู่ ไม่ใช่หลุด
     if Cfg.rejoin and X.alive then task.wait(5); if Cfg.rejoin and X.alive then H.rejoin() end end
 end)
 local E = { pool = {}, used = 0 }
@@ -2539,6 +2596,7 @@ do
         Ui.button(a, "ใช้โค้ดนี้", function() local s = trim(tb.Text):match("^%s*(.-)%s*$"); if s == "" then return end; local ok, m = T.redeem(s); notify(ok and "ใช้โค้ดได้" or "ใช้โค้ดไม่ได้", tostring(m or s), ok and "gold" or "bad"); if ok then tb.Text = "" end end)
         local b = Ui.card(P, 1, "ระบบ"); Ui.toggle(b, "antiAfk", "กันหลุดตอนไม่ขยับ"); Ui.toggle(b, "rejoin", "หลุดแล้วเข้าใหม่เอง"); Ui.toggle(b, "autorun", "รันสคริปต์ต่อหลังย้ายเซิร์ฟ")
         local c = Ui.card(P, 2, "เซิร์ฟเวอร์"); Ui.button(c, "ย้ายเซิร์ฟ", function() task.spawn(H.hop) end, nil, 1); Ui.button(c, "เข้าเซิร์ฟใหม่", H.rejoin, nil, 2)
+        Ui.toggle(c, "smallFirst", "รันแล้วไปเซิร์ฟคนน้อยสุดก่อน", "ย้ายครั้งเดียวตอนเริ่ม แล้วทำงานต่อให้เอง")
         local d = Ui.card(P, 2, "การตั้งค่า"); local sv = Ui.note(d, "", 2); P.tick = function() sv.Text = Store.err and ("บันทึกไม่ได้: " .. Store.err) or ("บันทึกให้เองทุกครั้งที่กดเปลี่ยน ใช้ร่วมกันทุกไอดี\n" .. (Store.at and "บันทึกล่าสุด " .. Store.at or "ยังไม่มีอะไรเปลี่ยน")); sv.TextColor3 = Store.err and Th.bad or Th.dim end; Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
         Ui.button(d, "ปิดสคริปต์", function() X.destroy() end, "bad")
         local e = Ui.card(P, 2, "วิธีใช้"); Ui.note(e, "• RightShift หรือปุ่มกลม A = ซ่อน/โชว์\n• สี่เหลี่ยมทองบนหัว = หยุดทุกอย่างทันที\n• เกมนี้มีระบบจับโกงที่แบนได้จริง สคริปต์กันให้ไม่ได้ และวาร์ปเสี่ยงกว่าบิน", 5)
@@ -2561,10 +2619,14 @@ function X.destroy()
     if env.__AscendiaTH == X then env.__AscendiaTH = nil end
 end
 X.cfg, X.Q, X.F, X.B, X.I, X.U, X.T, X.W, X.Mv, X.G, X.Ui, X.Brain, X.E, X.H, X.L = Cfg, Q, F, B, I, U, T, W, Mv, G, Ui, Brain, E, H, L
-task.spawn(Brain.loop)
 task.spawn(function() while X.alive do pcall(E.draw); task.wait(0.2) end end)
 task.spawn(function() while X.alive do local ok, e = pcall(Ui.tick); if not ok and X.uiErr ~= e then X.uiErr = e; warn("[AscendiaTH] UI " .. tostring(e)) end; task.wait(0.3) end end)
 task.spawn(function() while X.alive do task.wait(0.5); if X.alive and Store.dirty and os.clock() >= (Store.wait or 0) then Store.save(); if Store.err and not Store.told then Store.told = true; notify("บันทึกค่าไม่ได้", Store.err, "bad") end end end end)
 for _, k in { "lowGfx", "no3d" } do if Cfg[k] then task.spawn(X.hook[k], true) end end
 if Store.from then log("ไอดีใหม่: ใช้ค่าที่ปรับไว้ล่าสุดในเครื่องนี้", "ok") end
 notify("พร้อมใช้งาน", "Ascendia v" .. VERSION .. " • กด RightShift ซ่อน/โชว์", "gold")
+task.spawn(function()
+    local ok, e = pcall(H.first); H.busy = nil
+    if not ok then warn("[AscendiaTH] small server " .. tostring(e)) end
+    if X.alive then Brain.loop() end
+end)
