@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.6"
+local VERSION = "2.7"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -386,6 +386,35 @@ function F.restore() -- คืนสวิตช์ตามที่ตั้�
     end
     F.nat = false
 end
+-- เกมเล็งธนู/ปืน/ไม้เท้า/สกิลยิง ตามเคอร์เซอร์เมาส์ -> ตอนสคริปต์กำลังตี ให้เล็งที่มอนแทน จะเอาเมาส์ไปทำอย่างอื่นก็ได้
+local Aim = {}
+function Aim.at(c, e, flat) -- สูตรเดียวกับระบบช่วยเล็งของเกม (เผื่อมอนเดิน + ลูกธนูตก) คืน จุดยิง, ทิศ, จุดเป้า
+    local hrp = c:FindFirstChild("HumanoidRootPart"); if not hrp then return nil end
+    local o = hrp.Position + V3(0, 1.2, 0) + hrp.CFrame.LookVector * 1.2
+    local Wp = G.mod("Data.Weapons"); local ok, d = false, nil
+    if Wp then ok, d = G.call(Wp.GetByName, DV("", "Equipment", "Weapon")) end
+    local pj = ok and type(d) == "table" and type(d.Projectile) == "table" and d.Projectile or nil
+    local speed = math.max(1, (pj and tonumber(pj.Speed) or 120) * (1 + (tonumber(LP:GetAttribute("ProjectileSpeedBonus")) or 0)))
+    local p = e.r.Position
+    p += e.r.AssemblyLinearVelocity * V3(1, 0, 1) * ((p - o).Magnitude / speed) * 0.8
+    if pj and not flat then local t = (p - o).Magnitude / speed; p += V3(0, 0.5 * (tonumber(pj.Gravity) or 0) * t * t, 0) end
+    if (p - o).Magnitude < 0.05 then return nil end
+    return o, (p - o).Unit, p
+end
+function Aim.on()
+    local WC = G.mod("Controllers.WeaponController"); if Aim.wc or not WC or type(WC.GetAim) ~= "function" then return end
+    local old = WC.GetAim
+    local function new(c, range, flat)
+        local e = F.foe
+        if X.alive and F.nat and e and e.r.Parent and e.h.Health > 0 then
+            local ok, o, dir, at = pcall(Aim.at, c, e, flat); if ok and o then return o, dir, at end
+        end
+        return old(c, range, flat)
+    end
+    if pcall(function() WC.GetAim = new end) then Aim.wc, Aim.old, Aim.new = WC, old, new end
+end
+function Aim.off() if Aim.wc and Aim.wc.GetAim == Aim.new then Aim.wc.GetAim = Aim.old end Aim.wc = nil end
+X.Aim = Aim
 function F.reach()
     local Wp = G.mod("Data.Weapons"); local n = DV("", "Equipment", "Weapon")
     if not Wp or n == "" then return 11, false end
@@ -583,6 +612,7 @@ end
 function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck" | "weak"
     local epoch, startHp, hpAt, swapped = X.epoch, e.h.Health, os.clock(), false
     local nm = W.name(e.t)
+    Aim.on()
     if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
     F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e; e.boss = boss
     local rg = W.data(e.t); rg = rg and type(rg.ranged) == "table" and type(rg.ranged.speed) == "number" and rg.ranged or nil
@@ -1447,6 +1477,7 @@ function T.uses(s) -- โหมดตอนนี้ให้ใช้สกิ�
     local k = T.kind(s.id, s.d)
     if Cfg.skillMode == "เลือกเอง" then return Cfg.skillPick[s.id] == true end
     if Cfg.skillMode == "เฉพาะบัฟ" then return k == "buff" or k == "heal" end
+    if s.d.AimAtMouse or s.id == "MeteorStrike" or s.id == "Apocalypse" then return false end -- เกมให้ลงตรงเคอร์เซอร์เท่านั้น ใช้เองข้างหลังแล้วจะลงมั่ว
     return Cfg.skillsOff[s.id] ~= true and (k == "buff" or not T.startsOff(s.id))
 end
 function T.autoLists() -- รายชื่อ ห้ามใช้ / สั่งใช้ ส่งให้ระบบ Auto Skills ของเกม
@@ -2382,9 +2413,25 @@ on(Sv.RunService.RenderStepped, function(dt)
     Mv.hold = look.Magnitude > 0.05 and CFrame.lookAt(p, p + look) or CFrame.new(p)
 end)
 X.hook.fly = function(v) if not v and not Brain.any() then Mv.forceDrop = true; Mv.release(); Mv.forceDrop = nil end end
-on(LP.Idled, function()
-    if Cfg.antiAfk then pcall(function() Sv.VirtualUser:CaptureController(); Sv.VirtualUser:ClickButton2(Vector2.new()) end) end
-end)
+-- กันหลุดตอนไม่ขยับ: ไม่คลิกเมาส์ ปิดตัวจับเวลา + กดปุ่ม F15 (ปุ่มที่ไม่มีบนคีย์บอร์ดทั่วไป) ส่งเข้าเกมอย่างเดียว
+local Afk = { muted = {} }
+function Afk.set(v)
+    if Afk.conn then Afk.conn:Disconnect(); Afk.conn = nil end
+    for _, c in Afk.muted do pcall(function() c:Enable() end) end
+    table.clear(Afk.muted)
+    if not v then return end
+    if type(getconnections) == "function" then
+        pcall(function() for _, c in getconnections(LP.Idled) do if pcall(function() c:Disable() end) then table.insert(Afk.muted, c) end end end)
+    end
+    Afk.conn = LP.Idled:Connect(function()
+        local ok = pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendKeyEvent(true, Enum.KeyCode.F15, false, game); task.wait(0.05); vim:SendKeyEvent(false, Enum.KeyCode.F15, false, game)
+        end)
+        if not ok and #Afk.muted == 0 then pcall(function() Sv.VirtualUser:CaptureController(); Sv.VirtualUser:ClickButton2(Vector2.new()) end) end -- ตัวรันไม่รองรับสองวิธีแรก: คลิกจำลองในเกม เมาส์จริงไม่ขยับ
+    end)
+end
+X.hook.antiAfk = Afk.set
 X.hook.no3d = function(v) pcall(function() Sv.RunService:Set3dRenderingEnabled(not v) end) end
 local Low = { off = {}, props = {} }
 function Low.one(d)
@@ -2735,7 +2782,7 @@ do
         Ui.slider(a, "levelGap", "ตีมอนสูงกว่าเราได้", 0, 20, 1, " เลเวล")
         Ui.toggle(a, "swimmers", "ตีมอนในน้ำด้วย")
         local b = Ui.card(P, 1, "การโจมตี")
-        Ui.toggle(b, "m1", "ตีธรรมดา (M1)"); Ui.toggle(b, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องไม่มีช่วงว่าง คอมโบไม่ขาด")
+        Ui.toggle(b, "m1", "ตีอัตโนมัติ", "สั่งในเกมตรงๆ ไม่ใช้เมาส์"); Ui.toggle(b, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องไม่มีช่วงว่าง คอมโบไม่ขาด")
         Ui.toggle(b, "gather", "รวมมอน", "ล่อมอนใกล้ๆ มากองแล้วตีทีเดียว"); Ui.slider(b, "gatherMax", "รวมทีละไม่เกิน", 2, 8, 1, " ตัว")
         Ui.toggle(b, "skills", "ใช้สกิลอัตโนมัติ", "ใช้สกิลที่อยู่บนแถบ ตามคูลดาวน์จริง")
         Ui.choice(b, "pos", "จุดยืน", { "ลอยเหนือหัว", "ด้านหลัง", "วนรอบตัว" }); Ui.slider(b, "height", "ความสูงเหนือหัว", 2, 6.5, 0.5, " ม."); Ui.slider(b, "dist", "ระยะห่างจากตัว", 1, 6, 0.5, " ม.")
@@ -2907,7 +2954,7 @@ do
     do
         local a = Ui.card(P, 1, "โค้ดของเกม"); Ui.button(a, "กรอกโค้ดทั้งหมด", function() task.spawn(T.redeemAll) end, "main"); local tb = Ui.input(a, "พิมพ์โค้ดเอง...")
         Ui.button(a, "ใช้โค้ดนี้", function() local s = trim(tb.Text):match("^%s*(.-)%s*$"); if s == "" then return end; local ok, m = T.redeem(s); notify(ok and "ใช้โค้ดได้" or "ใช้โค้ดไม่ได้", tostring(m or s), ok and "gold" or "bad"); if ok then tb.Text = "" end end)
-        local b = Ui.card(P, 1, "ระบบ"); Ui.toggle(b, "antiAfk", "กันหลุดตอนไม่ขยับ"); Ui.toggle(b, "rejoin", "หลุดแล้วเข้าใหม่เอง"); Ui.toggle(b, "autorun", "รันสคริปต์ต่อหลังย้ายเซิร์ฟ")
+        local b = Ui.card(P, 1, "ระบบ"); Ui.toggle(b, "antiAfk", "กันหลุดตอนไม่ขยับ", "ไม่คลิกเมาส์ ไม่แย่งหน้าจอ"); Ui.toggle(b, "rejoin", "หลุดแล้วเข้าใหม่เอง"); Ui.toggle(b, "autorun", "รันสคริปต์ต่อหลังย้ายเซิร์ฟ")
         local c = Ui.card(P, 2, "เซิร์ฟเวอร์"); Ui.button(c, "ย้ายเซิร์ฟ", function() task.spawn(H.hop) end, nil, 1); Ui.button(c, "เข้าเซิร์ฟใหม่", H.rejoin, nil, 2)
         Ui.toggle(c, "smallFirst", "รันแล้วไปเซิร์ฟคนน้อยสุดก่อน", "ย้ายครั้งเดียวตอนเริ่ม แล้วทำงานต่อให้เอง")
         local d = Ui.card(P, 2, "การตั้งค่า"); local sv = Ui.note(d, "", 2); P.tick = function() sv.Text = Store.err and ("บันทึกไม่ได้: " .. Store.err) or ("บันทึกให้เองทุกครั้งที่กดเปลี่ยน ใช้ร่วมกันทุกไอดี\n" .. (Store.at and "บันทึกล่าสุด " .. Store.at or "ยังไม่มีอะไรเปลี่ยน")); sv.TextColor3 = Store.err and Th.bad or Th.dim end; Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
@@ -2922,7 +2969,7 @@ function X.destroy()
     if not X.alive then return end
     X.alive = false; X.epoch += 1
     pcall(Store.save)
-    pcall(F.restore)
+    pcall(F.restore); pcall(Aim.off); pcall(Afk.set, false)
     local had = Mv.hold; Mv.hold = nil
     for p in Mv.parts do if p.Parent then p.CanCollide = true end end
     if had then local _, _, r = char(); if r then local g = Mv.ground(r.Position, 400); if g then r.CFrame = CFrame.new(g + V3(0, 3.5, 0)) end end end
@@ -2935,7 +2982,7 @@ X.cfg, X.Q, X.F, X.B, X.I, X.U, X.T, X.W, X.Mv, X.G, X.Ui, X.Brain, X.E, X.H, X.
 task.spawn(function() while X.alive do pcall(E.draw); task.wait(0.2) end end)
 task.spawn(function() while X.alive do local ok, e = pcall(Ui.tick); if not ok and X.uiErr ~= e then X.uiErr = e; warn("[AscendiaTH] UI " .. tostring(e)) end; task.wait(0.3) end end)
 task.spawn(function() while X.alive do task.wait(0.5); if X.alive and Store.dirty and os.clock() >= (Store.wait or 0) then Store.save(); if Store.err and not Store.told then Store.told = true; notify("บันทึกค่าไม่ได้", Store.err, "bad") end end end end)
-for _, k in { "lowGfx", "no3d" } do if Cfg[k] then task.spawn(X.hook[k], true) end end
+for _, k in { "lowGfx", "no3d", "antiAfk" } do if Cfg[k] then task.spawn(X.hook[k], true) end end
 if Store.from then log("ไอดีใหม่: ใช้ค่าที่ปรับไว้ล่าสุดในเครื่องนี้", "ok") end
 notify("พร้อมใช้งาน", "Ascendia v" .. VERSION .. " • กด RightShift ซ่อน/โชว์", "gold")
 task.spawn(function()
