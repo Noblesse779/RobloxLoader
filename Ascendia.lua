@@ -4,8 +4,18 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.2"
+local VERSION = "2.2.1"
 
+local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
+    task.spawn(function()
+        for _ = 1, 20 do
+            if pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = title, Text = text, Duration = sec }) end) then return end
+            task.wait(0.5)
+        end
+    end)
+end
+tell("Ascendia v" .. VERSION, "กำลังเปิดสคริปต์...", 4)
+local function boot()
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -1451,14 +1461,21 @@ function H.mark(job)
         writefile(MARK, Sv.HttpService:JSONEncode({ job = job or "", place = game.PlaceId, at = job and os.time() or 0 }))
     end)
 end
-function H.smaller() -- เซิร์ฟที่ไปแล้วคนน้อยกว่าตรงนี้จริง (นับรวมเรา) น้อยสุดขึ้นก่อน | nil = ดึงรายชื่อไม่ได้
+function H.smaller(go) -- เซิร์ฟที่ไปแล้วคนน้อยกว่าตรงนี้จริง (นับรวมเรา) น้อยสุดขึ้นก่อน | nil = ดึงรายชื่อไม่ได้
     local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(game.PlaceId)
-    local data
-    for try = 1, 3 do
-        local ok, t = pcall(function() return Sv.HttpService:JSONDecode(game:HttpGet(url)) end)
-        if ok and type(t) == "table" and type(t.data) == "table" then data = t.data; break end
-        if try < 3 then task.wait(3 * try) end
-    end
+    local data, done
+    task.spawn(function() -- แยกออกไป: ตัวรันบางตัวค้างที่ HttpGet ไม่ตอบกลับเลย ห้ามให้งานหลักรอตาม
+        for try = 1, 3 do
+            local ok, t = pcall(function() return Sv.HttpService:JSONDecode(game:HttpGet(url)) end)
+            if done then return end
+            if ok and type(t) == "table" and type(t.data) == "table" then data = t.data; break end
+            if try < 3 then task.wait(3 * try) end
+        end
+        done = true
+    end)
+    local stop = os.clock() + 12
+    while not done and os.clock() < stop and go() do task.wait(0.1) end
+    done = true
     if not data then return nil end
     local list, here = {}, #Sv.Players:GetPlayers()
     for _, s in data do
@@ -1473,21 +1490,21 @@ function H.first() -- จบแล้วยังอยู่ที่เดิ�
     local epoch = X.epoch
     local function go() return X.alive and Cfg.smallFirst and X.epoch == epoch end
     say("กำลังหาเซิร์ฟคนน้อย")
-    local list = H.smaller()
+    local list = H.smaller(go)
     if not go() then return end
     if not list then log("ดึงรายชื่อเซิร์ฟไม่ได้ เล่นเซิร์ฟนี้ต่อ", "bad"); notify("หาเซิร์ฟคนน้อยไม่ได้", "ดึงรายชื่อเซิร์ฟไม่ได้ เล่นเซิร์ฟนี้ต่อ", "bad"); return end
     if #list == 0 then log("เซิร์ฟนี้คนน้อยที่สุดแล้ว", "ok"); return end
     H.busy = true
-    local failed = false
+    local failed, limit = false, os.clock() + 40 -- รวมทุกครั้งไม่เกินนี้ เกมไม่ตอบก็เล่นที่เดิม
     local con = Sv.TeleportService.TeleportInitFailed:Connect(function(who) if who == LP then failed = true end end)
     for i = 1, math.min(5, #list) do -- อันแรกเต็มหรือปิดไปแล้ว ลองอันถัดไป
-        if not go() then break end
+        if not go() or os.clock() > limit then break end
         local s = list[i]; failed = false
         say(("กำลังไปเซิร์ฟที่มี %d/%d คน"):format(s.n, s.max)); notify("กำลังย้ายไปเซิร์ฟคนน้อย", ("มี %d/%d คน %s"):format(s.n, s.max, (queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)) and "รอสักครู่" or "ถึงแล้วรันสคริปต์อีกครั้ง"), "gold")
         H.queue(true); Store.save(); H.mark(s.id)
         local ok = pcall(function() Sv.TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
-        local stop = os.clock() + 25
-        while ok and not failed and os.clock() < stop do task.wait(0.2) end
+        local stop = math.min(os.clock() + 25, limit)
+        while ok and not failed and os.clock() < stop and go() do task.wait(0.2) end
         if i < #list then task.wait(1.5) end
     end
     con:Disconnect(); H.mark(nil); H.busy = nil
@@ -2722,3 +2739,9 @@ task.spawn(function()
     if not ok then warn("[AscendiaTH] small server " .. tostring(e)) end
     if X.alive then Brain.loop() end
 end)
+end
+local ok, err = xpcall(boot, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not ok then -- พังตอนเปิด: บอกบนจอเลย ไม่ต้องเปิดคอนโซลหา
+    warn("[AscendiaTH] เปิดไม่ขึ้น v" .. VERSION .. ": " .. err)
+    tell("Ascendia เปิดไม่ขึ้น", err:match("^[^\n]*"):sub(1, 180), 30)
+end
