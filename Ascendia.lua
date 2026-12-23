@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.0"
+local VERSION = "3.1"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -55,7 +55,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 5,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 5, world = 0, picks = {},
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -178,6 +178,28 @@ local notify = function() end
 local function say(s) if X.status ~= s then X.status = s end end
 local function log(s, kind) table.insert(X.log, 1, { os.date("%H:%M"), s, kind }); if #X.log > 40 then table.remove(X.log) end; X.logVer = (X.logVer or 0) + 1 end
 local function floorNo() local a = workspace:GetAttribute("Floor"); if type(a) == "number" and a >= 1 then return a end return ({ [72325233440614] = 2, [73099464682298] = 3, [105793393327713] = 2, [137565446609877] = 3 })[game.PlaceId] or 1 end
+-- แยกตามโลก: อันไหนใช้ได้แค่โลกเดียว โลกอื่นจะไม่ทำและไม่โชว์ (ค่าที่ตั้งไว้ไม่หาย กลับโลกเดิมก็ใช้ต่อได้) อันที่ไม่อยู่ในนี้ใช้ได้ทุกโลก
+local ONLY = { tower = 1, pray = 1, swimmers = 1 }
+function X.here(k) return ONLY[k] == nil or ONLY[k] == floorNo() end
+do -- มอน/บอส/สูตรที่เลือกไว้ จำแยกกันคนละโลก
+    local PER, f, from = { "mobs", "bosses", "autoLevel", "craftId" }, floorNo(), Cfg.world
+    if from == 0 then -- มาจากรุ่นก่อนที่ยังไม่แยก: บอสที่เลือกไว้ไม่มีในโลกนี้สักตัว = เป็นของโลก 1
+        from = f
+        if f ~= 1 and next(Cfg.bosses) then
+            local bs, hit = RS:FindFirstChild("BossSpawns"), false
+            for k, v in Cfg.bosses do if v and bs and bs:FindFirstChild(k) then hit = true end end
+            if not hit then from = 1 end
+        end
+    end
+    if from ~= f then
+        local keep = {}; for _, k in PER do keep[k] = Cfg[k] end
+        Cfg.picks = table.clone(Cfg.picks); Cfg.picks["w" .. from] = keep
+        local back = Cfg.picks["w" .. f]; if type(back) ~= "table" then back = {} end
+        for _, k in PER do local v = back[k]; if type(v) ~= type(DEFAULTS[k]) then v = DEFAULTS[k] end; Cfg[k] = type(v) == "table" and table.clone(v) or v end
+        Cfg.homeSpawn = "" -- จุดเกิดเดิมเป็นของโลกเก่า
+    end
+    if Cfg.world ~= f then Cfg.world = f; Store.dirty = true end
+end
 local RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Divine = 6, Mythic = 7, ["Sacred Treasure"] = 8, Secret = 9 }
 
 ---------------------------------------------------------------- เคลื่อนที่
@@ -294,6 +316,11 @@ function W.scan()
     W.mobs = list
     return list
 end
+function W.iceOpen() -- โลก 2: ประตูทะเลน้ำแข็งเปิดให้เราหรือยัง (เกมบอกไว้ที่ตัวเรา)
+    local a = LP:GetAttribute("GatesOpen")
+    return type(a) == "string" and a:find(",IceOceanGate,", 1, true) ~= nil or DV(false, "Defeated", "RimefangAlpha") == true
+end
+function W.shut(p) return floorNo() == 2 and p.Z < -1900 and not W.iceOpen() end -- จุดนี้อยู่หลังประตูที่ยังไม่เปิด เข้าไปโดนเกมดันกลับ
 function W.types() -- มอนธรรมดาที่มีในชั้นนี้ เรียงเลเวล
     local seen, out = {}, {}
     local function add(t) if not seen[t] and W.data(t) and not W.isBoss(t) then seen[t] = true; table.insert(out, t) end end
@@ -310,7 +337,7 @@ function W.areas(t)
     for _, v in l do if v.Name:find("^RootHalls") then inner = true end end
     for _, v in l do
         local deep = v.Name:find("^RootHalls") ~= nil -- อยู่ในหอคอย: ถ้าตอนนี้เข้าไม่ได้ก็ไม่นับ | "TowerGate" เป็นแค่ป้ายชี้ทางเข้า ไม่มีมอนอยู่
-        if v:IsA("Vector3Value") and not (inner and v.Name == "TowerGate") and not (deep and not X.N.canEnter()) then table.insert(out, v.Value) end
+        if v:IsA("Vector3Value") and not (inner and v.Name == "TowerGate") and not (deep and not X.N.canEnter()) and not W.shut(v.Value) then table.insert(out, v.Value) end
     end
     return out
 end
@@ -323,11 +350,12 @@ function W.bosses() -- { key, t, lv, name, alive, pos, left }
             have[t] = true
             local ra = c:GetAttribute("RespawnAt") or 0
             table.insert(out, { key = c.Name, t = t, lv = W.lv(t), name = W.name(t), alive = c:GetAttribute("Alive") == true, pos = p,
-                left = ra > 0 and math.max(0, ra - now()) or nil, dungeon = c.Name:find("^Dungeon") ~= nil or c.Name:find("^Sanct") ~= nil })
+                left = ra > 0 and math.max(0, ra - now()) or nil, dungeon = c.Name:find("^Dungeon") ~= nil or c.Name:find("^Sanct") ~= nil,
+                shut = c.Name:find("^IgrisHall") and "ห้องลับ" or W.shut(p) and "ประตูยังปิด" or nil }) -- shut = ตอนนี้ไปหาไม่ได้
         end
     end
     for _, e in W.scan() do
-        if not have[e.t] and W.isBoss(e.t) then have[e.t] = true; table.insert(out, { key = e.t, t = e.t, lv = e.lv, name = W.name(e.t), alive = true, pos = e.r.Position }) end
+        if not have[e.t] and W.isBoss(e.t) then have[e.t] = true; table.insert(out, { key = e.t, t = e.t, lv = e.lv, name = W.name(e.t), alive = true, pos = e.r.Position, shut = W.shut(e.r.Position) and "ประตูยังปิด" or nil }) end
     end
     table.sort(out, function(a, b) if a.lv == b.lv then return a.key < b.key end return a.lv < b.lv end)
     return out
@@ -336,23 +364,44 @@ end
 local PLACES = {
     { { "จัตุรัสเมือง", V3(1617, 5, -748) }, { "ร้านพ่อค้า", V3(1569, 7, -729) }, { "โรงตีเหล็ก", V3(1676.7, 5, -799) }, { "กระดานเควสเมือง", V3(1602.3, 5, -718) }, { "ชายหาดปู", V3(860, 4, 70) }, { "พ่อค้าทะเล", V3(798, 6, 59) },
       { "ที่ราบสูง", V3(2380, 59, -30) }, { "สุสาน (จุดสวดมนต์)", V3(2860, 64, 760) }, { "Lazy Dave", V3(1594, 3.5, -165) }, { "ประตูหอคอย", V3(2560, 66, 1400) }, { "ประตูอาซูร์", V3(2246, 66, 843) } },
-    { { "Old Refuge", V3(-840, 229, 238) }, { "Tower Gate", V3(672, 56, -3432) }, { "Emberhold", V3(-718, 56, -1606) } },
+    { { "เมือง Emberhold", V3(-718, 56, -1606) }, { "ร้านพ่อค้า", V3(-774.2, 57, -1601) }, { "โรงตีเหล็ก", V3(-683.9, 55, -1574) }, { "กระดานเควสเมือง", V3(-701.2, 56, -1586) }, { "Old Refuge", V3(-840, 229, 238) }, { "ค่าย Raider", V3(-1300, 50, -1060) },
+      { "Cairn Warden", V3(-694, 137, -1795) }, { "Rimefang Alpha", V3(-756, 314, 985) }, { "Yeti", V3(735, 77, 225) }, { "กระดานทะเลน้ำแข็ง", V3(-699.7, 40, -2117) }, { "Tower Gate", V3(672, 56, -3432) } },
     { },
 }
 local BEACON_NAME = { Town = "จัตุรัสเมือง", Beach = "ชายหาดปู", Plateau = "ที่ราบสูง", TowerGate = "ประตูหอคอย", WorldGate = "ประตูโลก", WeepingYardGate = "ประตูสุสาน" }
-local BOARD_POS = { Town = V3(1602.3, 9.1, -728.9), Beach = V3(804.4, 7.6, 62.5), Plateau = V3(2409.5, 63.7, -75.6) }
+local BOARD_POS = {
+    { Town = V3(1602.3, 9.1, -728.9), Beach = V3(804.4, 7.6, 62.5), Plateau = V3(2409.5, 63.7, -75.6) },
+    { Emberhold = V3(-701.2, 58.9, -1595.9), F2_IceOcean_Board = V3(-699.7, 42.7, -2126.8), F2_B1_Board = V3(-840, 229, 238) },
+}
+local BOARD_NEAR = { F2_B1_Board = true } -- รู้แค่ว่าอยู่แถวนั้น ไปถึงแล้วค่อยดูตัวจริง
 function W.beacons()
-    local out = {}
+    local out, have = {}, {}
     local f = workspace:FindFirstChild("Beacons")
     for _, b in f and f:GetChildren() or {} do
         local ok, cf = pcall(function() return b:GetPivot() end)
         if ok and cf.Position.Magnitude > 1 then
+            have[b.Name] = true
             local B = G.mod("Data.Beacons"); local d = B and B.List and B.List[b.Name]
             table.insert(out, { id = b.Name, name = BEACON_NAME[b.Name] or (d and d.Name) or b.Name, pos = cf.Position, open = DV(false, "Travel", "Beacons", b.Name) == true or (d ~= nil and d.Default == true) })
         end
     end
+    local B = floorNo() > 1 and G.mod("Data.Beacons") -- บีคอนไกลๆ แมพยังไม่โหลดมา: ใช้ตำแหน่งจากตารางของเกมไปก่อน
+    for id, d in B and B.List or {} do
+        if not have[id] and d.World == "Floor" .. floorNo() and typeof(d.At) == "Vector3" and not d.Gate and not d.Stop then
+            table.insert(out, { id = id, name = d.Name or id, pos = d.At, open = DV(false, "Travel", "Beacons", id) == true or d.Default == true, guess = true })
+        end
+    end
     table.sort(out, function(a, b) return a.id < b.id end)
     return out
+end
+function W.toBeacon(q) -- ไปยืนข้างบีคอน (ตำแหน่งคร่าวๆ = พอตัวจริงโหลดมาแล้วขยับไปหา)
+    if not Mv.goGround(q.pos + V3(0, 0, 9), 3) then return false end
+    if q.guess then
+        local stop, real = os.clock() + 4, nil
+        repeat for _, b in W.beacons() do if b.id == q.id and not b.guess then real = b end end; if not real then task.wait(0.2) end until real or os.clock() > stop or not X.alive
+        if real then q.pos, q.guess = real.pos, nil; if distTo(real.pos) > 14 then return Mv.goGround(real.pos + V3(0, 0, 9), 3) end end
+    end
+    return true
 end
 function W.stall()
     local best, bd = nil, math.huge
@@ -361,13 +410,13 @@ function W.stall()
         if s and s:IsA("BasePart") then local d = distTo(s.Position); if d < bd then best, bd = s.Position, d end end
     end
     if best then return best end
-    return floorNo() == 1 and V3(1569.1, 7, -734.9) or nil
+    return ({ V3(1569.1, 7, -734.9), V3(-774.2, 57.2, -1606) })[floorNo()]
 end
 function W.forge()
     local ts = workspace:FindFirstChild("TownSquare") or Sv.CollectionService:GetTagged("TownSquare")[1]
     local b = ts and ts:FindFirstChild("blacksmith"); local s = b and b:FindFirstChild("ForgeSpot")
     if s and s:IsA("BasePart") then return s.Position end
-    return floorNo() == 1 and V3(1676.7, 4.4, -804.7) or nil
+    return ({ V3(1676.7, 4.4, -804.7), V3(-683.9, 54.6, -1579) })[floorNo()]
 end
 
 ---------------------------------------------------------------- ต่อสู้
@@ -801,7 +850,7 @@ function F.nearest(set, boss)
     local _, _, r = char(); if not r then return nil end
     local best, bd = nil, math.huge
     for _, e in W.scan() do
-        if set[e.t] and (F.skip[e.m] or 0) < os.clock() and e.h.Health > 0 and e.r.Parent then
+        if set[e.t] and (F.skip[e.m] or 0) < os.clock() and e.h.Health > 0 and e.r.Parent and not W.shut(e.r.Position) then
             local d = (e.r.Position - r.Position).Magnitude
             if (e.m:GetAttribute("IFramesUntil") or 0) > now() + 3 then d += 500 end
             if d < bd then best, bd = e, d end
@@ -875,6 +924,7 @@ end
 function B.mark(t) return Cfg.quest and X.Q and X.Q.bossMarks()[t] or 0 end -- 2 = ถือเควสอยู่ 1 = มีเควสให้รับ 0 = ไม่มี
 function B.focus() return Cfg.boss and Cfg.bossFocus and level() >= Cfg.bossFocusLv end -- เลเวลถึงแล้ว เน้นบอสก่อนเควส/มอน
 function B.wanted(b)
+    if b.shut then return false end
     local any = false; for _, v in Cfg.bosses do if v then any = true end end
     if any then return Cfg.bosses[b.key] == true and (not Cfg.kaitun or X.K.ready(b)) end
     if Cfg.bossLow and Cfg.farm and not B.focus() and b.lv <= level() - 10 and B.mark(b.t) == 0 then return false end -- ต่ำกว่าเรา 10 เลเวล เกมให้รางวัลแค่ 1 ใน 4
@@ -906,7 +956,7 @@ end
 function B.beacon(id) for _, q in W.beacons() do if q.id == id then return q end end return nil end
 function B.setSpawn(q) -- true = จุดเกิดเปลี่ยนแล้วจริง | false, เหตุผล | nil = ไปไม่ถึง (ตาย/โดนสั่งหยุด)
     F.native(false, false)
-    if not Mv.goGround(q.pos + V3(0, 0, 9), 3) then return nil end
+    if not W.toBeacon(q) then return nil end
     task.wait(0.6)
     local res, err = G.req("Beacons", { Action = "Attune", Id = q.id })
     local stop = os.clock() + 3; while X.alive and B.spawnId() ~= q.id and os.clock() < stop do task.wait(0.1) end
@@ -919,7 +969,7 @@ function B.nearBeacon(b) -- บีคอนที่ใกล้บอสกว�
     for _, q in W.beacons() do
         local d, far = M.List[q.id], (q.pos - b.pos).Magnitude
         if q.id == cur then cd = far end
-        if d and not d.Gate and not d.Stop and (B.noSpawn[q.id] or 0) < os.clock() and far < bd then best, bd = q, far end
+        if d and not d.Gate and not d.Stop and not W.shut(q.pos) and (B.noSpawn[q.id] or 0) < os.clock() and far < bd then best, bd = q, far end
     end
     if best and best.id ~= cur and bd + 150 < cd then return best, bd end
     return nil
@@ -988,7 +1038,7 @@ function B.done(r, e, b)
     elseif r == "stuck" then B.skip[b.key] = os.clock() + 120; F.skip[e.m] = os.clock() + 120; log("บอส " .. b.name .. " ตีไม่เข้า พัก 2 นาที") end
 end
 ---------------------------------------------------------------- เควส
-local Q = { fail = {}, tries = {}, again = {}, slow = {}, done = 0, boss = 0 }
+local Q = { near = {}, lost = {}, fail = {}, tries = {}, again = {}, slow = {}, done = 0, boss = 0 }
 function Q.active()
     local out, n = {}, 0
     local QD = G.mod("Data.Quests"); local f = D("Quests", "Active")
@@ -1019,14 +1069,14 @@ end
 function Q.canHunt(mob)
     if W.isBoss(mob) then
         if not Q.bossOn() or B.weak(mob) then return false end
-        for _, b in W.bosses() do if b.t == mob and not b.dungeon and (not Cfg.kaitun or X.K.ready(b)) then return true end end
+        for _, b in W.bosses() do if b.t == mob and not b.dungeon and not b.shut and (not Cfg.kaitun or X.K.ready(b)) then return true end end
         return false
     end
     if SEA[mob] and not Cfg.swimmers then return false end
     return #W.areas(mob) > 0
 end
 function Q.up(mob) -- บอสตัวนี้เกิดอยู่และไปตีได้ตอนนี้
-    for _, b in W.bosses() do if b.t == mob and b.alive and not b.dungeon and (B.skip[b.key] or 0) < os.clock() then return b end end
+    for _, b in W.bosses() do if b.t == mob and b.alive and not b.dungeon and not b.shut and (B.skip[b.key] or 0) < os.clock() then return b end end
     return nil
 end
 function Q.targets() -- มอนที่ต้องตี, บอสที่ต้องตี (บอสยังไม่เกิด = ไม่นับ จะได้ไปทำเควสอื่นรอ)
@@ -1049,7 +1099,9 @@ function Q.boards()
             if o2 and cf.Position.Magnitude > 1 then out[id] = cf.Position end
         end
     end
-    if floorNo() == 1 then for id, p in BOARD_POS do out[id] = out[id] or p end end
+    table.clear(Q.near)
+    for id, p in BOARD_POS[floorNo()] or {} do if not out[id] then out[id] = p; Q.near[id] = BOARD_NEAR[id] end end
+    for id, p in out do if W.shut(p) or (Q.lost[id] or 0) > os.clock() then out[id] = nil end end
     return out
 end
 function Q.offers() -- เควสที่รับได้ตอนนี้ {id, board, pos, tier, lv}
@@ -1090,7 +1142,13 @@ end
 function Q.takeAt(of, keep, wait) -- ไปกระดานของเควสอันแรก แล้วรับทุกอันที่ keep ยอม | คืนจำนวนที่รับได้ (nil = ไปไม่ถึง)
     local bid, p, got = of[1].board, of[1].pos, 0
     F.native(false, false)
-    if distTo(p) > 20 then if not Mv.goGround(p + V3(0, -4, 10), 3) then return nil end end
+    if distTo(p) > 20 or Q.near[bid] then if not Mv.goGround(p + V3(0, -4, 10), 3) then return nil end end
+    if Q.near[bid] then -- ถึงแถวนั้นแล้ว รอกระดานตัวจริงโหลดมา
+        local stop, at = os.clock() + 5, nil
+        repeat at = Q.boards()[bid]; if Q.near[bid] then at = nil; task.wait(0.2) end until at or os.clock() > stop or not X.alive
+        if not at then Q.lost[bid] = os.clock() + 900; log("หากระดานเควสแถวนั้นไม่เจอ ไปใช้กระดานอื่นก่อน"); return 0 end
+        if distTo(at) > 20 and not Mv.goGround(at + V3(0, -4, 10), 3) then return nil end
+    end
     task.wait(0.4)
     local _, n = Q.active(); local ids = {}
     for _, o in of do
@@ -1146,10 +1204,24 @@ function Q.focus(set) -- ทำทีละตัวให้จบ: เลื�
     local one = { [Q.fm] = true }; if F.nearest(one) then return one end
     local e, d = F.nearest(set); return e and d < 120 and set or one -- ระหว่างรอเกิด มีมอนเควสอื่นอยู่ข้างๆ ก็ตีไปด้วย
 end
+function Q.drop() -- ช่องเต็มแล้วมีเควสของโลกอื่นค้าง (ทำที่นี่ไม่ได้ ช่องจะเต็มตลอดไป): ยกเลิกทีละอัน
+    if (Q.dropAt or 0) > os.clock() then return false end
+    for id, a in Q.active() do
+        if not a.def.Outside and (tonumber(a.def.Floor) or 1) ~= floorNo() and Q.isKill(a.def) then
+            Q.dropAt = os.clock() + 5
+            local r, err = G.req("Quests", { Action = "Abandon", Id = id })
+            if r and r.ok then log("ยกเลิกเควสของโลกอื่น: " .. a.def.Name); if Q.seen then Q.seen[id] = nil end; task.wait(0.3); return true end
+            Q.dropAt = os.clock() + 300; log("ยกเลิกเควส " .. a.def.Name .. " ไม่ได้: " .. tostring(r and r.message or err)); return false
+        end
+    end
+    return false
+end
+function Q.isKill(d) return type(d.Objective) == "table" and d.Objective.Kind == "Defeat" and #W.areas(d.Objective.Mob) == 0 end
 function Q.take() -- รับเควสให้เต็ม 3 อัน
     local QD = G.mod("Data.Quests"); if not QD then return false end
     local _, n = Q.active()
     local max = QD.MaxActive or 3
+    if n >= max and Q.drop() then return true end
     if n >= max or (Q.wait or 0) > os.clock() then return false end
     local up = {}; if not Cfg.boss then for _, b in W.bosses() do if b.alive then up[b.t] = true end end end -- เปิดออโต้บอส = เควสบอสไปรับตอนถึงคิวบอส
     local of = {}; for _, o in Q.offers() do if not o.boss or up[o.mob] then table.insert(of, o) end end
@@ -1398,6 +1470,10 @@ function U.recipes()
     end
     return out
 end
+function U.here(id) -- โรงตีเหล็กของโลกนี้ทำสูตรนี้ได้ไหม
+    local R = G.mod("Data.Recipes"); if not (R and R.OnFloor) then return true end
+    local ok, v = G.call(R.OnFloor, id); return not ok or v == true
+end
 function U.lack(id, shop) -- ของที่ยังขาด: ซื้อได้ / ซื้อไม่ได้
     local R = G.mod("Data.Recipes"); local rc = R and R.List[id]; if not rc then return nil end
     local buy, miss, cost = {}, {}, rc.Marks or 0
@@ -1412,7 +1488,7 @@ function U.lack(id, shop) -- ของที่ยังขาด: ซื้อ�
     return buy, miss, cost
 end
 function U.craft(pick)
-    local id = pick or Cfg.craftId; if id == "" then return false end
+    local id = pick or Cfg.craftId; if id == "" or not U.here(id) then return false end
     local buy, miss, cost = U.lack(id, pick ~= nil); if not buy or #miss > 0 or marks() - cost < 0 then return false end
     local _, _, d = I.item(id); if d and (d.LevelRequirement or 1) > level() then return false end
     if #buy > 0 then
@@ -1661,7 +1737,7 @@ function T.pass(manual) -- คืนจำนวนที่รับได้, 
 end
 function T.prayReady() return (tonumber(LP:GetAttribute("PrayReadyAt")) or 0) <= now() end
 function T.pray()
-    if floorNo() ~= 1 or not T.prayReady() then return false end
+    if not X.here("pray") or not T.prayReady() then return false end
     local g = workspace:FindFirstChild("Graveyard"); local s = g and g:FindFirstChild("PrayerSpot", true)
     local p = s and s:IsA("BasePart") and s.Position or V3(2860, 63, 760)
     say("ไปสวดมนต์ที่สุสาน"); F.native(false, false)
@@ -1674,9 +1750,9 @@ end
 function T.attune() -- เปิดบีคอนทุกจุดในชั้นนี้
     local n = 0
     for _, b in W.beacons() do
-        if not b.open and X.alive then
+        if not b.open and X.alive and not W.shut(b.pos) then
             say("ไปเปิดบีคอน " .. b.name)
-            if not Mv.goGround(b.pos + V3(0, 0, 9), 3) then break end
+            if not W.toBeacon(b) then break end
             task.wait(0.6)
             local r, err = G.req("Beacons", { Action = "Attune", Id = b.id })
             if r and r.ok then n += 1; log("เปิดบีคอน " .. b.name, "ok") else log("เปิด " .. b.name .. " ไม่ได้: " .. tostring(r and r.message or err)) end
@@ -2043,7 +2119,7 @@ function K.want() -- ของที่คราฟแล้วดีขึ้�
     local best
     for _, r in U.recipes() do
         local _, _, d = I.item(r.id)
-        local here = true; if R.OnFloor then local ok, v = G.call(R.OnFloor, r.id); here = not ok or v == true end
+        local here = U.here(r.id)
         if d and here and (d.LevelRequirement or 1) <= lv and (K.skip[r.id] or 0) < os.clock() then
             local p, s = 0, 0
             if r.r.Category == "Armors" then s = I.scoreArmor(d, BLANK); p = not a and 3 or s > a.s * 1.25 and 2 or 0
@@ -2079,7 +2155,7 @@ function K.text()
     if not ok and T.short("spinRace") then s ..= " (สุ่มต่อที่ล็อบบี้)" end
     local nxt, ready
     for _, b in W.bosses() do
-        if not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
+        if not b.shut and not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
     end
     return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (B.focus() and "\nเน้นบอส (เลเวล " .. Cfg.bossFocusLv .. "+)" .. (X.Tw.on() and " • หอคอย: " .. (X.Tw.why() or "กำลังไป") or "") or Cfg.quest and Cfg.questFirst and Cfg.boss and "\n" .. (Q.boss > 0 and ("รอบนี้: คิวบอส เหลือ %d ตัว"):format(Q.boss) or ("รอบนี้: เควส %d/%d แล้วไปบอส"):format(Q.done, Cfg.questRound)) or "") .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
 end
@@ -2098,28 +2174,36 @@ end
 function N.open(i) return DV(false, "Travel", "Worlds", i.to) == true or DV(false, "Travel", "Beacons", i.gate) == true end
 function N.beat(t) return DV(false, "Defeated", t) == true end -- เกมจดไว้แล้วว่าเราเคยล้มตัวนี้
 function N.key() -- บอสที่ต้องล้มก่อนหอคอยถึงจะเปิด (เกมบอกในบันทึกอัปเดต) nil = ผ่านแล้ว
-    if floorNo() ~= 1 or N.inside() then return nil end
+    if N.inside() then return nil end
+    if floorNo() == 2 then -- โลก 2: ประตูหอคอยอยู่ในทะเลน้ำแข็ง
+        if not W.iceOpen() then for _, b in W.bosses() do if b.t == "RimefangAlpha" then return b end end end
+        return nil
+    end
+    if floorNo() ~= 1 then return nil end
     for t in N_KEY do
         local q = D("Index", "MobsDefeated", t); local seen = F.slain[t] or q and q:IsA("ValueBase") and q.Value ~= false and q.Value ~= 0
         if not N.beat(t) and (N.shut or not seen) then for _, b in W.bosses() do if b.t == t then return b end end end
     end
     return nil
 end
+function N.what() return floorNo() == 2 and "ทะเลน้ำแข็ง" or "หอคอย" end
 function N.pass() -- true = ไปหอคอยได้เลย | false = เพิ่งไปจัดการบอสที่ต้องล้มก่อน
     local k = N.key(); if not (k and k.alive) or (B.skip[k.key] or 0) > os.clock() or B.weak(k.t) then return true end
-    log("ไปล้ม " .. k.name .. " ก่อน หอคอยถึงจะเปิดให้เข้า")
+    log("ไปล้ม " .. k.name .. " ก่อน " .. N.what() .. "ถึงจะเปิดให้เข้า")
     if Q.forBoss(k) then B.run(k) end
     return false
 end
 function N.canEnter() return floorNo() ~= 1 or N.inside() or (N.noDoor or 0) < os.clock() and not (N.shut and N.key()) end
+function N.flag() return LP:GetAttribute(floorNo() == 2 and "InSanctuary" or "InDungeon") ~= nil end -- เกมใช้ชื่อสถานะคนละชื่อในแต่ละโลก
 function N.boss(i) -- บอสเฝ้าประตู (หอคอยมีหลายห้องก๊อปปี้ เอาห้องที่เราอยู่)
     local _, _, r = char(); local best, bd = nil, math.huge
-    local out = LP:GetAttribute("InDungeon") == nil -- ยังอยู่ข้างนอก: ขอแค่มีห้องไหนสักห้องที่บอสเกิดอยู่
+    local out = not N.flag() -- ยังอยู่ข้างนอก: ขอแค่มีห้องไหนสักห้องที่บอสเกิดอยู่
     for _, b in W.bosses() do if b.t == i.boss then local d = r and (b.pos - r.Position).Magnitude or 0; local s = d + (out and not b.alive and 1e6 or 0); if s < bd then best, bd = b, s end end end
     return best, best and r and (best.pos - r.Position).Magnitude or bd
 end
 function N.inside() -- อยู่ในหอคอยจริงไหม (ดูทั้งสถานะและตำแหน่ง)
-    if LP:GetAttribute("InDungeon") == nil then return false end
+    if not N.flag() then return false end
+    if floorNo() == 2 then return true end
     local i = N.info(); local _, _, r = char(); if not r then return false end
     if floorNo() == 1 then return r.Position.Z < -5000 end
     local b, d = nil, nil; if i then b, d = N.boss(i) end
@@ -2174,6 +2258,7 @@ do local ev = RS:FindFirstChild("DungeonNotice"); if ev and ev:IsA("RemoteEvent"
 function N.enter() -- เข้าหอคอยทางประตูปกติ (กดค้างแบบเดียวกับปุ่มในเกม) คืน true | false, เหตุผล (nil = โดนสั่งหยุด)
     if N.inside() then return true end
     local D_ = N.DOOR[floorNo()]; if not D_ then return false, "ชั้นนี้ไม่มีหอคอย" end
+    if W.shut(D_[2]) then return false, "ต้องล้ม Rimefang Alpha ก่อน ทะเลน้ำแข็งถึงจะเปิด" end
     say("ไปหน้าหอคอย"); F.native(false, false)
     if not Mv.go(D_[2], 4) then return false end
     for _, b in W.beacons() do -- เปิดบีคอนหน้าหอคอยก่อน ตายแล้วจะได้เกิดใกล้ๆ
@@ -2192,7 +2277,7 @@ function N.enter() -- เข้าหอคอยทางประตูปก�
     if not N.stand(pr, at) then return false end
     say("กำลังเปิดประตูหอคอย"); task.wait(0.5)
     local was, t0 = LP:GetAttribute("PortalArrived"), os.clock()
-    local ok = N.press(pr, function() return LP:GetAttribute("InDungeon") ~= nil and N.inside() or LP:GetAttribute("PortalArrived") ~= was end)
+    local ok = N.press(pr, function() return N.inside() or LP:GetAttribute("PortalArrived") ~= was end)
     if ok == nil then return false end
     if not ok then
         N.noDoor = os.clock() + 300
@@ -2265,7 +2350,7 @@ function N.travel(i)
     if not p or d > 400 then -- ไม่ได้อยู่ที่ประตู: ใช้บีคอนที่เปิดแล้วอันใกล้สุดแทน
         local _, _, r = char(); if not r then return false end
         p, d = nil, math.huge
-        for _, b in W.beacons() do local q = (b.pos - r.Position).Magnitude; if b.open and q < d then p, d = b.pos, q end end
+        for _, b in W.beacons() do local q = (b.pos - r.Position).Magnitude; if b.open and not W.shut(b.pos) and q < d then p, d = b.pos, q end end
     end
     if not p then return false, "ไม่เจอบีคอนที่เปิดแล้ว" end
     F.native(false, false); say("ไปบีคอนเพื่อข้ามไป " .. i.name)
@@ -2282,9 +2367,7 @@ function N.travel(i)
     local r, err = G.req("Beacons", { Action = "Floor", Id = i.to }, 20)
     if not (r and r.ok) then return false, "ข้ามไปไม่ได้: " .. tostring(r and r.message or err) end
     H.queue()
-    if Cfg.farm and not Cfg.autoLevel then X.set("autoLevel", true) end -- มอน/บอสที่เลือกไว้ไม่มีในโลกใหม่
-    if next(Cfg.bosses) then X.set("bosses", {}) end
-    Cfg.homeSpawn = "" -- จุดเกิดเดิมเป็นของโลกเก่า
+    Cfg.homeSpawn = "" -- จุดเกิดเดิมเป็นของโลกเก่า (มอน/บอสที่เลือกไว้เก็บแยกตามโลก สลับให้ตอนเริ่มสคริปต์ในโลกใหม่)
     Store.save(); N.fails = 0; N.wait = os.clock() + 60
     log("กำลังข้ามไป " .. i.name, "gold"); notify("กำลังไป " .. i.name, "รอโหลดสักครู่", "gold"); say("กำลังข้ามไป " .. i.name)
     local t = os.clock() + 45; while X.alive and os.clock() < t do task.wait(0.5) end
@@ -2297,8 +2380,8 @@ function N.why() -- ทำไมยังไม่ไปโลกถัดไป
     if os.clock() < N.wait then return (N.note ~= "" and N.note .. " • " or "") .. "ลองใหม่ใน " .. clock(N.wait - os.clock()) end
     if N.open(i) then return nil end
     local k = N.key() -- หอคอยยังไม่เปิดให้เข้า ต้องล้มตัวนี้ก่อน
-    if k and B.weak(k.t) then return "ยังตี " .. k.name .. " ไม่ไหว (ต้องล้มก่อน หอคอยถึงจะเปิด)" end
-    if k and not k.alive and N.shut then return "รอ " .. k.name .. " เกิด" .. (k.left and " " .. clock(k.left) or "") .. " (ต้องล้มก่อน หอคอยถึงจะเปิด)" end
+    if k and B.weak(k.t) then return "ยังตี " .. k.name .. " ไม่ไหว (ต้องล้มก่อน " .. N.what() .. "ถึงจะเปิด)" end
+    if k and not k.alive and (N.shut or floorNo() == 2) then return "รอ " .. k.name .. " เกิด" .. (k.left and " " .. clock(k.left) or "") .. " (ต้องล้มก่อน " .. N.what() .. "ถึงจะเปิด)" end
     if N.beat(i.boss) then return nil end -- เคยล้มแล้ว เหลือแค่ไปเปิดประตูโลก
     if B.weak(i.boss) then return "ยังตี " .. W.name(i.boss) .. " ไม่ไหว พักก่อน" end
     local b = N.boss(i) or { t = i.boss, lv = W.lv(i.boss), name = W.name(i.boss), alive = true } -- รายชื่อบอสในหอคอยอาจยังไม่โหลดจนกว่าจะเข้าไป
@@ -2348,12 +2431,12 @@ function N.text()
     local i = N.info(); if not i then return "อยู่โลกสุดท้ายที่เกมเปิดแล้ว" end
     local b = N.boss(i)
     local s = N.open(i) and "เปิดประตูแล้ว ข้ามได้เลย" or ("ต้องล้ม " .. W.name(i.boss) .. " (Lv." .. W.lv(i.boss) .. ") ในหอคอยก่อน" .. (b and not b.alive and b.left and " • เกิดใน " .. clock(b.left) or ""))
-    return ("ถัดไป: %s • ไปเองเมื่อเลเวล %d (ตอนนี้ %d)\n%s%s"):format(i.name, i.need, level(), s, N.note ~= "" and "\nรอบล่าสุด: " .. N.note or "")
+    return ("ถัดไป: %s • ไปเองเมื่อเลเวล %d (ตอนนี้ %d)\n%s%s"):format(i.name, i.need, level(), s .. (floorNo() == 2 and not W.iceOpen() and "\nทะเลน้ำแข็งยังปิด: ล้ม Rimefang Alpha (Lv." .. W.lv("RimefangAlpha") .. ") ก่อน" or ""), N.note ~= "" and "\nรอบล่าสุด: " .. N.note or "")
 end
 ---------------------------------------------------------------- บอสในหอคอย (มอนข้างในไม่โหลดจนกว่าจะเข้าไป เลยต้องเข้าแล้วเดินดูทีละห้อง)
 local Tw = { wait = 0, went = {}, got = {}, deaths = 0, empty = 0, KIND = { ElderBeholder = true, ArcaneGuardian = true }, LAST = "Bramwell" }
 X.Tw = Tw
-function Tw.on() return Cfg.boss and Cfg.tower and floorNo() == 1 and level() >= 38 and next(Cfg.bosses) == nil end
+function Tw.on() return Cfg.boss and Cfg.tower and X.here("tower") and level() >= 38 and next(Cfg.bosses) == nil end
 function Tw.why() -- nil = ไปได้เลย
     if not Tw.on() then return "ปิดอยู่" end
     if os.clock() < Tw.wait then return "รอบหน้าอีก " .. clock(Tw.wait - os.clock()) end
@@ -2446,7 +2529,7 @@ function Tw.run() -- เดินทั่วหอคอยหนึ่งร�
 end
 local Brain = {}
 function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
-function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray end
+function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray and X.here("pray") end
 function Brain.quiet() -- งานที่ไม่ต้องเดิน
     if Cfg.bind and I.due("bind", 20) then T.bindNew() end
     if Cfg.tree and not T.busy and I.due("tree", 4) then -- แยกไปทำข้างหลัง ลงแต้มรวดเดียวจนหมด ไม่ต้องหยุดฟาร์มรอ
@@ -2767,7 +2850,7 @@ do
     box(side, SIDE - 1, 0, 1, H_, Th.line, nil, 0.4)
     local logo = box(side, 16, 16, 36, 36, C3(255, 255, 255), 11); grad(logo, Th.a, Th.b, 45)
     txt(logo, "A", 0, 0, 36, 36, 20, Th.dark, B, Enum.TextXAlignment.Center)
-    txt(side, "Ascendia", 60, 15, 104, 20, 15, Th.text, B); txt(side, "v" .. VERSION .. " • ชั้น " .. floorNo(), 60, 35, 104, 16, 11, Th.dim, R)
+    txt(side, "Ascendia", 60, 15, 104, 20, 15, Th.text, B); txt(side, "v" .. VERSION .. " • โลก " .. floorNo(), 60, 35, 104, 16, 11, Th.dim, R)
     local mark = box(side, 10, 70, SIDE - 20, 34, Th.b, 9, 0.8); grad(mark, Th.a, Th.b, 0); box(mark, 0, 8, 3, 18, Th.a, 2)
     ---- หัวหน้าต่าง
     local head = mk("Frame", { Position = UDim2.fromOffset(SIDE, 0), Size = UDim2.fromOffset(W_ - SIDE, 56), BackgroundTransparency = 1, Active = true }, win)
@@ -2826,6 +2909,7 @@ do
     local function bind(k, f) X.ui[k] = X.ui[k] or {}; table.insert(X.ui[k], f); f(Cfg[k]) end
     ---- ชิ้นควบคุม
     function Ui.toggle(c, k, name, hint)
+        if not X.here(k) then return end -- ใช้ได้แค่โลกอื่น ไม่ต้องโชว์
         local h = hint and 44 or 34; local y = c.h; c.h += h + 6
         local r = box(c.f, 10, y, c.w - 20, h, Th.row, 9); txt(r, name, 12, hint and 5 or 0, c.w - 88, hint and 18 or h, 12.5, Th.text, M_); if hint then txt(r, hint, 12, 23, c.w - 88, 15, 10.5, Th.dim, R) end
         local tr = box(r, c.w - 66, h / 2 - 10, 36, 20, C3(255, 255, 255), 10); local g = grad(tr, Th.line, Th.line, 0); local kb = box(tr, 3, 3, 14, 14, C3(255, 255, 255), 7)
@@ -3026,7 +3110,7 @@ do
         P.show = build
         P.tick = function()
             local l = W.bosses()
-            for i = 1, 12 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = B.weak(q.t) and "ข้ามไว้ก่อน" or q.alive and "เกิดอยู่" or q.left and clock(q.left) or "ยังไม่เกิด"; ln[i].b.TextColor3 = q.alive and Th.ok or Th.dim; ln[i].d.BackgroundColor3 = q.alive and Th.ok or Th.line end end
+            for i = 1, 12 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = q.shut or B.weak(q.t) and "ข้ามไว้ก่อน" or q.alive and "เกิดอยู่" or q.left and clock(q.left) or "ยังไม่เกิด"; local up = q.alive and not q.shut; ln[i].b.TextColor3 = up and Th.ok or Th.dim; ln[i].d.BackgroundColor3 = up and Th.ok or Th.line end end
         end
     end
     ---- เควส
@@ -3072,7 +3156,7 @@ do
         Ui.toggle(c, "craft", "คราฟเมื่อของครบ", "ของที่ร้านมีขายจะไปซื้อให้เอง"); Ui.note(c, "เลือกสูตร (เฉพาะที่เลเวลใกล้เรา)", 1)
         P.show = Ui.chips(c, "craftId", function()
             local t, l = U.recipes(), {}; table.sort(t, function(a, b) if a.lv == b.lv then return a.id < b.id end return a.lv > b.lv end)
-            for _, r in t do if (r.lv <= level() + 5 or r.id == Cfg.craftId) and #l < 30 then table.insert(l, { r.id, "Lv." .. r.lv .. " " .. r.name, RC[r.rar] }) end end
+            for _, r in t do if (r.lv <= level() + 5 or r.id == Cfg.craftId) and U.here(r.id) and #l < 30 then table.insert(l, { r.id, "Lv." .. r.lv .. " " .. r.name, RC[r.rar] }) end end
             return l
         end, 2)
         P.tick = function()
@@ -3115,20 +3199,20 @@ do
     do
         local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "วาร์ปทันที", "บินลื่นๆ" }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "บินช้าๆ ปลอดภัยกว่า วาร์ปไกลๆ เสี่ยงโดนเกมจับ", 1, Th.gold)
         local nw = Ui.card(P, 1, "โลกถัดไป")
-        Ui.toggle(nw, "nextWorld", "ไปโลกใหม่ให้เอง", "ล้มบอสในหอคอย เปิดประตู แล้วข้ามไป"); local nt = Ui.note(nw, "", 4)
+        Ui.toggle(nw, "nextWorld", "ไปโลกใหม่ให้เอง", "ล้มบอสในหอคอย เปิดประตู แล้วข้ามไป"); local nt = Ui.note(nw, "", 5)
         Ui.button(nw, "ไปโลกถัดไปตอนนี้", function() X.manualJob("world", function() X.N.wait = 0; X.N.step(); if X.N.note ~= "" then notify("ไปโลกถัดไปไม่สำเร็จ", X.N.note, "bad") end end) end, "main")
         P.tick = function() nt.Text = X.N.text() end
-        local b = Ui.card(P, 1, "บีคอน / สวดมนต์")
-        Ui.button(b, "ไปเปิดบีคอนทุกจุดในชั้นนี้", function() X.manualJob("attune", function() local n = T.attune(); notify("เปิดบีคอนเสร็จ", "เปิดใหม่ " .. n .. " จุด", "gold") end) end, "main")
+        local b = Ui.card(P, 1, X.here("pray") and "บีคอน / สวดมนต์" or "บีคอน")
+        Ui.button(b, "ไปเปิดบีคอนทุกจุดในโลกนี้", function() X.manualJob("attune", function() local n = T.attune(); notify("เปิดบีคอนเสร็จ", "เปิดใหม่ " .. n .. " จุด", "gold") end) end, "main")
         Ui.toggle(b, "pray", "สวดมนต์เมื่อครบเวลา", "ชั้น 1 ทุก 12 ชม. ได้กล่อง"); Ui.button(b, "หยุดเดินทาง", function() X.epoch += 1; X.manual = nil; task.wait(0.2); if not Brain.any() then Mv.release() end end, "bad")
-        local c = Ui.card(P, 2, "ไปที่")
-        local function fly(n, p) X.manualJob("go", function() say("กำลังไป " .. n); if Mv.goGround(p, 2) then notify("ถึงแล้ว", n) end end) end
+        local c = Ui.card(P, 2, "ไปที่ (โลก " .. floorNo() .. ")")
+        local function fly(n, p) if W.shut(p) then notify("ยังไปไม่ได้", "ต้องล้ม Rimefang Alpha ก่อน ทะเลน้ำแข็งถึงจะเปิด", "bad"); return end; X.manualJob("go", function() say("กำลังไป " .. n); if Mv.goGround(p, 2) then notify("ถึงแล้ว", n) end end) end
         local list = PLACES[floorNo()] or {}
         for i, v in list do Ui.button(c, v[1], function() fly(v[1], v[2]) end, nil, (i - 1) % 2 + 1) end
         Ui.button(c, "ร้านพ่อค้าใกล้สุด", function() local p = W.stall(); if p then fly("ร้านพ่อค้า", p + Vector3.new(0, 0, 5)) else notify("ไม่เจอร้าน", "ต้องเข้าใกล้เมืองก่อน", "bad") end end)
         P.show = function() -- บีคอนจริงในแมพ
             if P.done then return end
-            local known = {}; for _, v in list do known[v[1]] = true end
+            local known = { Emberhold = floorNo() == 2 }; for _, v in list do known[v[1]] = true end
             local bs = {}; for _, q in W.beacons() do if not known[q.name] then table.insert(bs, q) end end
             if #bs == 0 then return end; P.done = true
             for i, q in bs do Ui.button(c, q.name, function() fly(q.name, q.pos + Vector3.new(0, 0, 9)) end, nil, (i - 1) % 2 + 1) end; Ui.layout(P)
