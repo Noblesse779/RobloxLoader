@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.7"
+local VERSION = "2.8"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -36,14 +36,14 @@ local Cfg = {
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
     m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
-    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, bossSpawn = true, homeSpawn = "", weak = {},
+    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, bossSpawn = true, homeSpawn = "", reviveBoss = true, reviveAt = 2, weak = {},
     -- เควส
     quest = false, questFirst = true, questRound = 3, bossRound = 3, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, bossQuestOnly = false, chest = false,
     -- ของ
     equip = false, equipClass = false, keepWeapon = false, sell = false, sellRar = { Common = true }, sellCat = { Weapons = true, Armors = true, Accessories = true },
     sellAt = 10, keepHigh = true, mail = false, passClaim = true, passBoost = true, arrows = false, arrowMin = 50,
     -- ตีบวก
-    upgrade = false, upTo = 5, reserve = 500, craft = false, craftId = "", dismantle = false, disRar = { Rare = true },
+    upgrade = false, upTo = 5, kaiUpMax = true, reserve = 500, craft = false, craftId = "", dismantle = false, disRar = { Rare = true },
     -- สกิล / สุ่ม
     tree = false, treePick = { Weapon = true, Movement = false, Ki = false, Blessing = false, Race = false }, bind = false, pray = false,
     spinRace = false, spinRaceMin = "Legendary", spinLineage = false, spinLineageMin = "Legendary", spinBlessing = false, spinBlessingMin = "Legendary",
@@ -758,12 +758,34 @@ function F.collect(secs)
         while pick[1].Parent and os.clock() < t do task.wait(0.05) end
     end
 end
+-- ตายตอนสู้บอส: ครั้งแรกๆ เกิดใหม่ฟรี ถึงครั้งที่ตั้งไว้ค่อยใช้ Resurrection Crystal ลุกตรงที่ตาย (ใช้เฉพาะที่มีในกระเป๋า ไม่ใช้ Robux)
+F.falls = {}
+function F.crystals() return tonumber(DV(0, "Inventory", "Consumables", "ResurrectionCrystal")) or 0 end
+function F.fallen(t) local q = F.falls[t]; return q and os.clock() - q.at < 1800 and q.n or 0 end
+function F.canRevive(t) return Cfg.reviveBoss and F.fallen(t) + 1 >= Cfg.reviveAt and F.crystals() > 0 end -- ถ้าตายตอนนี้จะคืนชีพไหม
+function F.fell() -- เรียกตอนตัวเราตาย นับครั้งเดียวต่อการตาย
+    local e = F.foe; F.foe = nil
+    if not (e and e.boss and e.r.Parent and e.h.Health > 0) then return end
+    F.revive = F.canRevive(e.t); local n = F.fallen(e.t) + 1; F.falls[e.t] = { n = n, at = os.clock() }
+    log(("ตายตอนสู้ %s ครั้งที่ %d%s"):format(W.name(e.t), n, F.revive and " ใช้คริสตัลคืนชีพ" or Cfg.reviveBoss and n >= Cfg.reviveAt and " ไม่มีคริสตัล เกิดใหม่ธรรมดา" or " เกิดใหม่ธรรมดา"))
+end
+function F.rise(prompt) -- ตอบหน้าต่าง "You have fallen"
+    if F.revive then
+        F.revive = false
+        local had = F.crystals(); say("ใช้คริสตัลคืนชีพ")
+        local r, err = G.req("Revive", { Use = true }, 6)
+        local stop = os.clock() + 4; while X.alive and not char() and os.clock() < stop do task.wait(0.1) end
+        if char() then log("คืนชีพแล้ว เหลือคริสตัล " .. math.min(had - 1, F.crystals()) .. " อัน", "ok"); if prompt.Parent then prompt:Destroy() end; return end
+        log("คืนชีพไม่ได้: " .. tostring(r and r.message or err or "ไม่ลุก") .. " เกิดใหม่ธรรมดาแทน", "bad")
+    end
+    G.req("Revive", { Use = false }, 5)
+end
 function F.killed(e, boss, set)
     F.kills += 1; F.pulled[e.m] = nil
     for m in F.pulled do -- ตัวที่รวมมาแล้วตายพร้อมกัน
         local h = m.Parent and m:FindFirstChildOfClass("Humanoid"); if not h or h.Health <= 0 then F.pulled[m] = nil; if h then F.kills += 1 end end
     end
-    if boss then F.prog[e.t] = nil; if Cfg.weak[e.t] then Cfg.weak[e.t] = nil; Store.dirty = true end; F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
+    if boss then F.prog[e.t] = nil; F.falls[e.t] = nil; if Cfg.weak[e.t] then Cfg.weak[e.t] = nil; Store.dirty = true end; F.bossKills += 1; log("ล้มบอส " .. W.name(e.t) .. " แล้ว", "gold"); notify("ล้มบอสแล้ว", W.name(e.t), "gold") end
     if set and (Cfg.fast or Cfg.gather) and os.clock() - (F.lootAt or -99) < 12 and F.crowd(set) then return end -- ตีต่อให้คอมโบไม่ขาด แล้วค่อยเก็บของทีเดียว
     F.collect(boss and 10 or 4)
 end
@@ -1320,17 +1342,25 @@ function U.weapon() -- อาวุธที่ถืออยู่ {key, lv, r
     local _, fee = G.call(Ud.Fee, lv, rar); local _, ch = G.call(Ud.Chance, lv)
     return { key = key, lv = lv, rar = rar, name = d.DisplayName or id, crystal = Ud.Crystals[rar], fee = tonumber(fee) or math.huge, chance = tonumber(ch) or 0, max = Ud.MaxLevel or 20, ok = d.Upgradeable ~= false }
 end
+function U.goal(w) return Cfg.kaitun and Cfg.kaiUpMax and w.max or math.min(Cfg.upTo, w.max) end -- ไก่ตัน: ตีจนสุดที่เกมให้
+function U.trip() -- คุ้มไหมที่จะบินไปโรงตีเหล็กตอนนี้: เกิน +5 แล้วรอให้ตีได้ 5 ครั้งขึ้นไป หรือครบ 10 นาทีค่อยไป
+    local w = U.canUp(); if not w then return false end
+    if w.lv < 5 or not U.at or os.clock() - U.at > 600 then return true end
+    return math.min(DV(0, "Inventory", "Materials", w.crystal), math.floor((marks() - Cfg.reserve) / math.max(1, w.fee))) >= 5
+end
 function U.canUp()
     local w = U.weapon(); if not w or not w.ok then return nil, "ไม่มีอาวุธที่ตีบวกได้" end
-    if w.lv >= math.min(Cfg.upTo, w.max) then return nil, "ถึง +" .. w.lv .. " แล้ว" end
+    if w.lv >= U.goal(w) then return nil, "ถึง +" .. w.lv .. " แล้ว" end
     if not w.crystal or DV(0, "Inventory", "Materials", w.crystal) < 1 then return nil, "ไม่มีคริสตัล " .. tostring(w.crystal) end
     if marks() - w.fee < Cfg.reserve then return nil, "Marks ไม่พอ (ค่าตี " .. comma(w.fee) .. ")" end
     return w
 end
 function U.upgrade()
-    if not U.canUp() then return false end
+    if not U.trip() then return false end
+    if Cfg.equip then I.equip(); if not U.canUp() then return false end end -- ให้ถือตัวดีสุดก่อน จะได้ไม่ตีบวกผิดชิ้น
     local ok = I.toForge(); if not ok then return true end
-    for _ = 1, 40 do
+    U.at = os.clock()
+    for _ = 1, 200 do
         local w = U.canUp(); if not w or not X.alive or not Cfg.upgrade then break end
         say(("ตีบวก %s +%d (โอกาส %d%%)"):format(w.name, w.lv + 1, w.chance * 100 + 0.5))
         local r, err = G.req("Forge", { Action = "Upgrade", Id = w.key })
@@ -1985,7 +2015,7 @@ function K.lack(b) -- ยังขาดอะไรก่อนไปตีบ�
     if DV("", "Equipment", "Armor") == "" then table.insert(out, "เกราะ") end
     local acc = false; for _, v in D("Equipment", "Accessories") and D("Equipment", "Accessories"):GetChildren() or {} do if v:IsA("StringValue") and v.Value ~= "" then acc = true end end
     if not acc then table.insert(out, "เครื่องประดับ") end
-    local w = U.weapon(); local need = math.min(3, Cfg.upTo)
+    local w = U.weapon(); local need = w and math.min(3, U.goal(w)) or 3
     if not w then table.insert(out, "อาวุธ") elseif Cfg.upgrade and w.ok and w.lv < need then table.insert(out, ("ตีบวกอาวุธ +%d/+%d"):format(w.lv, need)) end
     return out
 end
@@ -2209,7 +2239,7 @@ function N.step() -- ทำต่อเนื่องจนข้ามโล�
             if F.bossKills == n then
                 if not char() then
                     local p = F.prog[b.t] -- ได้สู้จริงรอบนี้ค่อยกลับไปต่อ (สู้ไม่ไหวจะเลิกเองด้วยระบบข้ามบอส) ตายก่อนถึงตัวนับว่าพลาด
-                    if Cfg.kaitun and not F.rests() and p and p.seen > t0 then log("ตายระหว่างสู้ " .. b.name .. " เกิดใหม่แล้วกลับไปตีต่อ"); return true end
+                    if (Cfg.kaitun and not F.rests() or F.canRevive(b.t)) and p and p.seen > t0 then log("ตายระหว่างสู้ " .. b.name .. " เกิดใหม่แล้วกลับไปตีต่อ"); return true end
                     return N.fail("ตายระหว่างสู้ " .. b.name)
                 end
                 if B.weak(b.t) then return N.fail("ยังตี " .. b.name .. " ไม่ไหว") end
@@ -2327,12 +2357,13 @@ function Brain.loop()
                 Mv.hold = nil
                 if F.nat then F.native(false, false) end
                 if Brain.any() then
-                    say("ตายแล้ว รอเกิดใหม่")
+                    F.fell(); say("ตายแล้ว รอเกิดใหม่")
                     local pg = LP:FindFirstChild("PlayerGui")
-                    if pg and pg:FindFirstChild("RevivePrompt") and I.due("revive", 6) then G.req("Revive", { Use = false }, 5) end -- กด "Respawn" ธรรมดา ไม่ใช้คริสตัล/Robux
+                    local pr = pg and pg:FindFirstChild("RevivePrompt"); if pr and I.due("revive", 6) then F.rise(pr) end
                 end
                 task.wait(0.3); return
             end
+            F.revive = false
             if gameBusy() then say("รอเข้าเกม / หน้าสร้างตัวละคร"); if F.nat then F.native(false, false) end; Mv.hold = nil; task.wait(0.4); return end
             if Cfg.kaitun then L.starter(); if not X.manual and K.first() then X.auto = true; return end end
             Brain.quiet()
@@ -2745,7 +2776,8 @@ do
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
         Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
-        Ui.toggle(k, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม")
+        Ui.toggle(k, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(k, "reviveBoss", "ตายตอนสู้บอสให้คืนชีพ", "ใช้คริสตัลที่มี หมดแล้วเกิดใหม่ธรรมดา"); Ui.slider(k, "reviveAt", "เริ่มคืนชีพตอนตายครั้งที่", 1, 10, 1, "")
+        Ui.toggle(k, "kaiUpMax", "ไก่ตัน: ตีบวกอาวุธจนสุด", "ตีอาวุธที่ถือถึง +20 หรือจนคริสตัล/Marks หมด")
         Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
@@ -2800,7 +2832,7 @@ do
         local a = Ui.card(P, 1, "ล่าบอส")
         Ui.toggle(a, "boss", "ออโต้ล่าบอส", "เกิดเมื่อไหร่ไปตีทันที"); Ui.slider(a, "bossGap", "ตีบอสสูงกว่าเราได้", 0, 60, 1, " เลเวล"); Ui.choice(a, "bossOrder", "ลำดับ", { "เลเวลสูงก่อน", "เลเวลต่ำก่อน", "ใกล้ก่อน" })
         Ui.toggle(a, "bossLow", "ข้ามบอสที่เลเวลต่ำไป", "ต่ำกว่าเรา 10 เลเวล ได้รางวัลแค่ 1 ใน 4"); Ui.toggle(a, "bossHop", "บอสหมดแล้วย้ายเซิร์ฟ"); Ui.slider(a, "bossHopMin", "ย้ายเมื่อต้องรอเกิน", 1, 30, 1, " นาที")
-        Ui.toggle(a, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
+        Ui.toggle(a, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(a, "reviveBoss", "ตายตอนสู้บอสให้คืนชีพ", "ใช้คริสตัลที่มี หมดแล้วเกิดใหม่ธรรมดา"); Ui.slider(a, "reviveAt", "เริ่มคืนชีพตอนตายครั้งที่", 1, 10, 1, ""); Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
         Ui.button(a, "ลองบอสที่ข้ามไว้ใหม่ตอนนี้", function() local n = 0; for t in Cfg.weak do n += 1; Cfg.weak[t] = nil; F.prog[t] = nil end; Store.dirty = true; X.epoch += 1; notify("บอสที่ข้ามไว้", n > 0 and ("กลับไปลอง " .. n .. " ตัว") or "ไม่มีตัวที่ข้ามไว้") end)
         local b = Ui.card(P, 1, "เลือกเฉพาะตัว"); Ui.note(b, "ไม่เลือกเลย = ตีทุกตัวที่เลเวลถึง", 1)
         local build = Ui.chips(b, "bosses", function() local t = {}; for _, m in W.bosses() do table.insert(t, { m.key, "Lv." .. m.lv .. " " .. m.name }) end; return t end, 2)
@@ -2847,7 +2879,7 @@ do
     P = Ui.page("forge", "🔨", "ตีบวก / คราฟ", "งานที่โรงตีเหล็ก")
     do
         local a = Ui.card(P, 1, "ตีบวกอาวุธที่ถือ"); local info = Ui.note(a, "", 3, Th.text)
-        Ui.toggle(a, "upgrade", "ตีบวกอัตโนมัติ", "ใช้คริสตัล 1 ชิ้นต่อครั้ง ติดหรือไม่ก็เสีย"); Ui.slider(a, "upTo", "ตีจนถึง +", 1, 20, 1); Ui.slider(a, "reserve", "เหลือ Marks ไว้อย่างน้อย", 0, 20000, 250)
+        Ui.toggle(a, "upgrade", "ตีบวกอัตโนมัติ", "ใช้คริสตัล 1 ชิ้นต่อครั้ง ติดหรือไม่ก็เสีย"); Ui.slider(a, "upTo", "ตีจนถึง +", 1, 20, 1); Ui.toggle(a, "kaiUpMax", "ไก่ตัน: ตีบวกอาวุธจนสุด", "ตอนเปิดไก่ตัน ไม่สนตัวเลขด้านบน"); Ui.slider(a, "reserve", "เหลือ Marks ไว้อย่างน้อย", 0, 20000, 250)
         local b = Ui.card(P, 1, "ย่อยอาวุธเป็นคริสตัล"); Ui.toggle(b, "dismantle", "ย่อยอัตโนมัติ", "ครั้งละ 500 Marks")
         Ui.chips(b, "disRar", function() local t = {}; for _, r in { "Common", "Uncommon", "Rare", "Epic" } do table.insert(t, { r, r, RC[r] }) end; return t end, 2)
         local c = Ui.card(P, 2, "คราฟของ"); local need = Ui.note(c, "", 5, Th.text)
