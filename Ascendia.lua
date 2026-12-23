@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.8"
+local VERSION = "1.9"
 
 local env = (getgenv and getgenv()) or _G
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
@@ -40,34 +40,47 @@ local Cfg = {
     -- เทรด
     trade = false, tradeWho = "", tradeMode = "รับของอย่างเดียว", tradeCat = {}, tradeRar = {}, tradeMarks = 0,
     -- เดินทาง
-    moveMode = "บินลื่นๆ", speed = 120, nextWorld = true,
+    moveMode = "วาร์ปทันที", speed = 120, nextWorld = true,
     -- ผู้เล่น
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false,
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiOff = {}, coded = 0, cfgVer = 2,
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false,
 }
 local DEFAULTS = {}
 for k, v in Cfg do DEFAULTS[k] = type(v) == "table" and table.clone(v) or v end
 local FILE = "AscendiaTH/" .. tostring(LP.UserId) .. ".json"
+local SHARED = "AscendiaTH/last.json" -- ค่าที่ปรับไว้ล่าสุด ใช้ร่วมกันทุกไอดี
+local OWN = { weak = true, coded = true, trade = true, tradeWho = true, tradeMarks = true } -- ของใครของมัน
 local Store = { dirty = false }
 function Store.load()
-    local ok, t = pcall(function()
-        if not (isfile and isfile(FILE)) then return nil end
-        return Sv.HttpService:JSONDecode(readfile(FILE))
-    end)
-    if not ok or type(t) ~= "table" then return end
-    for k, v in t do
-        if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) then Cfg[k] = v end
+    local function read(f)
+        local ok, t = pcall(function() return isfile and isfile(f) and Sv.HttpService:JSONDecode(readfile(f)) or nil end)
+        return ok and type(t) == "table" and t or nil
     end
+    local t, from = read(FILE), nil
+    if not t then t = read(SHARED); from = t and true or nil end -- ไอดีใหม่: ใช้ค่าที่ปรับไว้ล่าสุดในเครื่องนี้
+    if not t then return end
+    for k, v in t do
+        if DEFAULTS[k] ~= nil and type(v) == type(DEFAULTS[k]) and not (from and OWN[k]) then Cfg[k] = v end
+    end
+    if (tonumber(t.cfgVer) or 1) < 2 then Cfg.moveMode = DEFAULTS.moveMode end -- v1.9 เปลี่ยนจากบินเป็นวาร์ป (ครั้งเดียว)
+    Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
 function Store.save()
     Store.dirty = false
-    return pcall(function()
+    local ok, e = pcall(function()
+        if not writefile then error("ตัวรันนี้บันทึกไฟล์ไม่ได้", 0) end
         if makefolder and not (isfolder and isfolder("AscendiaTH")) then pcall(makefolder, "AscendiaTH") end
-        writefile(FILE, Sv.HttpService:JSONEncode(Cfg))
+        local s = Sv.HttpService:JSONEncode(Cfg)
+        writefile(FILE, s); pcall(writefile, SHARED, s)
+        if readfile and readfile(FILE) ~= s then error("เขียนไฟล์แล้วอ่านกลับมาไม่ตรง", 0) end
     end)
+    if ok then Store.at = os.date("%H:%M:%S") end
+    Store.err = not ok and tostring(e) or nil
+    if not ok then Store.dirty = true; Store.wait = os.clock() + 4 end -- เขียนไม่สำเร็จ เดี๋ยวลองใหม่ ค่าไม่หาย
+    return ok
 end
 Store.load()
 
@@ -709,8 +722,9 @@ function B.weak(t) -- ตัวที่เพิ่งตีไม่ไหว:
 end
 function B.wanted(b)
     local any = false; for _, v in Cfg.bosses do if v then any = true end end
-    if any then return Cfg.bosses[b.key] == true end
+    if any then return Cfg.bosses[b.key] == true and (not Cfg.kaitun or X.K.ready(b)) end
     if Cfg.bossLow and Cfg.farm and b.lv <= level() - 10 then return false end -- ต่ำกว่าเรา 10 เลเวล เกมให้รางวัลแค่ 1 ใน 4
+    if Cfg.kaitun then return not b.dungeon and X.K.ready(b) end -- ไก่ตัน: เลเวลถึงและของครบก่อนค่อยไป
     return not b.dungeon and b.lv <= level() + Cfg.bossGap
 end
 function B.next()
@@ -765,7 +779,7 @@ end
 function Q.canHunt(mob)
     if W.isBoss(mob) then
         if not Cfg.questBoss or B.weak(mob) then return false end
-        for _, b in W.bosses() do if b.t == mob and not b.dungeon then return true end end
+        for _, b in W.bosses() do if b.t == mob and not b.dungeon and (not Cfg.kaitun or X.K.ready(b)) then return true end end
         return false
     end
     if SEA[mob] and not Cfg.swimmers then return false end
@@ -1067,21 +1081,22 @@ function U.recipes()
     end
     return out
 end
-function U.lack(id) -- ของที่ยังขาด: ซื้อได้ / ซื้อไม่ได้
+function U.lack(id, shop) -- ของที่ยังขาด: ซื้อได้ / ซื้อไม่ได้
     local R = G.mod("Data.Recipes"); local rc = R and R.List[id]; if not rc then return nil end
     local buy, miss, cost = {}, {}, rc.Marks or 0
     for _, m in rc.Materials do
         local have = DV(0, "Inventory", "Materials", m[1])
         if have < m[2] then
             local price = R.Supplies and R.Supplies[m[1]]
+            if not price and shop then local Me = G.mod("Data.Merchant"); if Me and Me.PriceOf then local ok, v = G.call(Me.PriceOf, m[1], ({ "Town", "Tundra", "Desert" })[floorNo()]); price = ok and tonumber(v) or nil end end
             if price then table.insert(buy, { m[1], m[2] - have }); cost += price * (m[2] - have) else table.insert(miss, m[1] .. " " .. have .. "/" .. m[2]) end
         end
     end
     return buy, miss, cost
 end
-function U.craft()
-    local id = Cfg.craftId; if id == "" then return false end
-    local buy, miss, cost = U.lack(id); if not buy or #miss > 0 or marks() - cost < 0 then return false end
+function U.craft(pick)
+    local id = pick or Cfg.craftId; if id == "" then return false end
+    local buy, miss, cost = U.lack(id, pick ~= nil); if not buy or #miss > 0 or marks() - cost < 0 then return false end
     local _, _, d = I.item(id); if d and (d.LevelRequirement or 1) > level() then return false end
     if #buy > 0 then
         local ok = I.toStall(); if not ok then return true end
@@ -1092,7 +1107,7 @@ function U.craft()
     local r, err = G.req("Forge", { Action = "Craft", Id = id })
     if r and r.ok then
         log("คราฟ " .. (d and d.DisplayName or id) .. " สำเร็จ", "gold"); notify("คราฟสำเร็จ", d and d.DisplayName or id, "gold")
-        X.set("craft", false)
+        if not pick then X.set("craft", false) end
     else log("คราฟไม่ได้: " .. tostring(r and r.message or err)); I.next.craft = os.clock() + 60 end
     I.closeMenu(); return true
 end
@@ -1251,14 +1266,14 @@ function T.redeem(code)
     local r, err = G.req("Settings", { Action = "Redeem", Code = code })
     return r and r.ok == true, r and r.message or err
 end
-function T.redeemAll()
+function T.redeemAll(go)
     local used, n = {}, 0
     for _, v in D("RedeemedCodes") and D("RedeemedCodes"):GetChildren() or {} do used[v.Name:lower()] = true end
     local list = {}
     pcall(function() for _, c in Sv.HttpService:JSONDecode(RS:GetAttribute("ActiveCodes")) do if type(c.N) == "string" then table.insert(list, c.N) end end end) -- โค้ดที่เกมประกาศว่ายังใช้ได้
     for _, c in CODES do if not table.find(list, c) then table.insert(list, c) end end
     for _, c in list do
-        if not X.alive then break end
+        if not X.alive or go and not go() then break end
         if not used[c:lower()] then local ok, m = T.redeem(c); if ok then n += 1; log("โค้ด " .. c .. ": " .. tostring(m or "สำเร็จ"), "gold") end; task.wait(0.6) end
     end
     notify("กรอกโค้ดครบแล้ว", n > 0 and ("ใช้ได้ " .. n .. " โค้ด") or "ไม่มีโค้ดใหม่ที่ยังใช้ได้", n > 0 and "gold" or nil)
@@ -1427,6 +1442,7 @@ function L.step() -- true = ยังไม่เข้าเกม
         say("กำลังกดเล่น"); L.go("กดเล่น", { Action = "Play" })
     elseif not Cfg.kaitun then say("อยู่หน้าสร้างตัวละคร กด Finish เมื่อแต่งเสร็จ")
     else -- ไก่ตัน: สุ่มฟรีตามที่เปิดไว้ก่อน แล้วกด Finish
+        if X.K.first(true) then return true end
         for _, k in { "spinRace", "spinLineage", "spinBlessing" } do if Cfg[k] then say("สุ่มก่อนเข้าเกม"); T.spin(k); return true end end
         say("กำลังสร้างตัวละคร")
         local r, err = G.req("Creator", { Action = "Finish" }, 14)
@@ -1572,6 +1588,95 @@ on(Sv.RunService.Heartbeat, function() -- คนที่เลือกขอ�
     local p = TR.who(); if p and LP:GetAttribute("TradeInviteFrom") == p.UserId then TR.till = till; TR.wait = 0; X.epoch += 1 end
 end)
 ---------------------------------------------------------------- ไปโลกถัดไป: เข้าหอคอย -> ล้มบอสเฝ้าประตู -> เปิดประตูโลก -> ข้ามไป
+---------------------------------------------------------------- ไก่ตัน: โค้ด -> เผ่า -> เลเวล+ของ -> บอส -> โลกถัดไป
+local K = { skip = {}, bad = 0 }
+local BLANK = { FindFirstChild = function() return nil end } -- ของที่ยังไม่มีจริง ใช้คิดคะแนนล่วงหน้า
+function K.codes(new) -- ใส่โค้ดครบแล้วหรือยัง (ตัวใหม่ใส่ใหม่เสมอ)
+    if new then return K.codedNew == true end
+    local f = D("RedeemedCodes")
+    return K.coded == true or (os.time() - Cfg.coded < 6 * 3600 and f ~= nil and #f:GetChildren() > 0)
+end
+function K.raceOk() local rar, nm = T.rarity(SPIN.spinRace, DV("", "Race")); return (RANK[rar] or 0) >= (RANK[Cfg.spinRaceMin] or 5), nm, rar end
+function K.race(new) -- สุ่มเผ่าด้วยสิทธิ์ฟรีจนได้ระดับที่ตั้ง (เริ่มต้น Legendary) ไม่ใช้ Robux
+    local s = SPIN.spinRace; local ok, nm, rar = K.raceOk()
+    if ok then if K.got ~= nm then K.got = nm; log(("ได้เผ่า %s (%s) แล้ว ไม่สุ่มต่อ"):format(tostring(nm), tostring(rar)), "gold") end return false end
+    if T.rolls(s) <= 0 or K.bad >= 3 then return false end
+    say(("ไก่ตัน 2/5 • สุ่มเผ่า เหลือ %d ครั้ง"):format(T.rolls(s))); F.native(false, false)
+    local r, err = G.req("Creator", { Action = s.act, Confirmed = (RANK[rar] or 0) >= RANK.Legendary }, 15)
+    if r and r.ok then
+        K.bad = 0; local rr, nn = T.rarity(s, r[s.key]); log(("สุ่มเผ่าได้ %s (%s)"):format(tostring(nn), tostring(rr)), (RANK[rr] or 0) >= 5 and "gold" or nil); task.wait(1.2)
+    else
+        K.bad += 1; task.wait(1)
+        if K.bad >= 3 then log("สุ่มเผ่าตอนนี้ไม่ได้: " .. tostring(r and r.message or err) .. (new and "" or " (เกมให้สุ่มที่หน้าสร้างตัวละคร)")) end
+    end
+    return true
+end
+function K.first(new) -- สองขั้นแรก คืน true = ยังทำอยู่
+    if new and not K.new then K.new = true; K.bad = 0 end
+    if not K.codes(new) then
+        say("ไก่ตัน 1/5 • ใส่โค้ดทั้งหมด"); F.native(false, false)
+        T.redeemAll(function() return Cfg.kaitun end)
+        if Cfg.kaitun then K.coded = true; if new then K.codedNew = true end; Cfg.coded = os.time(); Store.dirty = true; K.bad = 0 end
+        return true
+    end
+    return K.race(new)
+end
+function K.lack(b) -- ยังขาดอะไรก่อนไปตีบอสตัวนี้
+    local out = {}
+    if level() < b.lv then table.insert(out, "เลเวล " .. b.lv) end
+    if level() >= b.lv + 5 then return out end -- เลเวลเกินมามากพอแล้ว ไม่ต้องรอของ (กันค้างเพราะดวงดรอปไม่ดี)
+    if DV("", "Equipment", "Armor") == "" then table.insert(out, "เกราะ") end
+    local acc = false; for _, v in D("Equipment", "Accessories") and D("Equipment", "Accessories"):GetChildren() or {} do if v:IsA("StringValue") and v.Value ~= "" then acc = true end end
+    if not acc then table.insert(out, "เครื่องประดับ") end
+    local w = U.weapon(); local need = math.min(3, Cfg.upTo)
+    if not w then table.insert(out, "อาวุธ") elseif Cfg.upgrade and w.ok and w.lv < need then table.insert(out, ("ตีบวกอาวุธ +%d/+%d"):format(w.lv, need)) end
+    return out
+end
+function K.ready(b) return #K.lack(b) == 0 end
+function K.want() -- ของที่คราฟแล้วดีขึ้นจริง และหาวัตถุดิบ/ซื้อได้ครบตอนนี้
+    local R = G.mod("Data.Recipes"); if not R then return nil end
+    local lv, cash = level(), marks()
+    local w, a = I.best("Weapons", I.scoreWeapon)[1], I.best("Armors", I.scoreArmor)[1]
+    local slots, n = {}, 0; for _, c in I.best("Accessories", I.scoreAcc) do local s = c.d.Slot or c.id; if not slots[s] then slots[s] = true; n += 1 end end
+    local _, _, cur = I.item(DV("", "Equipment", "Weapon"))
+    local best
+    for _, r in U.recipes() do
+        local _, _, d = I.item(r.id)
+        local here = true; if R.OnFloor then local ok, v = G.call(R.OnFloor, r.id); here = not ok or v == true end
+        if d and here and (d.LevelRequirement or 1) <= lv and (K.skip[r.id] or 0) < os.clock() then
+            local p, s = 0, 0
+            if r.r.Category == "Armors" then s = I.scoreArmor(d, BLANK); p = not a and 3 or s > a.s * 1.25 and 2 or 0
+            elseif r.r.Category == "Weapons" and not d.Projectile and not Cfg.keepWeapon and not (Cfg.equipClass and cur and cur.Class ~= d.Class) then s = I.scoreWeapon(d, BLANK); p = s > (w and w.s or 0) * 1.25 and 2 or 0
+            elseif r.r.Category == "Accessories" and n < 2 and not slots[d.Slot or r.id] then s = I.scoreAcc(d); p = n == 0 and 2.5 or 1 end
+            if p > 0 and (not best or p > best.p or p == best.p and s > best.s) then
+                local _, miss, cost = U.lack(r.id, true)
+                if miss and #miss == 0 and cost <= cash * 0.8 then best = { id = r.id, name = r.name, p = p, s = s } end
+            end
+        end
+    end
+    return best
+end
+function K.gear()
+    local b = K.want(); if not b then return false end
+    K.skip[b.id] = os.clock() + 300
+    say("ไก่ตัน • คราฟ " .. b.name)
+    U.craft(b.id); I.next.equip = 0
+    return true
+end
+function K.text()
+    if not Cfg.kaitun then return "โค้ด → สุ่มเผ่า → เก็บเลเวล+ของ → บอส → โลกถัดไป" end
+    if not D("Progression") then return "รอเข้าเกม" end
+    local ok, nm, rar = K.raceOk()
+    local s = ("เผ่า %s (%s)%s"):format(tostring(nm), tostring(rar), ok and "" or " • เหลือสุ่ม " .. T.rolls(SPIN.spinRace))
+    if not K.codes() then return "ขั้น 1/5 ใส่โค้ด\n" .. s end
+    if not ok and T.rolls(SPIN.spinRace) > 0 and K.bad < 3 then return "ขั้น 2/5 สุ่มเผ่า\n" .. s end
+    local nxt, ready
+    for _, b in W.bosses() do
+        if not (b.lv <= level() - 10) then if K.ready(b) then ready = b elseif not nxt then nxt = b end end
+    end
+    return (ready and "ขั้น 4/5 ฟาร์ม + ตีบอสที่พร้อมแล้ว" or "ขั้น 3/5 เก็บเลเวล + หาของ") .. "\n" .. s .. (nxt and ("\nบอสถัดไป %s ยังขาด: %s"):format(nxt.name, table.concat(K.lack(nxt), ", ")) or "")
+end
+X.K = K
 local N = { wait = 0, fails = 0, note = "" }
 N.NEED = { 38, 98 } -- เลเวลที่ไปแล้วตีมอนโลกใหม่ไหว
 N.DOOR = { { "EnterRootHalls", V3(2555, 130, 1444), "TowerGate", V3(2560, 66, 1400) }, { "EnterSanctuary", V3(676.8, 95, -3453), "F2_B2", V3(672, 54, -3440) } }
@@ -1724,7 +1829,8 @@ function N.ready()
     local i = N.info(); if not i or level() < i.need then return false end
     if N.open(i) then return true end
     if B.weak(i.boss) then return false end
-    local b = N.boss(i); return b ~= nil and (b.alive or N.inside())
+    local b = N.boss(i); if b and Cfg.kaitun and not K.ready(b) then return false end
+    return b ~= nil and (b.alive or N.inside())
 end
 function N.step() -- ทำต่อเนื่องจนข้ามโลก หรือจนติดอะไรสักอย่าง
     local i = N.info(); if not i then return N.fail("ไม่มีโลกถัดไปแล้ว") end
@@ -1779,6 +1885,7 @@ function Brain.step() -- true = ทำงานไปแล้ว
             return true
         end
     end
+    if Cfg.kaitun and I.due("gear", 20) and K.gear() then return true end
     if Cfg.upgrade and I.due("up", 12) and U.upgrade() then return true end
     if Cfg.dismantle and I.due("dis", 45) and U.dismantle() then return true end
     if Cfg.craft and I.due("craft", 12) and U.craft() then return true end
@@ -1835,7 +1942,7 @@ function Brain.loop()
                 task.wait(0.3); return
             end
             if gameBusy() then say("รอเข้าเกม / หน้าสร้างตัวละคร"); if F.nat then F.native(false, false) end; Mv.hold = nil; task.wait(0.4); return end
-            if Cfg.kaitun then L.starter() end
+            if Cfg.kaitun then L.starter(); if not X.manual and K.first() then X.auto = true; return end end
             Brain.quiet()
             if Cfg.trade and not X.manual and TR.step() then X.auto = true; return end
             if not Brain.any() then
@@ -2098,7 +2205,7 @@ do
         local h = hint and 44 or 34; local y = c.h; c.h += h + 6
         local r = box(c.f, 10, y, c.w - 20, h, Th.row, 9); txt(r, name, 12, hint and 5 or 0, c.w - 88, hint and 18 or h, 12.5, Th.text, M_); if hint then txt(r, hint, 12, 23, c.w - 88, 15, 10.5, Th.dim, R) end
         local tr = box(r, c.w - 66, h / 2 - 10, 36, 20, C3(255, 255, 255), 10); local g = grad(tr, Th.line, Th.line, 0); local kb = box(tr, 3, 3, 14, 14, C3(255, 255, 255), 7)
-        hit(r, 0, 0, c.w - 20, h, function() X.set(k, not Cfg[k]) end)
+        hit(r, 0, 0, c.w - 20, h, function() if X.touch then X.touch(k, not Cfg[k]) end; X.set(k, not Cfg[k]) end)
         bind(k, function(v) g.Color = v and ColorSequence.new(Th.a, Th.b) or ColorSequence.new(Th.line, Th.line); tw(kb, 0.14, { Position = UDim2.fromOffset(v and 19 or 3, 3) }) end)
     end
     function Ui.slider(c, k, name, lo, hi, step, unit)
@@ -2197,7 +2304,15 @@ end
 local OFFKEYS = { "farm", "boss", "quest", "chest", "sell", "upgrade", "craft", "dismantle", "arrows", "pray", "equip", "tree", "bind", "mail", "trade", "spinRace", "spinLineage", "spinBlessing", "fly", "bossHop", "kaitun" }
 function X.stopAll() for _, k in OFFKEYS do if Cfg[k] then X.set(k, false) end end; X.manual = nil; X.epoch += 1 end
 local KAITUN = { "farm", "boss", "quest", "chest", "loot", "equip", "dodge", "retreat", "skills", "bind", "tree", "mail", "passClaim", "nextWorld", "sell", "upgrade", "arrows", "pray", "autoLevel", "m1", "antiAfk", "rejoin", "autorun", "autoEnter" }
-X.hook.kaitun = function(v) if v then for _, k in KAITUN do if not Cfg[k] then X.set(k, true) end end else X.stopAll() end end
+X.hook.kaitun = function(v)
+    if not v then X.stopAll(); return end
+    X.K.bad, X.K.coded = 0, nil
+    for _, k in KAITUN do if not Cfg[k] and not Cfg.kaiOff[k] then X.set(k, true) end end
+end
+function X.touch(k, v) -- จำว่าผู้ใช้ปิดอะไรเอง ไก่ตันรอบหน้าจะไม่เปิดทับ
+    if not table.find(KAITUN, k) or k == "farm" or k == "autoLevel" or (not Cfg.kaitun and (k == "boss" or k == "quest")) then return end
+    Cfg.kaiOff = table.clone(Cfg.kaiOff); Cfg.kaiOff[k] = not v or nil; Store.dirty = true
+end
 do
     local Th, C3 = Ui.Th, Color3.fromRGB
     local RC = { Common = C3(190, 198, 215), Uncommon = C3(120, 220, 140), Rare = C3(110, 170, 255), Epic = C3(200, 130, 255), Legendary = C3(255, 190, 90) }
@@ -2215,7 +2330,7 @@ do
         end
         top.h = 76
         local k = Ui.card(P, 1, "ไก่ตัน")
-        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "ฟาร์ม บอส เควส ใส่ของ ตีบวก ขายขยะ")
+        Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 4)
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
         local a = Ui.card(P, 1, "เริ่มเร็ว")
@@ -2229,6 +2344,7 @@ do
         local c = Ui.card(P, 2, "บันทึกล่าสุด"); local ll = {}
         for i = 1, 9 do ll[i] = Ui.note(c, "", 1); ll[i].TextWrapped = false; ll[i].TextTruncate = Enum.TextTruncate.AtEnd end
         P.tick = function()
+            kt.Text = X.K.text()
             local lv, xp = level(), DV(0, "Progression", "Experience"); local need = 0
             local PR = G.mod("Data.Progression"); if PR and PR.GetRequiredExperience then local ok, n = G.call(PR.GetRequiredExperience, lv); if ok then need = n end end
             tiles[1][1].Text = tostring(lv); tiles[1][2].Text = need > 0 and ("EXP %d%% • +%s/ชม."):format(math.min(100, xp / need * 100), comma(St.rate(St.xp))) or "+" .. comma(St.xp)
@@ -2356,7 +2472,7 @@ do
     ---- เดินทาง
     P = Ui.page("travel", "🧭", "เดินทาง", "บินไปจุดต่างๆ และเปิดบีคอน")
     do
-        local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "บินลื่นๆ", "วาร์ปทันที" }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "บินช้าๆ ปลอดภัยกว่า วาร์ปไกลๆ เสี่ยงโดนเกมจับ", 1, Th.gold)
+        local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "วาร์ปทันที", "บินลื่นๆ" }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "บินช้าๆ ปลอดภัยกว่า วาร์ปไกลๆ เสี่ยงโดนเกมจับ", 1, Th.gold)
         local nw = Ui.card(P, 1, "โลกถัดไป")
         Ui.toggle(nw, "nextWorld", "ไปโลกใหม่ให้เอง", "ล้มบอสในหอคอย เปิดประตู แล้วข้ามไป"); local nt = Ui.note(nw, "", 4)
         Ui.button(nw, "ไปโลกถัดไปตอนนี้", function() X.manualJob("world", function() X.N.wait = 0; X.N.step(); if X.N.note ~= "" then notify("ไปโลกถัดไปไม่สำเร็จ", X.N.note, "bad") end end) end, "main")
@@ -2417,9 +2533,9 @@ do
         Ui.button(a, "ใช้โค้ดนี้", function() local s = trim(tb.Text):match("^%s*(.-)%s*$"); if s == "" then return end; local ok, m = T.redeem(s); notify(ok and "ใช้โค้ดได้" or "ใช้โค้ดไม่ได้", tostring(m or s), ok and "gold" or "bad"); if ok then tb.Text = "" end end)
         local b = Ui.card(P, 1, "ระบบ"); Ui.toggle(b, "antiAfk", "กันหลุดตอนไม่ขยับ"); Ui.toggle(b, "rejoin", "หลุดแล้วเข้าใหม่เอง"); Ui.toggle(b, "autorun", "รันสคริปต์ต่อหลังย้ายเซิร์ฟ")
         local c = Ui.card(P, 2, "เซิร์ฟเวอร์"); Ui.button(c, "ย้ายเซิร์ฟ", function() task.spawn(H.hop) end, nil, 1); Ui.button(c, "เข้าเซิร์ฟใหม่", H.rejoin, nil, 2)
-        local d = Ui.card(P, 2, "การตั้งค่า"); Ui.note(d, "บันทึกให้เองทุกครั้งที่กดเปลี่ยน", 1); Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
+        local d = Ui.card(P, 2, "การตั้งค่า"); local sv = Ui.note(d, "", 2); P.tick = function() sv.Text = Store.err and ("บันทึกไม่ได้: " .. Store.err) or ("บันทึกให้เองทุกครั้งที่กดเปลี่ยน ใช้ร่วมกันทุกไอดี\n" .. (Store.at and "บันทึกล่าสุด " .. Store.at or "ยังไม่มีอะไรเปลี่ยน")); sv.TextColor3 = Store.err and Th.bad or Th.dim end; Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
         Ui.button(d, "ปิดสคริปต์", function() X.destroy() end, "bad")
-        local e = Ui.card(P, 2, "วิธีใช้"); Ui.note(e, "• RightShift หรือปุ่มกลม A = ซ่อน/โชว์\n• สี่เหลี่ยมทองบนหัว = หยุดทุกอย่างทันที\n• เกมนี้มีระบบจับผิดของตัวเอง แนะนำลองไอดีรองก่อน และอย่าตั้งบินเร็วเกินไป", 5)
+        local e = Ui.card(P, 2, "วิธีใช้"); Ui.note(e, "• RightShift หรือปุ่มกลม A = ซ่อน/โชว์\n• สี่เหลี่ยมทองบนหัว = หยุดทุกอย่างทันที\n• เกมนี้มีระบบจับโกงที่แบนได้จริง สคริปต์กันให้ไม่ได้ และวาร์ปเสี่ยงกว่าบิน", 5)
     end
     for _, p in Ui.tabs do Ui.layout(p) end
     Ui.open("home")
@@ -2442,6 +2558,7 @@ X.cfg, X.Q, X.F, X.B, X.I, X.U, X.T, X.W, X.Mv, X.G, X.Ui, X.Brain, X.E, X.H, X.
 task.spawn(Brain.loop)
 task.spawn(function() while X.alive do pcall(E.draw); task.wait(0.2) end end)
 task.spawn(function() while X.alive do local ok, e = pcall(Ui.tick); if not ok and X.uiErr ~= e then X.uiErr = e; warn("[AscendiaTH] UI " .. tostring(e)) end; task.wait(0.3) end end)
-task.spawn(function() while X.alive do task.wait(2); if X.alive and Store.dirty then Store.save() end end end)
+task.spawn(function() while X.alive do task.wait(0.5); if X.alive and Store.dirty and os.clock() >= (Store.wait or 0) then Store.save(); if Store.err and not Store.told then Store.told = true; notify("บันทึกค่าไม่ได้", Store.err, "bad") end end end end)
 for _, k in { "lowGfx", "no3d" } do if Cfg[k] then task.spawn(X.hook[k], true) end end
+if Store.from then log("ไอดีใหม่: ใช้ค่าที่ปรับไว้ล่าสุดในเครื่องนี้", "ok") end
 notify("พร้อมใช้งาน", "Ascendia v" .. VERSION .. " • กด RightShift ซ่อน/โชว์", "gold")
