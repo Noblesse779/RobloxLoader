@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.4"
+local VERSION = "2.5"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -36,7 +36,7 @@ local Cfg = {
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
     m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
-    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, weak = {},
+    boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossRetry = 20, bossLow = true, bossSpawn = true, homeSpawn = "", weak = {},
     -- เควส
     quest = false, questFirst = true, questRound = 3, bossRound = 3, questTiers = { F = true, C = true, B = true, A = true, S = true }, questBoss = false, chest = false,
     -- ของ
@@ -62,7 +62,7 @@ local DEFAULTS = {}
 for k, v in Cfg do DEFAULTS[k] = type(v) == "table" and table.clone(v) or v end
 local FILE = "AscendiaTH/" .. tostring(LP.UserId) .. ".json"
 local SHARED = "AscendiaTH/last.json" -- ค่าที่ปรับไว้ล่าสุด ใช้ร่วมกันทุกไอดี
-local OWN = { weak = true, coded = true, trade = true, tradeWho = true, tradeMarks = true } -- ของใครของมัน
+local OWN = { weak = true, homeSpawn = true, coded = true, trade = true, tradeWho = true, tradeMarks = true } -- ของใครของมัน
 local Store = { dirty = false }
 function Store.load()
     local function read(f)
@@ -799,7 +799,7 @@ function F.mobSet()
     return s
 end
 ---------------------------------------------------------------- บอส
-local B = { skip = {} }
+local B = { skip = {}, noSpawn = {}, homeTry = 0 }
 function B.power() -- แรงอาวุธที่ถืออยู่
     local id, f = DV("", "Equipment", "WeaponId"), D("Inventory", "Weapons")
     local o = f and id ~= "" and f:FindFirstChild(id); if not o then return 0 end
@@ -829,11 +829,74 @@ function B.next()
     end)
     return list[1]
 end
+-- จุดเกิด = บีคอนที่กดใช้ล่าสุด (เกมให้ตั้งได้เฉพาะที่บีคอน)
+function B.spawnId()
+    local id = DV("", "Travel", "Spawn"); if id ~= "" then return id end
+    local M = G.mod("Data.Beacons")
+    for _, k in M and M.Order or {} do if M.List[k] and M.List[k].Default then return k end end
+    return ""
+end
+function B.beacon(id) for _, q in W.beacons() do if q.id == id then return q end end return nil end
+function B.setSpawn(q) -- true = จุดเกิดเปลี่ยนแล้วจริง | false, เหตุผล | nil = ไปไม่ถึง (ตาย/โดนสั่งหยุด)
+    F.native(false, false)
+    if not Mv.goGround(q.pos + V3(0, 0, 9), 3) then return nil end
+    task.wait(0.6)
+    local res, err = G.req("Beacons", { Action = "Attune", Id = q.id })
+    local stop = os.clock() + 3; while X.alive and B.spawnId() ~= q.id and os.clock() < stop do task.wait(0.1) end
+    if B.spawnId() == q.id then B.mine = q.id; return true end
+    return false, tostring(res and res.message or err or "เกมไม่เปลี่ยนจุดเกิดให้")
+end
+function B.nearBeacon(b) -- บีคอนที่ใกล้บอสกว่าจุดเกิดตอนนี้ (ไม่มี = nil)
+    local M = G.mod("Data.Beacons"); if not M then return nil end
+    local cur, best, bd, cd = B.spawnId(), nil, math.huge, math.huge
+    for _, q in W.beacons() do
+        local d, far = M.List[q.id], (q.pos - b.pos).Magnitude
+        if q.id == cur then cd = far end
+        if d and not d.Gate and not d.Stop and (B.noSpawn[q.id] or 0) < os.clock() and far < bd then best, bd = q, far end
+    end
+    if best and best.id ~= cur and bd + 150 < cd then return best, bd end
+    return nil
+end
+function B.prep(b) -- ก่อนตีบอส: ย้ายจุดเกิดมาใกล้บอส คืน false = ไปไม่ถึง
+    B.on = { key = b.key, at = os.clock() }
+    if not Cfg.bossSpawn or b.dungeon then return true end
+    local q, far = B.nearBeacon(b); if not q then return true end
+    local old = B.spawnId()
+    say("ไปตั้งจุดเกิดที่ " .. q.name)
+    local ok, why = B.setSpawn(q); if ok == nil then return false end
+    if ok then
+        if Cfg.homeSpawn == "" then Cfg.homeSpawn = old elseif Cfg.homeSpawn == q.id then Cfg.homeSpawn = "" end
+        Store.dirty = true; B.homeTry = 0
+        log(("ตั้งจุดเกิดที่ %s (ห่างบอส %s ม.)"):format(q.name, comma(math.floor(far))), "ok")
+    else B.noSpawn[q.id] = os.clock() + 600; log("ตั้งจุดเกิดที่ " .. q.name .. " ไม่ได้: " .. why) end
+    B.on.at = os.clock()
+    return true
+end
+function B.home(turn) -- ตีบอสเสร็จ: คืนจุดเกิดเดิม
+    local id = Cfg.homeSpawn; if id == "" then return false end
+    local cur = B.spawnId()
+    if cur == id or (B.mine and cur ~= B.mine) then Cfg.homeSpawn = ""; Store.dirty = true; return false end -- คืนแล้ว หรือผู้เล่นย้ายเอง
+    if (B.homeAt or 0) > os.clock() then return false end
+    for _, b in W.bosses() do
+        local on = B.on and B.on.key == b.key and os.clock() - B.on.at < 120
+        if not B.weak(b.t) and (B.skip[b.key] or 0) < os.clock() then
+            if on and b.alive then return false end -- ยังตีตัวนี้ไม่จบ (ตายแล้วกำลังกลับไป)
+            if turn and not b.alive and b.left and b.left <= 60 and B.wanted(b) then return false end -- อีกแป๊บเดียวเกิด ไม่ต้องบินไปกลับ
+        end
+    end
+    local q = B.beacon(id); local ok, why = false, "ไม่เจอบีคอน"
+    if q then say("ไปคืนจุดเกิดที่ " .. q.name); ok, why = B.setSpawn(q); if ok == nil then return true end end
+    if ok then Cfg.homeSpawn = ""; Store.dirty = true; log("คืนจุดเกิดเป็น " .. q.name .. " แล้ว", "ok"); return true end
+    B.homeTry += 1; B.homeAt = os.clock() + 60
+    if B.homeTry >= 3 then Cfg.homeSpawn = ""; B.homeTry = 0; Store.dirty = true end
+    log("คืนจุดเกิดไม่ได้: " .. why); return q ~= nil
+end
 function B.run(b, inside)
     if b.dungeon and not inside then -- บอสในหอคอย: เข้าทางประตูก่อน
         local ok, why = X.N.enter()
         if not ok then if why then B.skip[b.key] = os.clock() + 180; log("ไปหา " .. b.name .. " ไม่ได้: " .. why, "bad") end return true end
     end
+    if not B.prep(b) then return true end
     say("ไปหาบอส " .. b.name)
     F.native(false, false)
     local set = { [b.t] = true }
@@ -2105,6 +2168,7 @@ function Brain.step() -- true = ทำงานไปแล้ว
     local qf = Cfg.quest and Cfg.questFirst
     if qf and Cfg.boss and Q.boss > 0 then local b = B.next(); if b then return B.run(b) end end -- เควสครบรอบแล้ว ถึงคิวบอส (ยังไม่เกิด = ทำเควสรอไปก่อน)
     if Cfg.boss and not qf then local b = B.next(); if b then return B.run(b) end end
+    if B.home(Cfg.boss and (not qf or Q.boss > 0)) then return true end
     local chk = 0
     local function valid() -- เจอบอสเกิดระหว่างตีมอน -> ไปบอสก่อน
         if not Cfg.boss or os.clock() - chk < 1.5 then return true end
@@ -2549,6 +2613,7 @@ do
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
         Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
+        Ui.toggle(k, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม")
         Ui.slider(k, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ")
         Ui.toggle(k, "autoEnter", "เข้าเกมเองจากหน้าล็อบบี้", "เลือกเซฟ กดเล่น แล้วเริ่มฟาร์มต่อเลย")
         Ui.choice(k, "slot", "เซฟที่จะเข้า", { "เล่นล่าสุด", "ช่อง 1", "ช่อง 2", "ช่อง 3", "ช่อง 4" })
@@ -2603,7 +2668,7 @@ do
         local a = Ui.card(P, 1, "ล่าบอส")
         Ui.toggle(a, "boss", "ออโต้ล่าบอส", "เกิดเมื่อไหร่ไปตีทันที"); Ui.slider(a, "bossGap", "ตีบอสสูงกว่าเราได้", 0, 60, 1, " เลเวล"); Ui.choice(a, "bossOrder", "ลำดับ", { "เลเวลสูงก่อน", "เลเวลต่ำก่อน", "ใกล้ก่อน" })
         Ui.toggle(a, "bossLow", "ข้ามบอสที่เลเวลต่ำไป", "ต่ำกว่าเรา 10 เลเวล ได้รางวัลแค่ 1 ใน 4"); Ui.toggle(a, "bossHop", "บอสหมดแล้วย้ายเซิร์ฟ"); Ui.slider(a, "bossHopMin", "ย้ายเมื่อต้องรอเกิน", 1, 30, 1, " นาที")
-        Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
+        Ui.toggle(a, "bossSpawn", "ตั้งจุดเกิดใกล้บอสก่อนตี", "ใช้บีคอนที่ใกล้สุด ตีเสร็จคืนที่เดิม"); Ui.toggle(a, "bossGiveUp", "ตีไม่ไหวให้ข้ามไปก่อน", "บอสฟื้นทันเราตี = ไปฟาร์มอย่างอื่น"); Ui.slider(a, "bossRetry", "กลับมาลองใหม่ทุก", 5, 60, 5, " นาที")
         Ui.button(a, "ลองบอสที่ข้ามไว้ใหม่ตอนนี้", function() local n = 0; for t in Cfg.weak do n += 1; Cfg.weak[t] = nil; F.prog[t] = nil end; Store.dirty = true; X.epoch += 1; notify("บอสที่ข้ามไว้", n > 0 and ("กลับไปลอง " .. n .. " ตัว") or "ไม่มีตัวที่ข้ามไว้") end)
         local b = Ui.card(P, 1, "เลือกเฉพาะตัว"); Ui.note(b, "ไม่เลือกเลย = ตีทุกตัวที่เลเวลถึง", 1)
         local build = Ui.chips(b, "bosses", function() local t = {}; for _, m in W.bosses() do table.insert(t, { m.key, "Lv." .. m.lv .. " " .. m.name }) end; return t end, 2)
