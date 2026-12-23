@@ -1,4 +1,4 @@
--- SmallServer v2.1 : คนในเซิร์ฟเกินที่ตั้ง (ปกติ 3) -> ย้ายไปเซิร์ฟที่มีคนน้อยกว่านั้นให้เอง
+-- SmallServer v2.2 : คนในเซิร์ฟเกินที่ตั้ง (ปกติ 3) -> ย้ายไปเซิร์ฟที่มีคนน้อยกว่านั้นให้เอง
 -- รันครั้งแรก = เปิด, รันซ้ำอีกครั้ง = ปิด
 -- เปลี่ยนจำนวน: ใส่ getgenv().SmallServerMax = 5 ไว้บรรทัดก่อนรัน (นับรวมตัวเราด้วย)
 
@@ -32,7 +32,7 @@ end
 
 local function again() -- ให้สคริปต์นี้ทำงานต่อในเซิร์ฟใหม่
     local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-    if q and not me.queued then me.queued = pcall(q, 'task.wait(4) ((getgenv and getgenv()) or _G).SmallServerMax = ' .. LIMIT .. ' loadstring(game:HttpGet("' .. SELF .. '"))()') end
+    if q and not me.queued then me.queued = pcall(q, 'task.wait(4); ((getgenv and getgenv()) or _G).SmallServerMax = ' .. LIMIT .. '; loadstring(game:HttpGet("' .. SELF .. '"))()') end
 end
 
 local function move() -- คืน true = กำลังย้าย | false, เหตุผล
