@@ -1,11 +1,23 @@
--- SmallServer v1.0 : หาเซิร์ฟที่คนน้อยที่สุดของเกมที่เล่นอยู่ แล้วจอยให้ครั้งเดียว
+-- SmallServer v2.0 : คนในเซิร์ฟเกิน 3 คน -> ย้ายไปเซิร์ฟที่มีคนน้อยกว่า 3 คนให้เอง
+-- รันครั้งแรก = เปิด, รันซ้ำอีกครั้ง = ปิด
+local LIMIT = 3 -- นับรวมตัวเราด้วย
+
 local Http, TP, Players, Gui = game:GetService("HttpService"), game:GetService("TeleportService"), game:GetService("Players"), game:GetService("StarterGui")
 local LP = Players.LocalPlayer
+local SELF = "https://raw.githubusercontent.com/Noblesse779/RobloxLoader/claude/laughing-dirac-lxunj4/SmallServer.lua"
+local env = (getgenv and getgenv()) or _G
 
 local function tell(text)
     print("[SmallServer] " .. text)
     pcall(function() Gui:SetCore("SendNotification", { Title = "หาเซิร์ฟคนน้อย", Text = text, Duration = 6 }) end)
 end
+
+if env.__SmallServer then
+    env.__SmallServer.on = false; env.__SmallServer = nil
+    tell("ปิดแล้ว ไม่ย้ายเซิร์ฟให้อีก"); return
+end
+local me = { on = true }
+env.__SmallServer = me
 
 -- รายชื่อเซิร์ฟสาธารณะจาก Roblox เรียงจากคนน้อยไปมาก
 local function fetch()
@@ -17,36 +29,50 @@ local function fetch()
     end
 end
 
-tell("กำลังหาเซิร์ฟ...")
-local servers = fetch()
-if not servers then tell("ดึงรายชื่อเซิร์ฟไม่ได้ รอสักครู่แล้วรันใหม่"); return end
+local function again() -- ให้สคริปต์นี้ทำงานต่อในเซิร์ฟใหม่
+    local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    if q and not me.queued then me.queued = pcall(q, 'task.wait(4) loadstring(game:HttpGet("' .. SELF .. '"))()') end
+end
 
-local list = {}
-for _, s in ipairs(servers) do
-    local n, max = tonumber(s.playing), tonumber(s.maxPlayers)
-    if type(s.id) == "string" and s.id ~= game.JobId and n and max and n >= 1 and n < max then
-        table.insert(list, { id = s.id, n = n, max = max })
+local function move() -- คืน true = กำลังย้าย | false, เหตุผล
+    local servers = fetch()
+    if not servers then return false, "ดึงรายชื่อเซิร์ฟไม่ได้" end
+    local list = {}
+    for _, s in ipairs(servers) do
+        local n, max = tonumber(s.playing), tonumber(s.maxPlayers)
+        if type(s.id) == "string" and s.id ~= game.JobId and n and max and n >= 1 and n < LIMIT and n < max then
+            table.insert(list, { id = s.id, n = n, max = max })
+        end
     end
+    if #list == 0 then return false, "ตอนนี้ไม่มีเซิร์ฟที่คนน้อยกว่า " .. LIMIT end
+    table.sort(list, function(a, b) return a.n < b.n end)
+    local failed = false
+    local conn = TP.TeleportInitFailed:Connect(function(who) if who == LP then failed = true end end)
+    for i = 1, math.min(5, #list) do -- อันแรกเต็มหรือปิดไปแล้ว ลองอันถัดไป
+        if not me.on then break end
+        local s = list[i]; failed = false
+        tell(("กำลังไปเซิร์ฟที่มี %d/%d คน"):format(s.n, s.max)); again()
+        local ok = pcall(function() TP:TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
+        local stop = os.clock() + 20
+        while ok and not failed and os.clock() < stop do task.wait(0.2) end
+        if ok and not failed then conn:Disconnect(); return true end
+        task.wait(1.5)
+    end
+    conn:Disconnect()
+    return false, "จอยไม่สำเร็จ"
 end
-table.sort(list, function(a, b) return a.n < b.n end)
 
-local here = #Players:GetPlayers()
-if #list == 0 then tell("ไม่เจอเซิร์ฟอื่นที่ว่าง"); return end
-if list[1].n + 1 >= here then tell(("เซิร์ฟนี้คนน้อยสุดแล้ว (%d คน)"):format(here)); return end
-
--- จอยอันที่คนน้อยสุด ถ้าเต็มหรือปิดไปแล้วลองอันถัดไป
-local failed = false
-local conn = TP.TeleportInitFailed:Connect(function(who) if who == LP then failed = true end end)
-for i = 1, math.min(5, #list) do
-    local s = list[i]
-    if s.n + 1 >= here then break end
-    failed = false
-    tell(("กำลังไปเซิร์ฟที่มี %d/%d คน"):format(s.n, s.max))
-    local ok = pcall(function() TP:TeleportToPlaceInstance(game.PlaceId, s.id, LP) end)
-    local stop = os.clock() + 20
-    while ok and not failed and os.clock() < stop do task.wait(0.2) end
-    if ok and not failed then conn:Disconnect(); return end
-    task.wait(1.5)
-end
-conn:Disconnect()
-tell("จอยไม่สำเร็จ ลองรันใหม่อีกครั้ง")
+tell(("เปิดแล้ว • ตอนนี้ %d คน เกิน %d คนจะย้ายให้"):format(#Players:GetPlayers(), LIMIT))
+task.spawn(function()
+    local over, said = 0, nil
+    while me.on do
+        over = #Players:GetPlayers() > LIMIT and over + 1 or 0
+        if over >= 2 then -- เกินติดกัน 2 รอบ ไม่ใช่คนแวะเข้ามาแล้วออก
+            local ok, why = move(); over = 0
+            if not ok and me.on and said ~= why then said = why; tell(why .. " เดี๋ยวลองใหม่ให้ทุก 1 นาที") end
+            task.wait(60)
+        else
+            task.wait(5)
+        end
+    end
+end)
