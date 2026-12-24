@@ -1,12 +1,14 @@
--- GameDump v5 • ดัมป์ทุกอย่างของเกมที่เครื่องเราเห็นได้ (อ่านอย่างเดียว ไม่ส่งคำสั่งอะไรไปเซิร์ฟเวอร์)
--- วิธีใช้: รัน -> เลือกแบบในหน้าต่าง -> กด "เริ่มดัมป์" -> เสร็จแล้วส่งไฟล์ .zip ไฟล์เดียวที่ขึ้นในหน้าต่าง
+-- GameDump v6 • ดัมป์ทุกอย่างของเกมที่เครื่องเราเห็นได้ (อ่านอย่างเดียว ไม่ส่งคำสั่งอะไรไปเซิร์ฟเวอร์)
+-- วิธีใช้: รัน -> เลือกแบบในหน้าต่าง -> กด "เริ่มดัมป์" -> เสร็จแล้วส่งโฟลเดอร์ที่ชื่อขึ้นในหน้าต่าง
 --   ทั้งเกม              = ทุกไฟล์ด้านล่าง + เทียบกับครั้งก่อนว่าเกมอัปเดตอะไร
 --   เฉพาะ Summon/Battle  = เฉพาะระบบสุ่ม / ระบบสู้ (เร็วกว่า ไฟล์เล็ก)
 --   จับ Remote อย่างเดียว = ดูคำสั่งที่เกมส่ง-รับตอนเรากดปุ่ม
 -- v4: หน้าต่างใหม่ • แบ่งงานทีละเฟรม เกมไม่ค้าง • ทุกไฟล์อยู่โฟลเดอร์เดียว • เสร็จแล้วปิดหน้าต่างเอง
--- v5: พิกัดของในแมพ • กดปุ่มไหนส่งคำสั่งไหน • ค่าที่ซ่อนในโค้ด + ข้อมูลของเรา • โค้ดถูกแก้บรรทัดไหน • สรุปหน้าเดียว + ตัดไลบรารี • ได้เป็น .zip
+-- v5: พิกัดของในแมพ • กดปุ่มไหนส่งคำสั่งไหน • ค่าที่ซ่อนในโค้ด + ข้อมูลของเรา • โค้ดถูกแก้บรรทัดไหน • สรุปหน้าเดียว + ตัดไลบรารี
+-- v6: สรุปว่าเกมนี้ทำฟังก์ชันอะไรได้บ้าง + ชื่อเจ้าของ • เอาการทำ .zip ออก (บางตัวรันเซฟไม่ได้)
 --
--- ไฟล์อยู่ในโฟลเดอร์ workspace ของตัวรัน: GameDump/<PlaceId>_<วันเวลา>.zip (และโฟลเดอร์ชื่อเดียวกัน)
+-- ไฟล์อยู่ในโฟลเดอร์ workspace ของตัวรัน: GameDump/<PlaceId>_<วันเวลา>/
+--   00_functions.txt  = เกมนี้ทำฟังก์ชันอะไรได้บ้าง ใช้คำสั่งไหน ไปตรงไหน ขาดอะไร + ข้อความก๊อปไปสั่งได้เลย
 --   00_summary.txt    = อ่านอันนี้ก่อน: เกมมีระบบอะไรบ้าง อยู่ไฟล์ไหนบรรทัดไหน
 --   00_index.txt      = สรุป + รายชื่อ Remote / สคริปต์
 --   01_storage.txt    = ของใน ReplicatedStorage / ReplicatedFirst / Lighting ทั้งต้นไม้ (ค่าตั้งเกม ไอเทม โมเดล ค่า Value และ attribute)
@@ -32,9 +34,10 @@
 -- ตั้งค่าก่อนรันได้ (ไม่ตั้ง = ค่าเริ่มต้นด้านล่าง) เช่น
 --   getgenv().DumpConfig = { mode = "sb", autoStart = true, recordSeconds = 120 }
 
-local VERSION = "v5.0"
+local VERSION = "v6.0"
 
 local CONFIG = {
+    owner = "Noblesse779", -- เจ้าของสคริปต์ดัมป์ (ขึ้นในหน้าต่างและหัวไฟล์สรุป)
     mode = "full",         -- แบบที่เลือกไว้ตอนเปิด: "full" ทั้งเกม / "sb" เฉพาะ Summon+Battle / "remote" จับ Remote อย่างเดียว
     autoStart = false,     -- true = เริ่มเลย ไม่ต้องกดปุ่ม
     autoClose = 20,        -- เสร็จแล้วปิดหน้าต่างเองในกี่วินาที (0 = ไม่ปิดเอง)
@@ -72,7 +75,7 @@ local CONFIG = {
     dataOnlyLoaded = true, -- อ่านเฉพาะโมดูลที่เกมโหลดไว้แล้ว (ไม่รันโมดูลใหม่ ปลอดภัยกว่า)
     dataChunk = 2000000,   -- 04_data ใหญ่เกินนี้ (ไบต์) แบ่งเป็น 04_data_2.txt, _3 ... (เปิดใน Notepad ไม่ค้าง)
     trimCode = true,       -- ตัดโค้ดไลบรารี / โค้ดซ้ำ / ข้อมูลดิบยาวๆ ออกจาก scripts_N (false = เอาครบทุกตัวอักษร)
-    zip = true,            -- บีบเป็นไฟล์ .zip ไฟล์เดียวให้ด้วย
+    functions = true,      -- 00_functions.txt
     positions = true,      -- 14_positions.txt
     hidden = true,         -- 15_hidden.txt + 16_mydata.txt
     actions = true,        -- 17_actions.txt (จับคู่ปุ่มกับคำสั่งตอนจับ Remote)
@@ -258,7 +261,6 @@ local function put(name, data) -- เขียนไฟล์ผลลัพธ�
     JOB.files = JOB.files + 1
     JOB.bytes = JOB.bytes + #data
     if JOB.made then JOB.made[name] = true end
-    if JOB.zip then JOB.zip.queue[#JOB.zip.queue + 1] = { name, data } end
 end
 local function readJSON(name)
     if type(readfile) ~= "function" then return nil end
@@ -515,254 +517,6 @@ function REC.text(status)
     return table.concat(lines, "\n")
 end
 
----------------------------------------------------------------- บีบเป็น .zip (ตัวรันไม่มีให้ เลยเขียนเอง: DEFLATE + CRC32 มาตรฐาน เปิดด้วย Windows ได้เลย)
-local ZIP = {}
-do
-    local bxor, band, rshift = bit32.bxor, bit32.band, bit32.rshift
-    local CRC, POW = table.create(256), table.create(64)
-    for i = 0, 255 do
-        local c = i
-        for _ = 1, 8 do c = band(c, 1) == 1 and bxor(rshift(c, 1), 0xEDB88320) or rshift(c, 1) end
-        CRC[i + 1] = c
-    end
-    for i = 0, 63 do POW[i + 1] = 2 ^ i end
-    -- ตารางรหัสความยาว (3-258) และระยะ (1-32768) ตามมาตรฐาน DEFLATE
-    local lenSym, lenBase, lenBits = table.create(258, 0), table.create(258, 0), table.create(258, 0)
-    local distSym, distBase, distBits = table.create(32768, 0), {}, {}
-    do
-        local base = 3
-        for s = 257, 284 do
-            local bits = s < 265 and 0 or (s - 261) // 4
-            for l = base, math.min(257, base + POW[bits + 1] - 1) do lenSym[l], lenBase[l], lenBits[l] = s, base, bits end
-            base = base + POW[bits + 1]
-        end
-        lenSym[258], lenBase[258], lenBits[258] = 285, 258, 0
-        base = 1
-        for s = 0, 29 do
-            local bits = s < 4 and 0 or (s - 2) // 2
-            distBase[s], distBits[s] = base, bits
-            for d = base, base + POW[bits + 1] - 1 do distSym[d] = s end
-            base = base + POW[bits + 1]
-        end
-    end
-    -- ความถี่ -> ความยาวรหัส Huffman (ไม่เกิน limit บิต)
-    local function lengths(freq, count, limit)
-        local out = table.create(count, 0)
-        local scaled = freq
-        while true do
-            local leaves = {}
-            for i = 1, count do if scaled[i] > 0 then leaves[#leaves + 1] = { w = scaled[i], s = i } end end
-            if #leaves == 0 then return out end
-            if #leaves == 1 then out[leaves[1].s] = 1; return out end
-            table.sort(leaves, function(a, b) if a.w ~= b.w then return a.w < b.w end return a.s < b.s end)
-            local nodes, a, b = {}, 1, 1
-            local function smallest()
-                local x, y = leaves[a], nodes[b]
-                if x and (not y or x.w <= y.w) then a = a + 1; return x end
-                b = b + 1
-                return y
-            end
-            for _ = 1, #leaves - 1 do
-                local x, y = smallest(), smallest()
-                nodes[#nodes + 1] = { w = x.w + y.w, x = x, y = y }
-            end
-            local deepest, stack = 0, { nodes[#nodes] }
-            nodes[#nodes].d = 0
-            while #stack > 0 do
-                local node = table.remove(stack)
-                if node.x then
-                    node.x.d, node.y.d = node.d + 1, node.d + 1
-                    stack[#stack + 1], stack[#stack + 2] = node.x, node.y
-                else
-                    out[node.s] = node.d
-                    deepest = math.max(deepest, node.d)
-                end
-            end
-            if deepest <= limit then return out end
-            local softer = table.create(count, 0) -- ลึกเกิน: ลดความต่างของความถี่แล้วลองใหม่
-            for i = 1, count do softer[i] = scaled[i] > 0 and (scaled[i] + 1) // 2 or 0 end
-            scaled = softer
-        end
-    end
-    local function codes(len, count) -- รหัสมาตรฐาน กลับบิตให้พร้อมเขียน
-        local per, nextCode, code, out = table.create(17, 0), {}, 0, table.create(count, 0)
-        for i = 1, count do if len[i] > 0 then per[len[i] + 1] = per[len[i] + 1] + 1 end end
-        for bits = 1, 15 do code = (code + (bits > 1 and per[bits] or 0)) * 2; nextCode[bits] = code end
-        for i = 1, count do
-            local l = len[i]
-            if l > 0 then
-                local c, r = nextCode[l], 0
-                nextCode[l] = c + 1
-                for _ = 1, l do r = r * 2 + c % 2; c = c // 2 end
-                out[i] = r
-            end
-        end
-        return out
-    end
-    local ORDER = { 17, 18, 19, 1, 9, 8, 10, 7, 11, 6, 12, 5, 13, 4, 14, 3, 15, 2, 16 }
-    local BLOCK = 16384
-    local head, older, offset -- ตำแหน่งที่เคยเจอข้อความนี้ (ใช้ซ้ำทุกไฟล์ เลื่อน offset แทนการล้าง)
-
-    function ZIP.crc(data, rest)
-        local n, buf, readu8, c = #data, buffer.fromstring(data), buffer.readu8, 0xFFFFFFFF
-        for i = 0, n - 1 do
-            c = bxor(CRC[band(bxor(c, readu8(buf, i)), 255) + 1], rshift(c, 8))
-            if i % 8192 == 8191 then rest() end
-        end
-        return bxor(c, 0xFFFFFFFF)
-    end
-    function ZIP.deflate(data, rest)
-        local n = #data
-        local src, out = buffer.fromstring(data), buffer.create(n + n // 4 + 4096)
-        local readu8, readu32, writeu16, writeu32 = buffer.readu8, buffer.readu32, buffer.writeu16, buffer.writeu32
-        if not head then head, older, offset = table.create(65536, -40000), table.create(65536, -40000), 0 end
-        local base = offset
-        offset = offset + n + 40000
-        local tokens = buffer.create(BLOCK * 4)
-        local acc, nb, pos, at, last = 0, 0, 0, 0, n - 4
-        local function bits(value, count)
-            acc = acc + value * POW[nb + 1]
-            nb = nb + count
-            while nb >= 16 do
-                writeu16(out, pos, acc % 65536)
-                acc, pos, nb = acc // 65536, pos + 2, nb - 16
-            end
-        end
-        repeat
-            -- 1) หาข้อความที่ซ้ำกับก่อนหน้า (ย้อนไปได้ 32 KB)
-            local lf, df, count = table.create(286, 0), table.create(30, 0), 0
-            while at < n and count < BLOCK do
-                local best, dist = 0, 0
-                if at <= last then
-                    local v = readu32(src, at)
-                    local h = v % 65521 + 1
-                    local p1, p2 = head[h] - base, older[h] - base
-                    older[h], head[h] = p1 + base, at + base
-                    local max = math.min(258, n - at)
-                    if at - p1 <= 32768 and readu32(src, p1) == v then
-                        local l = 4
-                        while l + 4 <= max and readu32(src, p1 + l) == readu32(src, at + l) do l = l + 4 end
-                        while l < max and readu8(src, p1 + l) == readu8(src, at + l) do l = l + 1 end
-                        best, dist = l, at - p1
-                    end
-                    if best < 64 and at - p2 <= 32768 and readu32(src, p2) == v then
-                        local l = 4
-                        while l + 4 <= max and readu32(src, p2 + l) == readu32(src, at + l) do l = l + 4 end
-                        while l < max and readu8(src, p2 + l) == readu8(src, at + l) do l = l + 1 end
-                        if l > best then best, dist = l, at - p2 end
-                    end
-                end
-                if best > 0 then
-                    writeu32(tokens, count * 4, 2147483648 + best * 32768 + dist - 1)
-                    local s, d = lenSym[best] + 1, distSym[dist] + 1
-                    lf[s], df[d] = lf[s] + 1, df[d] + 1
-                    for k = at + 1, math.min(at + best - 1, last), 2 do -- จำตำแหน่งข้างในไว้ด้วย บีบได้ดีขึ้น
-                        local h = readu32(src, k) % 65521 + 1
-                        older[h], head[h] = head[h], k + base
-                    end
-                    at = at + best
-                else
-                    local c = readu8(src, at)
-                    writeu32(tokens, count * 4, c)
-                    lf[c + 1] = lf[c + 1] + 1
-                    at = at + 1
-                end
-                count = count + 1
-                if count % 512 == 0 then rest() end
-            end
-            lf[257] = 1 -- จบบล็อก
-            -- 2) ตารางรหัสของบล็อกนี้
-            local ll, dl = lengths(lf, 286, 15), lengths(df, 30, 15)
-            local lc, dc = codes(ll, 286), codes(dl, 30)
-            local nl, nd = 286, 30
-            while nl > 257 and ll[nl] == 0 do nl = nl - 1 end
-            while nd > 1 and dl[nd] == 0 do nd = nd - 1 end
-            local all, pack, cf = {}, {}, table.create(19, 0)
-            for i = 1, nl do all[i] = ll[i] end
-            for i = 1, nd do all[nl + i] = dl[i] end
-            local i = 1
-            while i <= #all do
-                local v, run = all[i], 1
-                while all[i + run] == v do run = run + 1 end
-                i = i + run
-                if v == 0 then
-                    while run >= 11 do local r = math.min(138, run); pack[#pack + 1] = { 18, r - 11, 7 }; run = run - r end
-                    if run >= 3 then pack[#pack + 1] = { 17, run - 3, 3 }; run = 0 end
-                else
-                    pack[#pack + 1] = { v, 0, 0 }
-                    run = run - 1
-                    while run >= 3 do local r = math.min(6, run); pack[#pack + 1] = { 16, r - 3, 2 }; run = run - r end
-                end
-                for _ = 1, run do pack[#pack + 1] = { v, 0, 0 } end
-            end
-            for _, p in ipairs(pack) do cf[p[1] + 1] = cf[p[1] + 1] + 1 end
-            local cl = lengths(cf, 19, 7)
-            local cc, nc = codes(cl, 19), 19
-            while nc > 4 and cl[ORDER[nc]] == 0 do nc = nc - 1 end
-            bits(at >= n and 1 or 0, 1)
-            bits(2, 2)
-            bits(nl - 257, 5)
-            bits(nd - 1, 5)
-            bits(nc - 4, 4)
-            for k = 1, nc do bits(cl[ORDER[k]], 3) end
-            for _, p in ipairs(pack) do
-                bits(cc[p[1] + 1], cl[p[1] + 1])
-                if p[3] > 0 then bits(p[2], p[3]) end
-            end
-            -- 3) เขียนข้อมูล
-            for t = 0, count - 1 do
-                local x = readu32(tokens, t * 4)
-                if x < 256 then
-                    acc = acc + lc[x + 1] * POW[nb + 1]
-                    nb = nb + ll[x + 1]
-                else
-                    x = x - 2147483648
-                    local len, dist = x // 32768, x % 32768 + 1
-                    local s = lenSym[len]
-                    acc = acc + lc[s + 1] * POW[nb + 1]
-                    nb = nb + ll[s + 1]
-                    if lenBits[len] > 0 then acc = acc + (len - lenBase[len]) * POW[nb + 1]; nb = nb + lenBits[len] end
-                    while nb >= 16 do writeu16(out, pos, acc % 65536); acc, pos, nb = acc // 65536, pos + 2, nb - 16 end
-                    s = distSym[dist]
-                    acc = acc + dc[s + 1] * POW[nb + 1]
-                    nb = nb + dl[s + 1]
-                    if distBits[s] > 0 then acc = acc + (dist - distBase[s]) * POW[nb + 1]; nb = nb + distBits[s] end
-                end
-                while nb >= 16 do writeu16(out, pos, acc % 65536); acc, pos, nb = acc // 65536, pos + 2, nb - 16 end
-                if t % 1024 == 1023 then rest() end
-            end
-            bits(lc[257], ll[257])
-            rest()
-        until at >= n
-        if nb > 0 then writeu16(out, pos, acc % 65536); pos = pos + (nb > 8 and 2 or 1) end
-        return buffer.readstring(out, 0, pos)
-    end
-    function ZIP.free() head, older = nil, nil end
-    -- กล่อง zip หนึ่งใบ
-    function ZIP.new(folder)
-        local t = os.date("*t")
-        local when = string.pack("<I2I2", t.hour * 2048 + t.min * 32 + t.sec // 2, math.max(0, t.year - 1980) * 512 + t.month * 32 + t.day)
-        local box = { parts = {}, list = {}, size = 0, files = 0 }
-        function box.add(name, data, rest)
-            local full, crc = folder .. "/" .. name, ZIP.crc(data, rest)
-            local body, method = #data > 0 and ZIP.deflate(data, rest) or "", 8
-            if #body >= #data then body, method = data, 0 end
-            local info = string.pack("<I2I2I2", 20, 2048, method) .. when .. string.pack("<I4I4I4I2I2", crc, #body, #data, #full, 0)
-            box.list[#box.list + 1] = "PK\1\2" .. string.pack("<I2", 20) .. info .. string.pack("<I2I2I2I4I4", 0, 0, 0, 0, box.size) .. full
-            local header = "PK\3\4" .. info .. full
-            box.parts[#box.parts + 1] = header
-            box.parts[#box.parts + 1] = body
-            box.size = box.size + #header + #body
-            box.files = box.files + 1
-        end
-        function box.finish()
-            local dir = table.concat(box.list)
-            return table.concat(box.parts) .. dir .. "PK\5\6" .. string.pack("<I2I2I2I2I4I4I2", 0, 0, box.files, box.files, #dir, box.size, 0)
-        end
-        return box
-    end
-end
-
 ---------------------------------------------------------------- หน้าต่าง
 local TweenService = game:GetService("TweenService")
 local UserInput = game:GetService("UserInputService")
@@ -826,9 +580,8 @@ local STEPS = {
     { id = "prep", name = "เตรียมตัว + โหลดแมพ", full = 0.1, sb = 0.1, remote = 0.9 },
     { id = "world", name = "ของในเกม เมนู แมพ พิกัด", full = 0.18 },
     { id = "data", name = "ข้อมูล + ค่าที่ซ่อน", full = 0.14, sb = 0.2 },
-    { id = "code", name = "ถอดโค้ดสคริปต์", full = 0.42, sb = 0.56 },
-    { id = "diff", name = "สรุป + เทียบกับครั้งก่อน", full = 0.09, sb = 0.08, remote = 0.1 },
-    { id = "zip", name = "บีบเป็นไฟล์ .zip", full = 0.07, sb = 0.06 },
+    { id = "code", name = "ถอดโค้ดสคริปต์", full = 0.48, sb = 0.62 },
+    { id = "diff", name = "สรุป + เทียบกับครั้งก่อน", full = 0.1, sb = 0.08, remote = 0.1 },
 } -- ตัวเลข = ส่วนแบ่งบนแถบความคืบหน้าของแต่ละแบบ (ไม่มี = แบบนั้นไม่ทำขั้นนี้)
 UI.runHeight = 295
 
@@ -868,7 +621,7 @@ end
 function UI.prepare(mode)
     local at, y = 0, 84
     for i, s in ipairs(STEPS) do
-        local share = (s.id ~= "zip" or CONFIG.zip) and s[mode] or nil
+        local share = s[mode]
         s.used, s.from, s.to = share ~= nil, at, at + (share or 0)
         at = s.to
         local row = UI.gui and UI.rows[i]
@@ -969,7 +722,7 @@ function UI.build(start)
     tag.BackgroundTransparency, tag.BackgroundColor3 = 0, COLOR.card
     round(tag, 6)
     UI.tag = tag
-    UI.subtitle = label(head, "พร้อมดัมป์", 12, NORMAL, COLOR.sub, UDim2.fromOffset(58, 30), UDim2.new(1, -58 - 84, 0, 18))
+    UI.subtitle = label(head, "พร้อมดัมป์ • โดย " .. CONFIG.owner, 12, NORMAL, COLOR.sub, UDim2.fromOffset(58, 30), UDim2.new(1, -58 - 84, 0, 18))
     local function iconButton(x, bars, fn)
         local b = make("TextButton", { AutoButtonColor = false, Text = "", BackgroundColor3 = COLOR.hover, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, x, 0, 14), Size = UDim2.fromOffset(30, 30) }, head)
         round(b, 8)
@@ -1153,10 +906,10 @@ function UI.build(start)
         UI.doneError = label(p, "", 12, NORMAL, COLOR.red, UDim2.fromOffset(2, 50), UDim2.new(1, -4, 0, 58))
         UI.doneError.TextWrapped, UI.doneError.TextYAlignment = true, Enum.TextYAlignment.Top
         UI.doneHint = label(p, "", 12, NORMAL, COLOR.sub, UDim2.fromOffset(2, 116), UDim2.new(1, -100, 0, 18))
-        local index = make("TextButton", { AutoButtonColor = false, BackgroundTransparency = 1, Text = "คัดลอกสรุป", TextSize = 12, Font = MEDIUM, TextColor3 = COLOR.blue, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -92, 0, 114), Size = UDim2.fromOffset(90, 22) }, p)
+        local index = make("TextButton", { AutoButtonColor = false, BackgroundTransparency = 1, Text = "คัดลอกฟังก์ชัน", TextSize = 12, Font = MEDIUM, TextColor3 = COLOR.blue, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -92, 0, 114), Size = UDim2.fromOffset(90, 22) }, p)
         on(index.Activated, function()
             UI.touched = true
-            index.Text = type(setclipboard) == "function" and pcall(setclipboard, JOB.brief or JOB.index or "") and "คัดลอกแล้ว" or "ตัวรันไม่รองรับ"
+            index.Text = type(setclipboard) == "function" and pcall(setclipboard, JOB.able or JOB.brief or JOB.index or "") and "คัดลอกแล้ว" or "ตัวรันไม่รองรับ"
         end)
         local box = make("Frame", { BackgroundColor3 = COLOR.card, Position = UDim2.fromOffset(0, 138), Size = UDim2.new(1, 0, 0, 36) }, p)
         round(box, 10); stroke(box, COLOR.line)
@@ -1186,7 +939,7 @@ function UI.finish(info) -- หน้าเสร็จ + นับถอยห�
     end
     UI.doneError.Text = info.bad or ""
     UI.folder, UI.sendPath = info.folder or info.path, info.path
-    UI.doneHint.Text = info.zip and "ส่งไฟล์นี้ไฟล์เดียวพอ (อยู่ใน GameDump)" or "ส่งโฟลเดอร์นี้พอ (อยู่ใน GameDump)"
+    UI.doneHint.Text = "ส่งโฟลเดอร์นี้พอ (อยู่ใน GameDump)"
     UI.donePath.Text, UI.copyText.Text = string.gsub(info.path, "^GameDump/", ""), "คัดลอก"
     UI.sub(info.title)
     UI.bar(1)
@@ -1556,14 +1309,21 @@ function EX.positions(list, step)
         if #g.at < 40 then g.at[#g.at + 1] = { p = p, far = me and (p - me).Magnitude or 0, extra = extra, inst = holder } end
     end
     local bodies, seen, placed, hits = {}, {}, {}, {}
+    local facts = { press = {}, mobs = {}, places = {} } -- ไว้ทำ 00_functions
+    local function note(kind, inst, row)
+        local ok, p = pcall(placeOf, inst)
+        if ok and p then row.p, row.far = p, me and (p - me).Magnitude or 0; table.insert(facts[kind], row) end
+    end
     for _, pl in ipairs(Players:GetPlayers()) do if pl.Character then bodies[pl.Character] = true end end
     for i, inst in ipairs(list) do
         pcall(function()
             local class = inst.ClassName
             if class == "ProximityPrompt" then
                 local text = inst.ObjectText ~= "" and (inst.ActionText .. " / " .. inst.ObjectText) or inst.ActionText
+                note("press", inst.Parent, { path = path(inst), text = text })
                 add("press", path(inst), inst.Parent, ("%q ระยะ %s%s%s"):format(text, tostring(inst.MaxActivationDistance), inst.HoldDuration > 0 and (" กดค้าง " .. tostring(inst.HoldDuration) .. " วิ") or "", inst.Enabled and "" or " (ปิดอยู่)"))
             elseif class == "ClickDetector" then
+                note("press", inst.Parent, { path = path(inst), text = "คลิก" })
                 add("press", path(inst), inst.Parent, "คลิก ระยะ " .. tostring(inst.MaxActivationDistance))
             elseif class == "TouchTransmitter" then
                 local part = inst.Parent
@@ -1575,6 +1335,7 @@ function EX.positions(list, step)
                     seen[model] = true
                     local hp = class == "Humanoid" and inst.MaxHealth > 0 and ("เลือด %s/%s"):format(tostring(math.floor(inst.Health)), tostring(math.floor(inst.MaxHealth))) or nil
                     add("mob", model.Name .. "  อยู่ใน " .. (model.Parent and path(model.Parent) or "?"), model, (hp or "") .. attrs(model))
+                    note("mobs", model, { name = model.Name, parent = model.Parent and path(model.Parent) or "?", hp = class == "Humanoid" and math.floor(inst.MaxHealth) or 0, attrs = model:GetAttributes(), talk = model:FindFirstChildWhichIsA("ProximityPrompt", true) ~= nil })
                 end
             elseif class == "BillboardGui" or class == "SurfaceGui" then
                 local texts = {}
@@ -1603,7 +1364,7 @@ function EX.positions(list, step)
                         for w in pairs(placed[up] or {}) do if hit[w] then inside = true end end
                         up = up.Parent
                     end
-                    if not inside then add("place", path(inst), inst, nil) end
+                    if not inside then note("places", inst, { path = path(inst) }); add("place", path(inst), inst, nil) end
                 end
             end
         end)
@@ -1630,7 +1391,7 @@ function EX.positions(list, step)
         end
         lines[#lines + 1] = ""
     end
-    return table.concat(lines, "\n"), COUNT
+    return table.concat(lines, "\n"), COUNT, facts
 end
 
 ---------------------------------------------------------------- 15-16: ค่าที่ซ่อนอยู่ในโค้ด + ข้อมูลของเรา
@@ -2315,6 +2076,475 @@ function EX.summary(info)
     return table.concat(lines, "\n")
 end
 
+---------------------------------------------------------------- 00_functions: เกมนี้ทำฟังก์ชันอะไรได้บ้าง (ใช้คำสั่งไหน ส่งค่าอะไร ไปตรงไหน ขาดอะไร)
+local ABLE = {}
+local SEND = set("FireServer InvokeServer Request Fire Invoke Send Call SendToServer CallServer FireAsync InvokeAsync RequestServer")
+local GETTER = set("remote event request function net network network signal bridge channel invoke child get")
+-- ชื่อที่โค้ดเกมใช้เรียก Remote: ชื่อเต็ม + ชื่อที่ตัดท้าย (Forge_RF -> Forge)
+function ABLE.wires(remotes)
+    local wire = {}
+    local function add(name, p)
+        if #name < 2 then return end
+        wire[name] = wire[name] or {}
+        if not table.find(wire[name], p) then table.insert(wire[name], p) end
+    end
+    for _, r in ipairs(remotes) do
+        local name = string.match(r.path, "[^.]*$")
+        add(name, r.path)
+        for _, tail in ipairs({ "_RF$", "_RE$", "_URE$", "RemoteEvent$", "RemoteFunction$", "Remote$", "Event$" }) do
+            local short, n = string.gsub(name, tail, "")
+            if n > 0 and #short >= 3 then add(short, r.path) end
+        end
+    end
+    return wire
+end
+local function tidy(s) -- ค่าที่ส่ง ให้เหลือบรรทัดเดียว
+    s = string.gsub(s, "%-%-[^\n]*", "")
+    s = string.gsub(string.gsub(s, "%s+", " "), "^%( ?(.-) ?%)$", "%1")
+    s = string.gsub(s, ",? ?function ?%(.*$", "") -- ฟังก์ชันรับผลที่ต่อท้าย ไม่ใช่ค่าที่ส่ง
+    local short, was = cut(s, 180)
+    return short .. (was and " …" or "")
+end
+local function splitArgs(s) -- "a, { b, c }" -> { "a", "{ b, c }" }
+    local out, deep, from, quote = {}, 0, 1, nil
+    local i = 1
+    while i <= #s do
+        local c = string.sub(s, i, i)
+        if quote then
+            if c == "\\" then i = i + 1 elseif c == quote then quote = nil end
+        elseif c == '"' or c == "'" or c == "`" then quote = c
+        elseif c == "(" or c == "{" or c == "[" then deep = deep + 1
+        elseif c == ")" or c == "}" or c == "]" then deep = deep - 1
+        elseif c == "," and deep == 0 then out[#out + 1] = string.match(string.sub(s, from, i - 1), "^%s*(.-)%s*$"); from = i + 1 end
+        i = i + 1
+    end
+    out[#out + 1] = string.match(string.sub(s, from), "^%s*(.-)%s*$")
+    return out
+end
+local function fill(template, params, args) -- แทนชื่อพารามิเตอร์ด้วยค่าที่คนเรียกใส่มา
+    if template == "..." then return args end
+    local given, at = splitArgs(args), {}
+    for i, p in ipairs(params) do at[p] = given[i] or "nil" end
+    return (cut(string.gsub(template, "[%a_][%w_]*", at), 180))
+end
+local function argsAt(code, at) -- at = ตำแหน่งวงเล็บเปิด
+    local piece = string.sub(code, at, at + 1600)
+    return tidy(string.match(piece, "^%b()") or (string.match(piece, "^[^\n]*") .. " …"))
+end
+-- เก็บตัวอย่างการส่งจากโค้ดหนึ่งไฟล์ • calls[ทางไปRemote] = { list, seen }
+-- late = การเรียก Module.Func({…}) ที่อาจเป็นตัวส่งต่อของไฟล์อื่น (Merchant.Send -> Merchant_RF) ค่อยจับคู่ตอนจบ
+function ABLE.learn(script, code, wire, calls, late)
+    local forward = {}
+    local function keep(paths, method, args, pos)
+        for _, p in ipairs(paths) do
+            local box = calls[p]
+            if not box then box = { list = {}, seen = {} }; calls[p] = box end
+            local key = method .. args
+            if not box.seen[key] and #box.list < 60 then
+                box.seen[key] = true
+                table.insert(box.list, { method = method, args = args, script = script, pos = pos, known = string.find(args, '"', 1, true) ~= nil or string.find(args, "%f[%w]true%f[%W]") ~= nil or string.find(args, "%f[%w_]%d") ~= nil or args == "" })
+            end
+        end
+    end
+    -- ตัวแปรไหนคือ Remote ไหน: local u2 = NetRay:RegisterRequestEvent("Forge", …) / local Roll = Remotes.Roll / X:WaitForChild("Roll")
+    local bound = {}
+    local function bind(var, pos, paths) bound[var] = bound[var] or {}; table.insert(bound[var], { pos, paths }) end
+    local function lineHead(pos) -- ข้อความตั้งแต่ต้นบรรทัดถึง pos
+        local s = string.sub(code, math.max(1, pos - 300), pos - 1)
+        return string.match(s, "[^\n]*$")
+    end
+    local function setter(head) return string.match(head, "^%s*local%s+([%w_]+)%s*=%s*(.*)$") end
+    for pos, word, after in string.gmatch(code, '()"([%w_/]+)"()') do
+        local paths = wire[word]
+        if paths then
+            local head = lineHead(pos)
+            local fn, dot = string.match(head, "[:.]?([%a_][%w_]*)%($")
+            if fn and SEND[fn] then -- Net:Fire("Roll", …) ชื่อคำสั่งเป็นค่าแรก
+                local rest = string.match(string.sub(code, after, after + 1600), "^%s*,?%s*(.*)$")
+                local inner = string.match("(" .. (rest or ""), "^%b()")
+                keep(paths, fn, tidy(inner or "…"), pos)
+            elseif fn then
+                local var, value = setter(head)
+                if not var then var, value = string.match(head, "^%s*([%w_]+)%s*=%s*(.*)$") end
+                if var then
+                    local fine = false
+                    for w in pairs(EX.words(value)) do if GETTER[w] then fine = true; break end end
+                    if fine then bind(var, pos, paths) end
+                end
+            end
+        end
+        breathe()
+    end
+    for pos, var, value in string.gmatch(code, "()local ([%w_]+) = ([%w_%.]+%.[%w_]+)") do
+        local paths = wire[string.match(value, "[%w_]+$")]
+        if paths then bind(var, pos, paths) end
+        breathe()
+    end
+    local function owner(var, pos) -- ตัวแปรชื่อซ้ำกันได้: เอาตัวที่ตั้งค่าใกล้สุดก่อนหน้า
+        local best
+        for _, b in ipairs(bound[var] or {}) do if b[1] < pos then best = b[2] end end
+        return best or bound[var] and #bound[var] == 1 and bound[var][1][2] or nil -- บางไฟล์ตั้งค่าทีหลังฟังก์ชันที่ใช้
+    end
+    local function inside(pos, args) -- ค่าที่ส่งมาจากพารามิเตอร์ของฟังก์ชันที่ครอบอยู่ไหม: คืนชื่อฟังก์ชัน + พารามิเตอร์
+        local before = string.sub(code, math.max(1, pos - 1500), pos - 1)
+        local found, names
+        if args == "" then return end
+        for fn, params in string.gmatch(before, "function ([%w_%.:]+)(%b())") do -- เอาตัวใกล้สุดที่ใช้ค่านี้จริง (อาจมีฟังก์ชันย่อยคั่นอยู่)
+            local list, used = {}, false
+            for _, one in ipairs(splitArgs(string.sub(params, 2, -2))) do
+                local name = string.match(one, "^[%w_]+") or string.match(one, "^%.%.%.")
+                if name then
+                    list[#list + 1] = name
+                    if name == "..." and args == "..." or name ~= "..." and string.find(args, "%f[%w_]" .. name .. "%f[^%w_]") then used = true end
+                end
+            end
+            if used then found, names = fn, list end
+        end
+        return found, names
+    end
+    local function callers(fn, use) -- ใครเรียกฟังก์ชันนี้ในไฟล์เดียวกัน พร้อมค่าที่รู้
+        for pos, at in string.gmatch(code, "()%f[%w_]" .. string.gsub(fn, "%.", "%%.") .. "()%(") do
+            if not string.find(lineHead(pos), "function%s*$") then
+                local args = argsAt(code, at)
+                if string.find(args, '["{]') then use(args, pos) end
+            end
+            breathe()
+        end
+    end
+    local function passes(paths, method, args, pos) -- function ask(p5) return u2:Request(p5) end = ตัวส่งต่อ
+        if string.find(args, '[Aa]ction = "') then return end -- รู้อยู่แล้วว่าสั่งอะไร
+        local fn, params = inside(pos, args)
+        if fn then forward[fn] = { paths, method, args, params } end
+    end
+    for pos, method, at in string.gmatch(code, "():(%a+)()%(") do
+        if SEND[method] then
+            local head = lineHead(pos)
+            local name = string.match(head, "([%w_%.]+)$")
+            local paths
+            if name then
+                local last = string.match(name, "[%w_]+$")
+                paths = string.find(name, ".", 1, true) and wire[last] or owner(name, pos)
+            else
+                local word = string.match(head, '"([%w_/]+)"[^"]*%)$') or string.match(head, '%["([%w_/]+)"%]$')
+                paths = word and wire[word]
+            end
+            if paths then
+                local args = argsAt(code, at)
+                keep(paths, method, args, pos)
+                passes(paths, method, args, pos)
+            end
+        end
+        breathe()
+    end
+    for at, var, method in string.gmatch(code, "pcall()%(([%w_%.]+)%.(%a+Server)") do -- pcall(Roll.InvokeServer, Roll, "x10")
+        local paths = SEND[method] and (string.find(var, ".", 1, true) and wire[string.match(var, "[%w_]+$")] or owner(var, at))
+        if paths then
+            local args = argsAt(code, at)
+            args = string.match(args, "^[^,]*,[^,]*,%s*(.*)$") or ""
+            keep(paths, method, args, at)
+            passes(paths, method, args, at)
+        end
+        breathe()
+    end
+    local module = string.match(script, "[^.]*$")
+    for fn, to in pairs(forward) do
+        callers(fn, function(args, pos) keep(to[1], to[2], fill(to[3], to[4], args), pos) end)
+        local short = string.match(fn, "[.:]([%w_]+)$")
+        if short then late.to[module .. "." .. short] = to end
+    end
+    if late.n < 20000 then
+        local function later(key, args, pos)
+            local box = late.from[key]
+            if not box then box = {}; late.from[key] = box end
+            if #box < 40 then late.n = late.n + 1; box[#box + 1] = { script, args, pos } end
+        end
+        for pos, key, at in string.gmatch(code, "()%f[%w_](%u[%w_]*%.%a[%w_]*)()%(%s*[{\"]") do
+            later(key, argsAt(code, at), pos)
+            breathe()
+        end
+        for pos, key, name, one in string.gmatch(code, "()%f[%w_]((%u[%w_]*)%.%a[%w_]*)%(([%a_][%w_]*)%)") do -- ส่งต่อสองชั้น: ask(p) -> Forge.Send(p)
+            local verb = string.match(key, "[%w_]+$")
+            if SEND[verb] or verb == "Ask" or verb == "Do" then
+                local fn, params = inside(pos, one)
+                if fn then callers(fn, function(args, at) later(key, fill(one, params, args), at) end) end
+            end
+            breathe()
+        end
+    end
+end
+function ABLE.link(late, calls)
+    for key, to in pairs(late.to) do
+        for _, c in ipairs(late.from[key] or {}) do
+            local args = fill(to[3], to[4], c[2])
+            for _, p in ipairs(to[1]) do
+                local box = calls[p]
+                if box and #box.list < 60 and not box.seen[to[2] .. args] then
+                    box.seen[to[2] .. args] = true
+                    table.insert(box.list, { method = to[2], args = args, script = c[1], pos = c[3], known = true })
+                end
+            end
+            breathe()
+        end
+    end
+end
+
+-- ชื่อ, คำในชื่อคำสั่ง, คำในข้อมูล, คำของจุดในแมพ, วิธีทำ • ลำดับสำคัญ: คำสั่งหนึ่งตัวลงได้หลายช่อง
+local JOBS = {
+    { "รับ-ส่งเควสเอง", "quest mission objective", "quest mission", "questboard quest mission", "รับเควส -> ทำตามเป้า -> ส่ง วนไปเรื่อยๆ" },
+    { "สุ่ม / กาชาอัตโนมัติ", "summon roll reroll spin gacha hatch egg crate banner", "summon banner gacha spin egg crate rarity race", "summon banner egg hatch crate gacha", "สุ่มไปเรื่อยๆ หยุดเมื่อได้ระดับที่ตั้งไว้ หรือเงิน/ตั๋วหมด" },
+    { "ใส่โค้ดให้เอง", "code redeem promo promocode", "code promocode", "", "ใส่โค้ดที่มีให้ครบ ครั้งเดียวต่อโค้ด" },
+    { "รับของฟรี / รายวัน / จดหมาย", "claim daily mail collect offline afk achievement reward", "daily reward achievement mail battlepass", "reward daily mail", "เช็กเป็นระยะ มีของให้รับก็กดรับ" },
+    { "ซื้อของในร้าน", "buy purchase shop store merchant", "shop store merchant price", "shop store merchant", "เลือกของที่อยากได้ ของเข้าร้านและเงินพอก็ซื้อ (ไม่แตะของที่ใช้ Robux)" },
+    { "ขายของ", "sell", "sell", "sell", "กระเป๋าใกล้เต็มก็ขาย เว้นของที่ล็อกหรือระดับสูง" },
+    { "ตีบวก / คราฟต์ / อัปเกรด", "upgrade forge craft enchant enhance refine smelt fuse merge evolve reforge", "upgrade forge recipe craft enchant evolve", "forge craft upgrade enchant blacksmith", "ของและเงินพอก็อัปให้จนสุดหรือถึงระดับที่ตั้ง" },
+    { "ใส่ของดีสุดให้เอง", "equip loadout wear", "weapon armor gear accessory", "", "เทียบค่าของในกระเป๋า แล้วใส่ชิ้นที่แรงสุด" },
+    { "ใช้สกิลเอง", "skill cast ability ultimate", "skill ability", "", "คูลดาวน์หมดก็กดใช้ตามลำดับที่ตั้ง" },
+    { "อัปสเตตัส / สกิลทรี", "stat allocate unlock tree mastery talent", "stat tree mastery talent", "", "มีแต้มก็ลงให้ตามที่เลือก" },
+    { "เกิดใหม่ (Rebirth)", "rebirth prestige ascend", "rebirth prestige", "rebirth prestige", "ครบเงื่อนไขก็กดเกิดใหม่ แล้วฟาร์มต่อ" },
+    { "ลงดันเจี้ยน / ด่าน / หอคอย", "dungeon stage tower raid story floor endless rush sanctuary", "dungeon stage tower raid story", "dungeon tower raid stage", "เข้า -> เคลียร์ -> รับของ -> เข้าใหม่" },
+    { "วาร์ป / เดินทางเอง", "teleport travel portal beacon world zone warp ferry", "zone world beacon portal region", "teleport portal beacon gate", "กดเลือกที่แล้วไปให้" },
+    { "เก็บของดรอป / เปิดหีบ", "chest loot drop pickup orb", "chest loot drop", "chest crate", "เจอของตกหรือหีบก็ไปเก็บ" },
+    { "แพท", "pet companion", "pet companion", "pet", "ใส่แพทตัวแรงสุด / อัปแพท" },
+    { "ตลาด / ประมูล / เทรด", "market auction trade exchange listing stall", "market auction trade", "trade market auction", "เฝ้าของราคาถูก หรือวางขายให้ (กดยืนยันเองปลอดภัยกว่า)" },
+    { "ปาร์ตี้ / กิลด์", "party guild clan", "guild party", "guild", "รับคำเชิญ / บริจาค / รับของกิลด์" },
+    { "คืนชีพ / เกิดใหม่เมื่อตาย", "revive respawn landing", "revive", "spawn", "ตายแล้วเกิดเอง กลับไปทำต่อ" },
+    { "พาหนะ / วิ่ง / หลบ", "mount sprint dodge dash ride", "mount vehicle", "", "ขึ้นพาหนะเวลาเดินทาง หลบตอนโดนโจมตี" },
+}
+JOBS[1][6] = "chest"
+JOBS[5][6] = "product pass gamepass robux gift" -- ซื้อด้วย Robux: ไม่เอา
+assert(JOBS[5][1] == "ซื้อของในร้าน")
+for _, j in ipairs(JOBS) do j.no = set(j[6] or ""); j.cmd, j.data, j.place = set(j[2]), set(j[3]), set(j[4]) end
+local HIT = set("attack hit damage swing combat punch slash melee click tap weapon shoot")
+local HITNO = set("drop take equip unlock buy sell pickup")
+local ECHO = set("fx toast sound notify notice") -- เซิร์ฟส่งมาให้เราดูเฉยๆ ไม่ใช่คำสั่ง
+local STAFF = set("admin tester debug dev cmdr") -- ของทีมงาน: ไม่เอามาทำฟังก์ชัน
+local function staff(name)
+    for w in pairs(EX.words(name)) do if STAFF[w] then return true end end
+    return string.match(name, "^Give%u") ~= nil or string.match(name, "^Dupe%u") ~= nil or string.match(name, "^Add%u%l+$") ~= nil or string.match(name, "^UnlockAll") ~= nil or name == "SetLevel"
+end
+local function plain(name) return (string.gsub(name, "%-%x%x%x%x%x%x%x%x%-[%x%-]+$", "")) end -- Slime-ab12cd34-… -> Slime
+local function matches(words, name) for w in pairs(EX.words(name)) do if words[w] then return true end end return false end
+local function shortPath(p) return (string.gsub(string.gsub(p, "^ReplicatedStorage%.", "RS."), "^Players%.[^.]+%.", "")) end
+
+-- มอนแต่ละชนิด: รวมตัวซ้ำ (Slime-ab12… / Slime 3) แยกบอสกับ NPC ออก
+function ABLE.mobs(list)
+    local kinds, order = {}, {}
+    for _, m in ipairs(list or {}) do
+        local a = m.attrs or {}
+        local kind = type(a.MobType) == "string" and a.MobType or type(a.EnemyType) == "string" and a.EnemyType or m.name
+        kind = string.gsub(string.gsub(kind, "%-%x%x%x%x%x%x%x%x%-[%x%-]+$", ""), "[%s_%-]*%d+$", "")
+        if kind == "" then kind = m.name end
+        local k = kinds[kind]
+        if not k then k = { name = kind, n = 0, hp = 0, at = m.p, parent = m.parent, far = m.far }; kinds[kind] = k; order[#order + 1] = k end
+        k.n = k.n + 1
+        k.hp = math.max(k.hp, m.hp or 0)
+        k.level = k.level or tonumber(a.Level) or tonumber(a.Lv) or tonumber(a.level)
+        if m.far < k.far then k.at, k.far = m.p, m.far end
+        local w = EX.words(m.parent .. "." .. kind)
+        k.enemy = k.enemy or a.MobType ~= nil or a.EnemyType ~= nil or k.level ~= nil or w.mob or w.enemy or w.enemies or w.monster or w.zombie or w.boss or false
+        k.talk = k.talk or m.talk or w.npc or w.shop or w.town or w.npcs or false
+        if w.boss or a.Boss == true or a.IsBoss == true then k.boss = true end
+        breathe()
+    end
+    local mobs, bosses, folk, hps = {}, {}, {}, {}
+    for _, k in ipairs(order) do
+        if k.enemy and not (k.talk and not k.level) then hps[#hps + 1] = k.hp end
+    end
+    table.sort(hps)
+    local middle = hps[math.ceil(#hps / 2)] or 0
+    for _, k in ipairs(order) do
+        if not k.enemy or (k.talk and not k.level) then folk[#folk + 1] = k
+        elseif k.boss or (#hps >= 3 and k.n <= 2 and middle > 0 and k.hp >= middle * 6) then bosses[#bosses + 1] = k
+        else mobs[#mobs + 1] = k end
+    end
+    local function byLevel(a, b) if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end if a.hp ~= b.hp then return a.hp < b.hp end return a.name < b.name end
+    table.sort(mobs, byLevel); table.sort(bosses, byLevel); table.sort(folk, function(a, b) return a.name < b.name end)
+    return mobs, bosses, folk
+end
+
+-- f: head, remotes{path}, data{path,where,size}, code{path,where}, calls, sent{path -> {method,text,reply,n}}, press{text,path,p}, places{path,p}, mobs{…}, mine
+function ABLE.text(f)
+    local lines, ready, almost, exists, missing = {}, {}, {}, {}, {}
+    local whereOf = {}
+    for _, c in ipairs(f.code) do whereOf[c.path] = whereOf[c.path] or c.where end
+    local usable, banned = {}, {}
+    for _, r in ipairs(f.remotes) do
+        local name = string.match(r.path, "[^.]*$")
+        if staff(name) or staff(string.match(r.path, "([^.]*)%.[^.]*$") or "") then banned[#banned + 1] = name else usable[#usable + 1] = { path = r.path, name = name, words = EX.words(string.gsub(name, "Event$", "")) } end
+        breathe()
+    end
+    table.sort(usable, function(a, b) return a.path < b.path end)
+    -- ตัวอย่างที่ตรงกับงานนี้: ค่าที่ส่งจริง > ค่าที่เห็นครบในโค้ด > รู้แค่ชื่อคำสั่ง
+    local function samples(words, no)
+        local out, sure, seen = {}, false, {}
+        local function add(rank, r, text, note) local key = r.path .. text; if not seen[key] then seen[key] = true; out[#out + 1] = { rank, shortPath(r.path) .. text, note } end end
+        for _, r in ipairs(usable) do
+            local own, off = false, false
+            for w in pairs(r.words) do if no and no[w] or ECHO[w] and not f.calls[r.path] then off = true end end
+            for w in pairs(r.words) do if words[w] then own = true; break end end
+            local got = not off and f.sent[r.path] or nil
+            if got and (own or matches(words, got.text)) then add(1, r, ":" .. got.method .. "(" .. got.text .. ")", "จับได้จริงตอนเล่น" .. (got.reply and (" • เซิร์ฟตอบ " .. got.reply) or "")); sure = true end
+            local any = false
+            for _, c in ipairs(not off and f.calls[r.path] and f.calls[r.path].list or {}) do
+                local action = string.match(c.args, '[Aa]ction = "([%w_ ]+)"') or string.match(c.args, '^"([%w_ ]+)"') or ""
+                local hit = matches(words, action)
+                if own or hit then
+                    any = true
+                    if c.known then sure = true end
+                    add((c.known and 2 or 5) + (hit and 0 or 1), r, ":" .. c.method .. "(" .. c.args .. ")", "โค้ด " .. shortPath(c.script) .. (whereOf[c.script] and (" (" .. whereOf[c.script] .. ")") or ""))
+                end
+            end
+            if own and not off and not any and not got then add(8, r, "", "ยังไม่รู้ว่าต้องส่งค่าอะไร") end
+            breathe()
+        end
+        table.sort(out, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
+        return out, sure
+    end
+    local function dataOf(words)
+        local list = {}
+        for _, d in ipairs(f.data) do
+            if string.find(d.path, "Cmdr", 1, true) or string.find(d.path, ".FX.", 1, true) then -- เครื่องมือทีมงาน / เอฟเฟกต์
+            elseif matches(words, string.match(d.path, "[^.]*$")) or (string.find(d.path, ".Data.", 1, true) and matches(words, string.match(d.path, "([^.]*)%.[^.]*$") or "")) then list[#list + 1] = d end
+            breathe()
+        end
+        table.sort(list, function(a, b)
+            local x, y = string.find(a.path, ".Data.", 1, true) ~= nil, string.find(b.path, ".Data.", 1, true) ~= nil
+            if x ~= y then return x end
+            if a.size ~= b.size then return a.size > b.size end
+            return a.path < b.path
+        end)
+        return list
+    end
+    local function spots(words)
+        local list, press = {}, 0
+        if next(words) == nil then return list, press end
+        for _, p in ipairs(f.press) do if matches(words, p.text .. " " .. (string.match(p.path, "([^.]*%.[^.]*%.[^.]*)$") or p.path)) then press = press + 1; list[#list + 1] = spot(p.p) .. " กด \"" .. p.text .. "\" ที่ " .. (string.match(p.path, "([^.]*%.[^.]*)%.[^.]*$") or p.path) end; breathe() end
+        for _, p in ipairs(f.places) do if #list >= 40 then break end; local name = plain(string.match(p.path, "[^.]*$")); if matches(words, name) and not f.isMob[name] then list[#list + 1] = spot(p.p) .. " " .. name end; breathe() end
+        return list, press
+    end
+    local details = {}
+    local function put2(title, level, how, parts, lack)
+        local box = level == 1 and ready or level == 2 and almost or exists
+        box[#box + 1] = title
+        details[#details + 1] = { level, title, how, parts, lack }
+    end
+    local function block(parts, name, list, limit)
+        if #list == 0 then return end
+        parts[#parts + 1] = "   " .. name .. ":"
+        for i, l in ipairs(list) do
+            if i > limit then parts[#parts + 1] = "     +อีก " .. (#list - limit); break end
+            parts[#parts + 1] = "     " .. l
+        end
+    end
+    local function commands(list, limit)
+        local r = {}
+        for i, s in ipairs(list) do r[i] = s[2] .. "   <- " .. s[3] end
+        return r, limit
+    end
+    f.isMob = {}
+    for _, m in ipairs(f.mobs) do f.isMob[plain(m.name)] = true end
+    local PRESS = "ตอนดัมป์เสร็จ ช่วงจับ Remote ให้กดปุ่มนี้ในเกม 1 ครั้ง จะได้รู้ค่าที่ต้องส่ง"
+
+    -- ฟาร์มมอน / บอส
+    local mobs, bosses, folk = ABLE.mobs(f.mobs)
+    local hits, sure = samples(HIT, HITNO)
+    local function mobLine(k) return ("%s%s x%d  เลือด %s  %s  ใน %s"):format(k.name, k.level and (" Lv." .. k.level) or "", k.n, commas(k.hp), spot(k.at), shortPath(k.parent)) end
+    local function fight(title, list, how, none, data)
+        local parts, rows = {}, {}
+        for i, k in ipairs(list) do rows[i] = mobLine(k) end
+        block(parts, "เจอในแมพ", rows, 25)
+        block(parts, "คำสั่งตี", (commands(hits)), 5)
+        local info = dataOf(data)
+        local where = {}
+        for i, d in ipairs(info) do where[i] = shortPath(d.path) .. " (" .. d.where .. ")" end
+        block(parts, "ข้อมูล", where, 4)
+        local lack = {}
+        if #list == 0 then lack[#lack + 1] = none end
+        if not sure then lack[#lack + 1] = #hits > 0 and "ยังไม่รู้ค่าที่ต้องส่งตอนตี ใช้ปุ่มโจมตีของเกมแทนได้ หรือตีมอน 1 ตัวตอนจับ Remote" or "ไม่เจอคำสั่งตี ต้องตีผ่านอาวุธ/ปุ่มโจมตีของเกม" end
+        if #list > 0 then put2(title, sure and 1 or 2, how, parts, lack)
+        elseif #info > 0 then put2(title, 3, how, parts, lack)
+        else missing[#missing + 1] = title end
+    end
+    fight("ออโต้ฟาร์มมอน", mobs, "หามอนที่เลือกตัวใกล้สุด -> ไปหา -> ตีจนตาย -> ตัวต่อไป", "ตอนดัมป์ไม่มีมอนโหลดอยู่ ให้ไปยืนแถวมอนแล้วดัมป์ใหม่", set("mob enemy enemies monster"))
+    fight("ออโต้ตีบอส", bosses, "เช็กว่าบอสเกิดหรือยัง -> ไปหา -> ตีจนตาย -> รอเกิดใหม่", "ตอนดัมป์ไม่มีบอสเกิดอยู่ ให้ไปยืนใกล้บอสแล้วดัมป์ใหม่ จะได้พิกัด", set("boss raid"))
+
+    for _, j in ipairs(JOBS) do
+        local list, known = samples(j.cmd, j.no)
+        local at, press = spots(j.place)
+        local info = dataOf(j.data)
+        local parts, where, lack = {}, {}, {}
+        block(parts, "คำสั่ง", (commands(list)), 6)
+        block(parts, "ไปที่", at, 5)
+        for i, d in ipairs(info) do where[i] = shortPath(d.path) .. " (" .. d.where .. ")" end
+        block(parts, "ข้อมูล", where, 4)
+        if #list == 0 and press == 0 and #info == 0 then missing[#missing + 1] = j[1]
+        else
+            if #list == 0 then lack[#lack + 1] = "ไม่เจอคำสั่ง (อาจใช้ชื่ออื่น) " .. PRESS elseif not known then lack[#lack + 1] = PRESS end
+            put2(j[1], known and 1 or (#list > 0 or press > 0) and 2 or 3, j[5], parts, lack)
+        end
+        breathe()
+    end
+
+    -- ของที่ทำได้ทุกเกม ไม่ต้องรู้คำสั่ง
+    do
+        local parts = {}
+        local names = {}
+        for i, k in ipairs(folk) do names[i] = k.name .. "  " .. spot(k.at) end
+        block(parts, "NPC / คนในเมือง", names, 20)
+        put2("ESP มองทะลุ (มอน บอส ผู้เล่น ของ)", 1, "วาดกรอบ ชื่อ เลือด ระยะ", parts, {})
+        parts = {}
+        for _, m in ipairs(f.mine or {}) do parts[#parts + 1] = "   อยู่ที่: " .. m end
+        if #parts > 0 then put2("โชว์เงิน เลเวล กระเป๋า + นับของที่ได้", 1, "อ่านข้อมูลของเราเอง (16_mydata.txt)", parts, {}) end
+        put2("กันหลุดตอนไม่ได้เล่น / เข้าเซิร์ฟคนน้อย / เข้าใหม่เมื่อหลุด", 1, "ใช้ของ Roblox เอง ทำได้ทุกเกม", {}, {})
+    end
+
+    for _, l in ipairs(f.head) do lines[#lines + 1] = l end
+    local function out(l) lines[#lines + 1] = l or "" end
+    out(); out("==== สรุปสั้น")
+    out(("ทำได้เลย (%d): %s"):format(#ready, #ready > 0 and table.concat(ready, ", ") or "-"))
+    out(("ขาดนิดเดียว (%d): %s"):format(#almost, #almost > 0 and table.concat(almost, ", ") or "-"))
+    out(("มีในเกม แต่ยังไม่เจอวิธีสั่ง (%d): %s"):format(#exists, #exists > 0 and table.concat(exists, ", ") or "-"))
+    out(("ไม่เจอในเกมนี้ (%d): %s"):format(#missing, #missing > 0 and table.concat(missing, ", ") or "-"))
+    f.short = { lines[#lines - 3], lines[#lines - 2] }
+    out(); out("==== ก๊อปข้อความนี้ไปสั่งได้เลย (ลบอันที่ไม่เอาออก)")
+    out(("ทำสคริปต์เกม %s (PlaceId %s) จากไฟล์ดัมป์นี้ ให้มีฟังก์ชัน: %s • มีหน้าเมนูเปิด-ปิดทีละอัน ทำงานเบื้องหลัง ไม่ใช้เมาส์"):format(f.name, tostring(game.PlaceId), table.concat(ready, ", ")))
+    out(); out("==== รายละเอียดทีละฟังก์ชัน (RS = ReplicatedStorage • ค่าชื่อ u12 / v3 = ตัวแปรในโค้ด ต้องไปดูว่าคืออะไร)")
+    local TAG = { "ทำได้เลย", "ขาดนิดเดียว", "มีในเกม แต่ยังไม่เจอวิธีสั่ง" }
+    for i, d in ipairs(details) do d.n = i end
+    table.sort(details, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a.n < b.n end)
+    for i, d in ipairs(details) do
+        out(); out(("%d) %s  [%s]"):format(i, d[2], TAG[d[1]]))
+        out("   ทำยังไง: " .. d[3])
+        for _, l in ipairs(d[4]) do out(l) end
+        for _, l in ipairs(d[5]) do out("   ยังขาด: " .. l) end
+    end
+    f.copy = table.concat(lines, "\n") -- ปุ่มคัดลอก: ไม่รวมตารางยาวข้างล่าง
+    out(); out("==== คำสั่งทั้งหมดที่เห็นวิธีส่งแล้ว")
+    local shown = 0
+    for _, r in ipairs(usable) do
+        local box, got = f.calls[r.path], f.sent[r.path]
+        if box or got then
+            shown = shown + 1
+            out(shortPath(r.path))
+            if got then out("    ส่งจริง " .. got.n .. " ครั้ง :" .. got.method .. "(" .. got.text .. ")") end
+            for i, c in ipairs(box and box.list or {}) do
+                if i > 25 then out("    +อีก " .. (#box.list - 25)); break end
+                out("    :" .. c.method .. "(" .. c.args .. ")   <- " .. shortPath(c.script))
+            end
+        end
+        breathe()
+    end
+    if shown == 0 then out("ไม่เจอ (ตัวรันถอดโค้ดไม่ได้ หรือเกมส่งผ่านตัวช่วยที่อ่านไม่ออก) ให้กดปุ่มในเกมตอนจับ Remote") end
+    out(); out("==== ทำไม่ได้ (เซิร์ฟเวอร์เป็นคนคิด แก้จากเครื่องเราไม่ได้)")
+    out("เสกเงิน/ของ • เลือดไม่ลด • เพิ่มดาเมจ • ลบคูลดาวน์ที่เซิร์ฟคุม • บังคับให้สุ่มได้ของดี • เลเวลทันที")
+    if #banned > 0 then
+        table.sort(banned)
+        out("คำสั่งของทีมงาน ไม่เอามาทำฟังก์ชัน (คนทั่วไปใช้ไม่ได้ กดแล้วเสี่ยงโดนแบน): " .. table.concat(banned, ", ", 1, math.min(#banned, 40)))
+    end
+    out(); out("หมายเหตุ: จัดกลุ่มจากชื่อและโค้ดในเครื่องเรา ยังไม่ได้ลองส่งจริงสักคำสั่ง • \"ทำได้เลย\" = รู้คำสั่งและเห็นค่าที่ต้องส่งแล้ว")
+    return table.concat(lines, "\n"), #ready, #almost
+end
+
 ---------------------------------------------------------------- ดัมป์
 -- บริการของ Roblox เอง ไม่ใช่ของเกม (ข้ามเมื่อ skipRoblox)
 local ROBLOX_SERVICE = { CoreGui = true, CorePackages = true, RobloxReplicatedStorage = true, RobloxPluginGuiService = true, PluginGuiService = true, PluginDebugService = true }
@@ -2367,12 +2597,14 @@ local function sortBig(list, less)
 end
 
 local FILE_NOTES = { -- ไฟล์ไหนคืออะไร (ลงใน 00_summary)
+    { "00_functions.txt", "เกมนี้ทำฟังก์ชันอะไรได้บ้าง + คำสั่ง พิกัด และสิ่งที่ยังขาด" },
     { "00_index.txt", "ข้อมูลเกม รายชื่อ Remote / สคริปต์ ค่าบนตัวผู้เล่น ปุ่ม E" }, { "01_storage.txt", "ของใน ReplicatedStorage ฯลฯ ทั้งต้นไม้" }, { "02_gui.txt", "หน้าเมนู ปุ่ม ข้อความ" },
     { "03_map.txt", "แมพทั้งต้นไม้" }, { "04_data.txt", "ตัวเลขของเกมในโมดูล (เรท ราคา ด่าน รางวัล)" }, { "05_handlers.txt", "Remote ไหน สคริปต์ไหนรับ" }, { "06_tags.txt", "แท็ก" }, { "07_players.txt", "ผู้เล่นในเซิร์ฟ" },
     { "08_assets.txt", "ไอดีเสียง ท่าทาง รูป" }, { "11_remote_calls.txt", "โค้ดบรรทัดไหนส่ง Remote ไหน" }, { "12_remote_trace.txt", "คำสั่งจริงที่ส่ง-รับตอนกดเล่น" }, { "13_changes.txt", "เกมอัปเดตอะไรจากครั้งก่อน + โค้ดถูกแก้บรรทัดไหน" },
     { "14_positions.txt", "พิกัดของในแมพ" }, { "15_hidden.txt", "ค่าที่ซ่อนในตัวแปรของโค้ด" }, { "16_mydata.txt", "ข้อมูลของเรา เงิน กระเป๋า ทีม" }, { "17_actions.txt", "กดปุ่มไหน ส่งคำสั่งอะไร ค่าอะไรเปลี่ยน" },
 }
 
+local function ownerLine() return "เจ้าของสคริปต์ดัมป์: " .. CONFIG.owner .. " • ดัมป์โดย: " .. LocalPlayer.Name end
 local function dump(mode)
     local sb = mode == "sb"       -- เฉพาะ Summon / Battle
     local only = mode == "remote" -- จับ Remote อย่างเดียว
@@ -2389,7 +2621,8 @@ local function dump(mode)
     end
     JOB.onEnd[#JOB.onEnd + 1] = function() JOB.index = table.concat(index, "\n"); put("00_index.txt", JOB.index) end
     -- เก็บไว้ทำ 00_summary.txt ตอนจบ
-    local info = { remotes = {}, data = {}, code = {}, menus = {}, notes = {} }
+    local info = { remotes = {}, data = {}, code = {}, menus = {}, notes = {}, calls = {}, late = { to = {}, from = {}, n = 0 } }
+    local wire
     if not only then
         JOB.onEnd[#JOB.onEnd + 1] = function()
             local files = {}
@@ -2401,12 +2634,40 @@ local function dump(mode)
             files[#files + 1] = "scripts_1.txt ถึง scripts_N.txt = โค้ดสคริปต์" .. (info.cutNote and (" • " .. info.cutNote) or "")
             JOB.brief = EX.summary({ remotes = info.remotes, data = info.data, code = info.code, menus = info.menus, files = files, head = {
                 "สรุปเกม: " .. (JOB.placeName or "?") .. " (PlaceId " .. game.PlaceId .. " • เวอร์ชัน " .. tostring(game.PlaceVersion) .. ")" .. (sb and " • เฉพาะ Summon / Battle" or ""),
-                "ดัมป์เมื่อ " .. os.date("%Y-%m-%d %H:%M") .. " • GameDump " .. VERSION,
+                "ดัมป์เมื่อ " .. os.date("%Y-%m-%d %H:%M") .. " • GameDump " .. VERSION .. " • " .. ownerLine(),
                 "เทียบกับครั้งก่อน: " .. (JOB.changes and (JOB.changes .. " -> 13_changes.txt") or "ยังไม่มีให้เทียบ"),
                 "วิธีใช้: ดูหน้านี้ก่อน แล้วเปิดเฉพาะ ไฟล์:บรรทัด ที่เกี่ยว ไม่ต้องอ่านทุกไฟล์",
+                table.unpack(info.short or {}),
             } })
             put("00_summary.txt", JOB.brief)
         end
+        if CONFIG.functions then JOB.onEnd[#JOB.onEnd + 1] = function() EX.try("00_functions.txt", function() -- ทำก่อน 00_summary (ท้ายสุดได้ทำก่อน) หลังจับ Remote จบแล้ว
+            local sent = {}
+            for _, r in ipairs(REC.rows or {}) do
+                if r.dir == "ส่ง" and r.by ~= "สคริปต์ที่เรารัน" then
+                    local s = sent[r.path]
+                    if s then s.n = s.n + r.times
+                    else
+                        local text = string.gsub(string.gsub(r.text, "%f[%w]%a+(%b())", function(v) return string.sub(v, 2, -2) end), "^1=", "")
+                        text = string.gsub(text, " | %d+=", ", ")
+                        sent[r.path] = { n = r.times, method = r.method, text = cut(text, 220), reply = r.reply and (cut(r.reply, 160)) }
+                    end
+                end
+            end
+            local mine = {}
+            for i, m in ipairs(JOB.mine or {}) do mine[i] = m.label end
+            local facts = info.facts or { press = {}, mobs = {}, places = {} }
+            local f = { name = JOB.placeName or "?", remotes = info.remotes, data = info.data, code = info.code, calls = info.calls, sent = sent, press = facts.press, places = facts.places, mobs = facts.mobs, mine = mine, head = {
+                "เกมนี้ทำฟังก์ชันอะไรได้บ้าง: " .. (JOB.placeName or "?") .. " (PlaceId " .. game.PlaceId .. ")" .. (sb and " • เฉพาะ Summon / Battle" or ""),
+                ownerLine(),
+                "ดัมป์เมื่อ " .. os.date("%Y-%m-%d %H:%M") .. " • GameDump " .. VERSION,
+            } }
+            ABLE.link(info.late, info.calls)
+            local text, ready, almost = ABLE.text(f)
+            info.short, JOB.able = f.short, f.copy
+            info.notes["00_functions.txt"] = ("ทำได้เลย %d • ขาดนิดเดียว %d"):format(ready, almost)
+            put("00_functions.txt", text)
+        end) end end
     end
 
     ---------------------------------------------------------------- ข้อมูลเกม
@@ -2764,8 +3025,9 @@ local function dump(mode)
         end })
         if CONFIG.positions then EX.try("14_positions.txt", function()
             UI.step("world", 0.85, "พิกัดของในแมพ")
-            local text, count = EX.positions(mapItems, function(f) UI.step("world", 0.85 + 0.07 * f, "พิกัดของในแมพ") end)
+            local text, count, facts = EX.positions(mapItems, function(f) UI.step("world", 0.85 + 0.07 * f, "พิกัดของในแมพ") end)
             put("14_positions.txt", text)
+            info.facts = facts
             info.notes["14_positions.txt"] = ("ปุ่มกด %d • มอน/NPC %d • จุดเหยียบ %d • ป้าย %d • จุดสำคัญ %d"):format(count.press, count.mob, count.touch, count.sign, count.place)
             out("14_positions.txt = " .. info.notes["14_positions.txt"])
         end) end
@@ -3157,6 +3419,10 @@ local function dump(mode)
             if not sb then snapshot["script | " .. clean(item.path)] = mark or "<unavailable>" end
             breathe()
             if code then mapCalls(item, code) end
+            if code and CONFIG.functions then
+                wire = wire or ABLE.wires(info.remotes)
+                if not EX.library(item.path, code) then ABLE.learn(item.path, code, wire, info.calls, info.late) end
+            end
             if code and found and found.need[item.path] and not names[item.path] then names[item.path] = EX.names(code) end
             breathe()
             local shown = code or item.failed
@@ -3400,70 +3666,6 @@ local function dump(mode)
     UI.step("diff", 1, JOB.changes or "")
 end
 
----------------------------------------------------------------- บีบเป็น .zip (ทำเบื้องหลังระหว่างจับ Remote จะได้ไม่ต้องรอ)
-local function zipStart(budget)
-    local z = JOB.zip
-    if not z then return end
-    z.budget = budget
-    if z.started then return end
-    z.started, z.slice, z.done = true, os.clock(), 0
-    task.spawn(function()
-        local ok, err = pcall(function()
-            local box = ZIP.new(string.match(ROOT, "[^/]+$"))
-            local function rest()
-                if UI.closed then error(STOP, 0) end
-                if os.clock() - z.slice > z.budget then task.wait(); z.slice = os.clock() end
-            end
-            local i = 1
-            while true do
-                local item = z.queue[i]
-                if item then
-                    box.add(item[1], item[2], rest)
-                    z.done = z.done + #item[2]
-                    z.queue[i] = false -- บีบแล้วคืนความจำ
-                    i = i + 1
-                elseif z.last then
-                    break
-                else
-                    task.wait(0.1)
-                    z.slice = os.clock()
-                    if UI.closed then error(STOP, 0) end
-                end
-            end
-            rest()
-            z.data = box.finish()
-        end)
-        ZIP.free()
-        if not ok then z.error = tostring(err) end
-        z.finished = true
-    end)
-end
-local function zipFinish() -- คืนชื่อไฟล์ .zip (nil = ไม่ได้ ใช้โฟลเดอร์แทน)
-    local z = JOB.zip
-    if not z or #z.queue == 0 or UI.closed then return nil end
-    z.last = true
-    zipStart(CONFIG.frameBudget)
-    while not z.finished do
-        UI.step("zip", z.done / math.max(1, JOB.bytes), ("%s / %s"):format(sizeText(z.done), sizeText(JOB.bytes)))
-        task.wait(0.05)
-        if UI.closed then return nil end
-    end
-    if not z.data then log("บีบ .zip ไม่ได้: " .. tostring(z.error)); return nil end
-    local name = ROOT .. ".zip"
-    task.wait() -- ไฟล์หลาย MB เขียน/อ่านทีละเฟรม
-    local ok = pcall(writefile, name, z.data)
-    task.wait()
-    if ok and type(readfile) == "function" then -- อ่านกลับมาเทียบ: บางตัวรันไม่ให้เซฟ .zip หรือเขียนไฟล์ไบนารีแล้วเพี้ยน
-        local fine, back = pcall(readfile, name)
-        ok = fine and back == z.data
-        if not ok and type(delfile) == "function" then pcall(delfile, name) end
-        task.wait()
-    end
-    if not ok then log("ตัวรันนี้เซฟไฟล์ .zip ไม่ได้ ใช้โฟลเดอร์แทน"); return nil end
-    UI.step("zip", 1, sizeText(#z.data))
-    return name, #z.data
-end
-
 ---------------------------------------------------------------- จับ Remote หลังดัมป์
 local function record(mode, seconds)
     JOB.stage = "จับ Remote"
@@ -3472,7 +3674,6 @@ local function record(mode, seconds)
     if UI.gui and not UI.moved then tween(UI.win, 0.4, { Position = UDim2.new(0.5, 0, 0, 8) }) end
     REC.start(seconds, mode == "sb", JOB.pool)
     if CONFIG.actions then EX.try("17_actions.txt", ACT.start) end
-    zipStart(0.004) -- ใช้เวลาน้อยๆ ต่อเฟรม เพราะกำลังเล่นอยู่
     local savedAt = os.clock()
     local function text() return REC.text(("จับจริง %.0f วินาที"):format(math.min(seconds, os.clock() - REC.t0))) end
     while os.clock() < REC.untilT and not JOB.stop do
@@ -3513,7 +3714,6 @@ local function run()
     table.clear(JOB)
     JOB.running, JOB.placeName, JOB.files, JOB.bytes, JOB.stage = true, name, 0, 0, "เริ่ม"
     JOB.onEnd, JOB.modules, JOB.scripts, JOB.made, JOB.mine = {}, 0, 0, {}, {}
-    JOB.zip = CONFIG.zip and { queue = {} } or nil
     local t0 = os.clock()
     sliceAt = t0
     UI.prepare(mode)
@@ -3554,14 +3754,8 @@ local function run()
         local text = "GameDump " .. VERSION .. (bad and ("\nพังตอน " .. stage .. "\n" .. tostring(err)) or "") .. (broken and ("\nส่วนเสริมที่พัง (ข้ามไป):\n" .. table.concat(broken, "\n")) or "")
         if ROOT then pcall(put, "error.txt", text) else pcall(writefile, "GameDump/error.txt", text) end
     end
-    local zipName, zipSize
-    if ROOT and not UI.closed then
-        if UI.page ~= "run" and mode ~= "remote" then UI.recording(false); UI.small = false; UI.show("run", 14 + UI.runHeight + PAD) end
-        zipName, zipSize = zipFinish()
-    end
-    JOB.zip = nil
     local took = clock(os.clock() - t0)
-    local info = { bad = bad, warn = stopped, path = zipName or ROOT or "GameDump", folder = ROOT, zip = zipName ~= nil }
+    local info = { bad = bad, warn = stopped, path = ROOT or "GameDump", folder = ROOT }
     if bad then
         info.title, info.sub = "ดัมป์พังตอน " .. stage, "แคปหน้านี้ส่งมาได้เลย • ไฟล์ที่ได้ก่อนพังยังใช้ได้"
     elseif stopped then
@@ -3572,7 +3766,7 @@ local function run()
         info.warn = broken ~= nil
     end
     info.stats = mode == "remote" and { { "ส่งไป", commas(REC.sent or 0) }, { "ส่งมา", commas(REC.got or 0) }, { "ไฟล์", tostring(JOB.files) } }
-        or { { "สคริปต์", commas(JOB.scripts) }, { "ไฟล์", tostring(JOB.files) }, { zipName and "ขนาด .zip" or "ขนาดรวม", sizeText(zipSize or JOB.bytes) } }
+        or { { "สคริปต์", commas(JOB.scripts) }, { "ไฟล์", tostring(JOB.files) }, { "ขนาดรวม", sizeText(JOB.bytes) } }
     log(info.title .. " • " .. info.sub .. " • " .. info.path)
     JOB.pool, JOB.mine, REC.rows, REC.stat, ACT.list = nil, nil, {}, {}, {}
     JOB.running = false
@@ -3589,7 +3783,7 @@ shared.__GameDumpV4 = UI
 task.spawn(function() -- ชื่อเกม (ถามเบื้องหลัง ไม่ต้องรอ)
     local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
     JOB.placeName = ok and type(info) == "table" and info.Name or "?"
-    if UI.gui and UI.page == "start" and JOB.placeName ~= "?" then UI.sub(JOB.placeName) end
+    if UI.gui and UI.page == "start" and JOB.placeName ~= "?" then UI.sub(JOB.placeName .. " • โดย " .. CONFIG.owner) end
 end)
 local built, why = pcall(UI.build, function() task.spawn(run) end)
 if not built then -- เปิดหน้าต่างไม่ได้ ก็ยังดัมป์ได้
