@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.7"
+local VERSION = "3.8"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -66,7 +66,7 @@ local function V3(x, y, z) return Vector3.new(x, y, z) end
 local Cfg = {
     -- ฟาร์ม
     farm = false, autoLevel = true, levelGap = 2, mobs = {}, swimmers = false, pos = "ลอยเหนือหัว", dist = 4, height = 5,
-    m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, safe = true, retreat = false, hpLow = 35, hpBack = 85, loot = false,
+    m1 = true, fast = false, gather = false, gatherMax = 4, skills = false, skillsOff = {}, skillMode = "เฉพาะบัฟ", skillPick = {}, dodge = false, retreat = false, hpLow = 35, hpBack = 85, loot = false,
     -- บอส
     boss = false, bosses = {}, bossGap = 10, bossOrder = "เลเวลสูงก่อน", bossHop = false, bossHopMin = 5, bossGiveUp = true, bossEnd = true, kaiGap = 0, bossRetry = 20, bossLow = true, bossFocus = true, bossFocusLv = 40, tower = false, sanct = true, bossSpawn = true, homeSpawn = "", reviveBoss = true, reviveAt = 2, weak = {},
     -- เควส
@@ -87,7 +87,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 7, world = 0, picks = {},
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 8, world = 0, picks = {},
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -122,6 +122,7 @@ function Store.load()
     if (tonumber(t.cfgVer) or 1) < 5 and not Cfg.nextWorld and not Cfg.kaiOff.nextWorld then Cfg.nextWorld = true end -- v2.9 รุ่นก่อนพลาด 4 ครั้งแล้วปิดสวิตช์นี้เองถาวร เปิดคืนให้ (คนที่ปิดเองไม่แตะ)
     if (tonumber(t.cfgVer) or 1) < 6 then Cfg.tower = false end -- v3.2 ไม่ไล่ตีบอสทุกห้องในหอคอยแล้ว ลงไปตีตัวที่เปิดประตูโลกตัวเดียว (ปิดให้ครั้งเดียว เปิดเองทีหลังได้)
     if (tonumber(t.cfgVer) or 1) < 7 then Cfg.weak = {} end -- v3.7 ตีบอสจนกว่าจะตาย: ล้างรายชื่อที่เคยข้ามไว้ (ครั้งเดียว)
+    if Cfg.moveMode ~= "วาร์ปทันที" and Cfg.moveMode ~= "บินลื่นๆ" then Cfg.moveMode = "บินลื่นๆ" end -- v3.8 กลับไปใช้การเคลื่อนที่แบบ v3.3: วิธีไป "แบบในเกม" ไม่มีแล้ว
     Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
 function Store.save()
@@ -276,159 +277,7 @@ function Mv.release()
     end
     Mv.hold = nil
 end
--- "แบบในเกม": เดินด้วยระบบเดินของตัวละคร มีท่าวิ่ง ความเร็วเท่าวิ่งของเกม
--- ไม่เรียกคำสั่งวิ่ง/พุ่งของเกม เลยไม่กินสตามินา เหลือไว้ให้สกิลกับการตี
-Mv.NAT = "แบบในเกม"
-Mv.gain = { Light = 1.8, Medium = 1.92, Heavy = 1.76 } -- วิ่งเต็มที่ / เดินปกติ ของแต่ละน้ำหนักชุด
-function Mv.nat() return Cfg.moveMode == Mv.NAT end
-function Mv.pace() return Mv.nat() and 28 or Cfg.moveMode == "วาร์ปทันที" and 1000 or Cfg.speed end
-function Mv.steer(goal, slow) -- หันไปทางจุดนี้แล้วเดิน คืนระยะแนวราบที่เหลือ (ต้องเรียกซ้ำเรื่อยๆ หยุดเรียก = หยุดเดิน)
-    local _, _, r = char(); if not r then Mv.dir = nil; return math.huge end
-    local gap = (goal - r.Position) * V3(1, 0, 1); local d = gap.Magnitude
-    if d < 0.3 then Mv.dir = nil; return d end
-    local want = gap.Unit
-    if Mv.dir and d > 8 then local mix = Mv.dir:Lerp(want, 0.35); if mix.Magnitude > 0.2 then want = mix.Unit end end -- เลี้ยวโค้ง ไม่หักมุม
-    Mv.dir, Mv.dirAt, Mv.slow = want, os.clock(), slow == true
-    return d
-end
-function Mv.halt() Mv.dir = nil end
-function Mv.anim(h, go, speed) -- ท่าวิ่งของเกมเอง ตามน้ำหนักชุดที่ใส่
-    if go and Mv.runOf ~= h then
-        Mv.runOf, Mv.run = h, nil
-        pcall(function()
-            local list = G.mod("Controllers.MovementController.WeightAnims"); local w = LP:FindFirstChild("Build")
-            local id = list and (list[w and w.Value or "Medium"] or list.Medium).Run; if type(id) ~= "string" then return end
-            local a = Instance.new("Animation"); a.AnimationId = id
-            local t = h:FindFirstChildOfClass("Animator"):LoadAnimation(a); t.Priority = Enum.AnimationPriority.Movement; t.Looped = true; Mv.run = t
-        end)
-    end
-    local t = Mv.run; if not t then return end
-    pcall(function()
-        if go then if not Mv.running then t:Play(0.2, 10); Mv.running = true end; t:AdjustSpeed(math.clamp(0.45 + (speed - 15) / 13.8, 0.45, 2.4))
-        elseif Mv.running then Mv.running = false; t:Stop(0.2) end
-    end)
-end
-function Mv.stopWalk()
-    if not Mv.moving then return end
-    Mv.moving, Mv.dir, Mv.build = false, nil, 0
-    local _, h = char(); if h then h:Move(Vector3.zero, false); if Mv.raw then h.WalkSpeed = Mv.raw end; Mv.anim(h, false) end
-    Mv.raw, Mv.set = nil, nil
-end
-Mv.build = 0
-on(Sv.RunService.Stepped, function(_, dt)
-    if Mv.dir and (Mv.hold or os.clock() - Mv.dirAt > 0.3) then Mv.dir = nil end
-    if not Mv.dir then return Mv.stopWalk() end
-    local _, h = char(); if not h then return Mv.stopWalk() end
-    Mv.moving = true
-    h:Move(Mv.dir, false)
-    -- เกมคิดความเร็วเดินใหม่ทุกเฟรม (รวมติดช้า/บัฟ) เอาค่านั้นมาคูณเป็นความเร็ววิ่ง ถ้าเกมยังไม่คิดใหม่ก็ใช้ค่าเดิม ไม่คูณซ้ำ
-    if h.WalkSpeed ~= Mv.set then Mv.raw = h.WalkSpeed end
-    Mv.build = math.clamp(Mv.build + (Mv.slow and -3 or 0.7) * math.min(dt or 0.016, 0.1), 0, 1) -- ค่อยๆ เร่งเหมือนวิ่งจริง
-    local w = LP:FindFirstChild("Build"); local full = Mv.gain[w and w.Value or "Medium"] or Mv.gain.Medium
-    local v = Mv.raw * (Mv.slow and 1 or 1 + (full - 1) * (0.4 + 0.6 * Mv.build))
-    if Cfg.walk then v = math.max(v, Cfg.walkSpeed) end
-    h.WalkSpeed = v; Mv.set = h.WalkSpeed
-    Mv.anim(h, not Mv.slow, v)
-end)
-function Mv.dry(p, down) -- พื้นที่ยืนได้จริง ไม่ใช่ก้นน้ำ
-    rayP.FilterDescendantsInstances = { workspace:FindFirstChild("Alive") or LP.Character, LP.Character }
-    rayP.IgnoreWater = false
-    local h = workspace:Raycast(p + V3(0, 6, 0), V3(0, -(down or 80), 0), rayP)
-    rayP.IgnoreWater = true
-    return h and h.Material ~= Enum.Material.Water and h.Position or nil
-end
-function Mv.path(a, b) -- หาทางเดินอ้อมกำแพง คืนรายการจุด | nil = เดินไปไม่ได้
-    local ok, pts = pcall(function()
-        local p = Sv.PathfindingService:CreatePath({ AgentRadius = 2.5, AgentHeight = 5.5, AgentCanJump = true, WaypointSpacing = 8, Costs = { Water = math.huge } })
-        p:ComputeAsync(a, b)
-        return p.Status == Enum.PathStatus.Success and p:GetWaypoints() or nil
-    end)
-    return ok and pts and #pts > 0 and pts or nil
-end
-function Mv.follow(pts, last, near, stop) -- เดินตามจุด คืน "ok" | "stuck" | "stop" (โดนสั่งหยุด/ตาย)
-    local epoch, i = X.epoch, 1
-    local best, at, hops = math.huge, os.clock(), 0
-    while X.alive do
-        local _, h, r = char(); if not r or X.epoch ~= epoch or gameBusy() then Mv.halt(); return "stop" end
-        if stop and stop() or not Mv.nat() then return "ok" end -- เปลี่ยนวิธีไปกลางทาง = เลิกเดิน
-        local me = r.Position
-        while i < #pts and ((pts[i].Position - me) * V3(1, 0, 1)).Magnitude < 3.5 do i += 1; best, at = math.huge, os.clock(); if pts[i].Action == Enum.PathWaypointAction.Jump then h.Jump = true end end
-        local left = ((pts[#pts].Position - me) * V3(1, 0, 1)).Magnitude
-        if i == #pts and left <= (last and near or 5) then return "ok" end
-        local d = Mv.steer(pts[i].Position, last and left < 7)
-        if d < best - 1 then best, at, hops = d, os.clock(), 0 end
-        if os.clock() - at > 0.8 then hops += 1; at = os.clock(); if hops > 3 then Mv.halt(); return "stuck" end; h.Jump = true end
-        task.wait()
-    end
-    return "stop"
-end
-function Mv.walk(target, near, stop) -- คืน true = ถึงแล้ว | false = โดนสั่งหยุด | nil = ปลายทางนี้เดินไปไม่ได้
-    local bad = 0
-    near = math.max(near, 1.5)
-    while X.alive do
-        local _, _, r = char(); if not r then return false end
-        if stop and stop() then return true end
-        if not Mv.nat() then Mv.halt(); return nil end
-        local g = Mv.dry(target, 60); local gap = (target - r.Position) * V3(1, 0, 1)
-        if gap.Magnitude < 250 and (not g or target.Y - g.Y > (near < 5 and 12 or 32)) then return nil end -- ลอยอยู่กลางอากาศ/กลางน้ำ/แมพไม่มีพื้น
-        if gap.Magnitude <= near then Mv.halt(); return g ~= nil and math.abs(r.Position.Y - g.Y) < 10 or nil end
-        if Mv.hold then Mv.release(); if Mv.hold then return nil end end
-        local me, last, pts = r.Position, gap.Magnitude <= 170, nil
-        local foot = me - V3(0, 2.5, 0)
-        if last then pts = Mv.path(foot, g + V3(0, 0.5, 0)) end
-        if not pts then
-            local n = math.min(140, gap.Magnitude * 0.7); last = false
-            if n > 12 then for _, a in { 0, 0.6, -0.6, 1.2, -1.2 } do
-                local u = gap.Unit; local c, s = math.cos(a), math.sin(a)
-                local q = Mv.dry(me + V3(u.X * c - u.Z * s, 0, u.X * s + u.Z * c) * n + V3(0, 90, 0), 260)
-                if q then pts = Mv.path(foot, q + V3(0, 0.5, 0)); if pts then break end end
-            end end
-        end
-        local how = pts and Mv.follow(pts, last, near, stop) or "stuck"
-        if how == "stop" then return false end
-        local _, _, r2 = char(); if not r2 then return false end
-        -- เดินแล้วไม่ใกล้ขึ้นหลายรอบ = ติด/ทางตัน/มีน้ำขวาง ลอยข้ามเฉพาะช่วงนั้นแล้วเดินต่อ
-        if how == "stuck" or ((target - r2.Position) * V3(1, 0, 1)).Magnitude > gap.Magnitude - 8 and not last then bad += 1 end
-        if how == "stuck" and not pts or bad >= 3 then
-            bad = 0; Mv.halt()
-            local to; for n = 60, gap.Magnitude - 25, 40 do to = Mv.dry(r2.Position + gap.Unit * n + V3(0, 90, 0), 260); if to then break end end
-            if not to then return nil end
-            if not Mv.fly(to + V3(0, 3.5, 0), 1) then return false end
-            Mv.release()
-        end
-    end
-    return false
-end
-function Mv.hot(target) -- ไปใกล้ๆ ทั้งที่มอนอยู่แถวนี้: ลอยไปแทน ลงพื้นแล้วโดนรุม
-    local _, _, r = char(); if not r or not Mv.mobs or (target - r.Position).Magnitude > 90 then return false end
-    for _, e in Mv.mobs() do if e.h.Health > 0 and e.r.Parent and math.min((e.r.Position - r.Position).Magnitude, (e.r.Position - target).Magnitude) < 40 then return true end end
-    return false
-end
-function Mv.close(d) -- มีมอนมาประชิดตัวเราไหม
-    local _, _, r = char(); if not r or not Mv.mobs then return false end
-    for _, e in Mv.mobs() do if e.h.Health > 0 and e.r.Parent and (e.r.Position - r.Position).Magnitude < d then return true end end
-    return false
-end
-function Mv.go(target, near, face, stop) -- ไปที่จุด คืน true เมื่อถึง | stop() = ถึงก่อนได้ (ใช้ตอนเดิน)
-    local epoch = X.epoch
-    for _ = 1, 8 do
-        if not Mv.nat() or face or Cfg.safe and Mv.hot(target) then break end
-        if Cfg.safe and Mv.close(16) then -- มอนประชิดอยู่: ลอยข้ามออกจากวงก่อน แล้วค่อยลงวิ่งต่อ
-            local _, _, r = char(); local v = (target - r.Position) * V3(1, 0, 1)
-            local p = r.Position + v.Unit * math.min(45, v.Magnitude); local g = Mv.ground(p + V3(0, 40, 0), 120)
-            if not Mv.fly(V3(p.X, math.max(r.Position.Y, g and g.Y or -1e4) + 14, p.Z), 1) then return false end
-        end
-        local cut = false
-        local ok = Mv.walk(target, near or 1, function()
-            if stop and stop() then return true end
-            cut = Cfg.safe and Mv.close(11); return cut
-        end)
-        if ok == nil then break end
-        if not (ok and cut) or not X.alive or X.epoch ~= epoch then return ok and X.alive and X.epoch == epoch end
-    end
-    return Mv.fly(target, near, face)
-end
-function Mv.fly(target, near, face)
+function Mv.go(target, near, face) -- ไปที่จุด คืน true เมื่อถึง
     local epoch = X.epoch
     local _, _, r = char(); if not r then return false end
     near = near or 1
@@ -465,7 +314,7 @@ end
 function Mv.goGround(p, near) -- ไปยืนบนพื้นตรงจุดนั้น
     if not Mv.go(p + V3(0, 4, 0), near) then return false end
     local g = Mv.ground(p + V3(0, 6, 0), 60)
-    if g and Mv.hold then Mv.hold = CFrame.new(g + V3(0, 3.5, 0)) * (Mv.hold and Mv.hold.Rotation or CFrame.identity); task.wait(0.05) end
+    if g then Mv.hold = CFrame.new(g + V3(0, 3.5, 0)) * (Mv.hold and Mv.hold.Rotation or CFrame.identity); task.wait(0.05) end
     return true
 end
 local function distTo(p) local _, _, r = char(); return r and (r.Position - p).Magnitude or math.huge end
@@ -487,6 +336,8 @@ function W.lv(t) local d = W.data(t); return d and d.level or 0 end
 function W.isBoss(t) local d = W.data(t); return t == "KingCrab" or (d ~= nil and (d.boss == true or d.miniboss == true or d.worldBoss == true)) end
 W.ELITE = { ElderBeholder = true, ArcaneGuardian = true } -- ตัวใหญ่ในหอคอย ไม่ใช่มอนฟาร์ม
 local SEA = { SeaMonster = true, Leviathankin = true }
+W.gone, W.naps, W.NAP = {}, {}, 300 -- บอสหลับ: ไปทำอย่างอื่นก่อน แล้วกลับมาดูทุก 5 นาที (อยู่แถวนั้นตอนมันตื่น = ไปตีทันที)
+function W.asleep(t) return W.naps[t] ~= nil and (W.gone[t] or 0) > os.clock() end
 function W.scan()
     if os.clock() - W.at < 0.2 then return W.mobs end
     W.at = os.clock()
@@ -497,13 +348,13 @@ function W.scan()
             local h, r = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
             local t = m:GetAttribute("MobType") or m.Name:match("^(.-)%-") or m.Name
             if m:GetAttribute("Swimmer") == true then SEA[t] = true end
-            if h and r and h.Health > 0 and not (W.deep(r.Position) and not X.N.flag()) then table.insert(list, { m = m, h = h, r = r, t = t, lv = m:GetAttribute("Level") or W.lv(t) }) end
+            if m:GetAttribute("Asleep") == true then W.naps[t] = os.clock(); W.gone[t] = os.clock() + W.NAP -- หลับอยู่ = อมตะ ตีไม่เข้า รอให้ตื่นก่อน
+            elseif h and r and h.Health > 0 and not (W.deep(r.Position) and not X.N.flag()) then table.insert(list, { m = m, h = h, r = r, t = t, lv = m:GetAttribute("Level") or W.lv(t) }) end
         end
     end
     W.mobs = list
     return list
 end
-Mv.mobs = W.scan
 function W.iceOpen() -- โลก 2: ประตูทะเลน้ำแข็งเปิดให้เราหรือยัง (เกมบอกไว้ที่ตัวเรา)
     local a = LP:GetAttribute("GatesOpen")
     return type(a) == "string" and a:find(",IceOceanGate,", 1, true) ~= nil or DV(false, "Defeated", "RimefangAlpha") == true
@@ -530,11 +381,11 @@ function W.areas(t)
     return out
 end
 function W.deep(p) return floorNo() == 2 and p.Z < -11000 and p.Z > -13000 and p.Y > 500 end -- โลก 2: จุดนี้อยู่ในหอคอยน้ำแข็ง
-W.gone = {}
 W.HUNT = { Skaldris = { V3(-108, 28, -744), 600 }, Tusk = { V3(-775, 112, 1246), 180 } } -- โลก 2: เกมไม่บอกเวลาเกิด ต้องบินไปดูเอง { จุดเกิด, ไม่เจอแล้วพักกี่วิ }
 W.SANCT = { Glacius = true, Vaelrime = true } -- บอสในหอคอยโลก 2 (เกมสร้างห้องให้ตอนเข้าไปแล้วเท่านั้น)
 function W.bosses() -- { key, t, lv, name, alive, pos, left }
     local out, have = {}, {}
+    for _, e in W.scan() do if W.naps[e.t] then W.naps[e.t], W.gone[e.t] = nil, nil end end -- เห็นตัวที่ตื่นแล้ว
     local f = RS:FindFirstChild("BossSpawns")
     for _, c in f and f:GetChildren() or {} do
         local t, p = c:GetAttribute("MobType"), c:GetAttribute("Position")
@@ -560,6 +411,7 @@ function W.bosses() -- { key, t, lv, name, alive, pos, left }
         for t in W.SANCT do add(t, V3(676.8, 95, -3453), true) end
         for _, b in out do if W.data(b.t) and W.data(b.t).projectileImmune and select(2, X.F.reach()) then b.shut = b.shut or "ต้องใช้อาวุธประชิด" end end
     end
+    for _, b in out do if W.asleep(b.t) then b.alive, b.nap, b.left = false, true, W.gone[b.t] - os.clock() end end
     table.sort(out, function(a, b) if a.lv == b.lv then return a.key < b.key end return a.lv < b.lv end)
     return out
 end
@@ -699,70 +551,10 @@ function F.middle(e) -- รวมมอนอยู่: ขยับไปกล
     local mid = sum / (n + 1); if mid.Magnitude > 2.5 then mid = mid.Unit * 2.5 end -- ตัวหลักต้องยังอยู่ในกล่องตี
     local u = far.Unit; return mid, V3(-u.Z, 0, u.X) * 0.3
 end
--- "จุดที่มอนตีไม่ถึง": กล่องตีของมอนสูงจากกลางตัวแค่ 2-6 ม. แต่อาวุธเราตีลงไปได้ 6-7 ม.
--- เลยลอยเหนือหัวให้สูงสุดเท่าที่ยังตีมันถึง แล้วปรับเองจากผลจริง (ตีไม่เข้า = ลดลง, ยังโดนตี = ขยับขึ้น)
-function F.blade() -- ระยะที่ปลายกล่องตีของอาวุธไปถึง (ท่าที่สั้นสุดในชุด)
-    F.reach()
-    if F.bn ~= F.rn or not F.bv then
-        local Wp = G.mod("Data.Weapons"); local ok, d = false, nil
-        if Wp and F.rn then ok, d = G.call(Wp.GetByName, F.rn) end
-        local v; for _, h in ok and type(d) == "table" and type(d.Hitboxes) == "table" and d.Hitboxes or {} do
-            if typeof(h.Size) == "Vector3" then local o = typeof(h.Offset) == "CFrame" and h.Offset.Position.Z or typeof(h.Offset) == "Vector3" and h.Offset.Z or -4; local q = h.Size.Z / 2 - o; v = math.min(v or q, q) end
-        end
-        F.bn, F.bv = F.rn, math.clamp(v or 6, 3.5, 12)
-    end
-    return F.bv
-end
-F.tops = setmetatable({}, { __mode = "k" })
-function F.tall(e) -- หัวมอนอยู่สูงจากกลางตัวเท่าไหร่
-    local c = F.tops[e.m]; if c and os.clock() - c[1] < 1.5 then return c[2] end
-    local at, v = e.r.Position, e.r.Size.Y / 2
-    local wide = math.max(e.r.Size.X, e.r.Size.Z) / 2 + 1.5
-    for _, p in e.m:GetDescendants() do
-        if p:IsA("BasePart") and p.CanQuery ~= false and ((p.Position - at) * V3(1, 0, 1)).Magnitude < wide then v = math.max(v, p.Position.Y + math.min(p.Size.X, p.Size.Y, p.Size.Z) / 2 - at.Y) end
-    end
-    v = math.min(v, e.r.Size.Y / 2 + 10); F.tops[e.m] = { os.clock(), v }
-    return v
-end
-F.perch = {}
-function F.high(e) -- ความสูงที่ลอยเหนือกลางตัวมอน
-    local k = F.perch[e.t]; local low = e.r.Size.Y / 2 + 2.5
-    return math.max(low, F.blade() + F.tall(e) - 0.8 - (k and k.d or 0)), low
-end
-function F.tune(e, hit, hurt) -- ปรับความสูงจากผลจริง จำไว้ใช้กับมอนชนิดเดียวกัน
-    local k = F.perch[e.t]; if not k then k = { d = 0, at = os.clock() }; F.perch[e.t] = k end
-    if k.e ~= e.m then k.e, k.at = e.m, os.clock() end
-    if hit then k.at = os.clock(); return end
-    if (e.m:GetAttribute("IFramesUntil") or 0) > now() then k.at = os.clock(); return end
-    if hurt then
-        if k.d >= 0.4 and k.d - 0.4 > (k.miss or -1) then k.d -= 0.4; k.at = os.clock() end
-    elseif os.clock() - k.at > 2 then
-        local h, low = F.high(e); k.at = os.clock()
-        if h > low then k.miss = k.d; k.d += 0.9 end
-    end
-end
-function F.evade() return Cfg.dodge or Cfg.safe end
-F.air = setmetatable({}, { __mode = "k" }) -- ตัวที่ยืนพื้นตีไม่ถึง ให้ลอยตีแทน
-function F.foot(e) -- โหมดแบบในเกม: ตัวนี้ยืนพื้นสู้ได้ไหม
-    if not Mv.nat() or Cfg.safe or F.air[e.m] or SEA[e.t] then return false end
-    local g = Mv.dry(e.r.Position, 40 + e.r.Size.Y)
-    return g ~= nil and e.r.Position.Y - g.Y < e.r.Size.Y / 2 + 9
-end
 function F.spot(e) -- จุดยืน + หันหน้า
     local r = e.r; local c = r.Position
     local half = math.max(r.Size.X, r.Size.Z) / 2
     local reach, ranged = F.reach()
-    if F.foot(e) then -- เดินเข้าไปหยุดตรงด้านที่เราอยู่ ไม่วิ่งอ้อมหลัง
-        local _, _, me = char(); local out = me and (me.Position - c) * V3(1, 0, 1) or Vector3.zero
-        out = out.Magnitude > 0.5 and out.Unit or -(r.CFrame.LookVector * V3(1, 0, 1)); out = out.Magnitude > 0.05 and out.Unit or V3(0, 0, 1)
-        local d = half + (ranged and math.clamp(reach * 0.5, 12, 45) or F.alt and 1 or math.clamp(Cfg.dist, 1, 4))
-        local p = c + out * d; return CFrame.lookAt(p, c)
-    end
-    if Cfg.safe and (ranged or not F.alt) then
-        if ranged then local side = F.alt and 16 or 4; local p = c + V3(0, math.max(18, F.tall(e) + 12), 0); local _, _, me = char(); local b = me and (me.Position - c) * V3(1, 0, 1) or Vector3.zero; p += b.Magnitude > 0.5 and b.Unit * side or V3(0, 0, side); return CFrame.lookAt(p, c) end
-        local mid, tilt = F.middle(e); local p = c + mid + V3(0, F.high(e), 0)
-        return CFrame.lookAt(p + tilt, c + mid)
-    end
     if ranged then
         local d = half + math.clamp(reach * 0.5, 12, 45)
         local back = r.CFrame.LookVector * V3(1, 0, 1); back = back.Magnitude > 0.05 and back.Unit or V3(0, 0, 1)
@@ -899,7 +691,6 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
     local back = math.max(Cfg.hpBack, math.min(95, F.lowAt(h0) + 15))
     local home, far, turn = e.r.Position, F.danger(e.t), 0
     local away = (r0.Position - home) * V3(1, 0, 1); away = away.Magnitude > 1 and away.Unit or V3(0, 0, 1)
-    local walk = F.foot(e) and not Mv.hold
     local function pick() -- ทิศที่ห่างมอนตัวอื่นที่สุด
         local best, bs
         local others = {}
@@ -908,16 +699,13 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
         for i = 0, 11 do
             local a = i / 12 * math.pi * 2 + turn
             local d = V3(math.cos(a), 0, math.sin(a)); local q = home + d * far + V3(0, 90, 0)
-            if walk then q = Mv.dry(q, 260); if q then q += V3(0, 3, 0) else continue end end
             local near = 200; for _, o in others do near = math.min(near, (o - q).Magnitude) end
             local s = near + d:Dot(away) * 40
             if not bs or s > bs then best, bs = q, s end
         end
-        if not best then walk = false; return home + away * far + V3(0, 90, 0) end -- รอบตัวไม่มีพื้นให้วิ่ง
         return best
     end
     local goal, hp = pick(), h0.Health
-    local p0, moved, stuck = r0.Position, os.clock(), 0
     log(("เลือดเหลือ %d%% หนีออกไปพัก"):format(h0.Health / h0.MaxHealth * 100))
     while X.alive and X.epoch == epoch and F.rests() and not gameBusy() do
         local dt = task.wait()
@@ -925,16 +713,10 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
         local pct = h.Health / h.MaxHealth * 100
         if pct >= back then return true end
         if P and P.bad + 1 >= P.max and e.r.Parent and F.pct(e) >= P.p - 0.5 then return true end -- บอสฟื้นกลับมาเท่าเดิมแล้ว ไม่ต้องรอพักต่อ
-        local gap = goal - r.Position; if walk then gap *= V3(1, 0, 1) end
+        local gap = goal - r.Position
         if h.Health < hp - 0.5 and gap.Magnitude < 5 then far += 80; turn += 0.7; goal = pick(); gap = goal - r.Position end -- ยังโดนอยู่ = หนีไกลขึ้นอีก
         hp = h.Health
         local v = F.shot(r.Position); if v and gap.Magnitude < 5 then goal = F.aside(r.Position, v, home); gap = goal - r.Position end
-        if walk then
-            if gap.Magnitude > 3 then Mv.steer(goal) else Mv.halt() end
-            if gap.Magnitude <= 3 or (r.Position - p0).Magnitude > 2 then p0, moved, stuck = r.Position, os.clock(), 0
-            elseif os.clock() - moved > 0.7 then h.Jump = true; moved = os.clock(); stuck += 1; if stuck == 3 then turn += 1.1; goal = pick() elseif stuck > 6 then walk = false; goal = pick() end end
-            say(("%s %d%%"):format(gap.Magnitude > 5 and "วิ่งหนีไปพัก • เลือด" or "พักเลือด", pct)); continue
-        end
         local step = math.max(60, Cfg.speed) * math.min(dt, 0.1)
         local p = (gap.Magnitude <= step or Cfg.moveMode == "วาร์ปทันที") and goal or r.Position + gap.Unit * step
         Mv.hold = CFrame.new(p)
@@ -942,50 +724,17 @@ function F.rest(e, P) -- หนีออกนอกระยะยิงแล�
     end
     return X.alive and X.epoch == epoch
 end
-function F.reachFoe(e) -- ไปหาตัวที่จะตี (มอนเดินหนีระหว่างทางก็หยุดเดินไปที่เดิม แล้วเล็งใหม่)
-    if Mv.nat() and Cfg.safe then -- วิ่งไปจนใกล้ แล้วลอยขึ้นจุดปลอดภัยก่อนถึงตัวมัน
-        if Mv.hold and distTo(e.r.Position) < 60 then return true end -- ลอยอยู่แล้วและตัวถัดไปอยู่ใกล้ ไม่ต้องลงพื้นกลางวงมอน
-        return Mv.go(F.spot(e).Position, 3, nil, function() local _, _, r = char(); return not e.r.Parent or e.h.Health <= 0 or r ~= nil and ((r.Position - e.r.Position) * V3(1, 0, 1)).Magnitude < (e.boss and 45 or 28) end)
-    end
-    if not F.foot(e) then return Mv.go(F.spot(e).Position, 3) end
-    local p0 = e.r.Position
-    return Mv.go(F.spot(e).Position, 3, nil, function()
-        if not e.r.Parent or e.h.Health <= 0 or (e.r.Position - p0).Magnitude > 25 then return true end
-        local _, _, r = char(); return r ~= nil and (r.Position - e.r.Position).Magnitude < 16
-    end)
-end
-function F.step(e, spot, dodging) -- ขยับตอนสู้บนพื้น: เดินเข้าระยะ หยุดตี หลบก็วิ่งหลบ คืน false = ให้หยุด
-    if Mv.hold then Mv.release(); if Mv.hold then return true end end
-    local _, h, r = char(); if not r then return false end
-    local gap = ((spot.Position - r.Position) * V3(1, 0, 1)).Magnitude
-    local k = F.st; if not k or k.e ~= e then k = { e = e, p = r.Position, at = os.clock(), n = 0 }; F.st = k end
-    if gap < (dodging and 1 or F.walking and 0.8 or 2) then -- เข้าระยะแล้วยืนตี ไม่ขยับยุกยิก
-        F.walking = false; Mv.halt(); k.p, k.at, k.n = r.Position, os.clock(), 0
-        local to = (e.r.Position - r.Position) * V3(1, 0, 1)
-        if not dodging and to.Magnitude > 1 and r.CFrame.LookVector:Dot(to.Unit) < 0.9 then r.CFrame = CFrame.lookAt(r.Position, r.Position + to) end
-        return true
-    end
-    F.walking = true
-    Mv.steer(spot.Position, not dodging and gap < 4)
-    if ((r.Position - k.p) * V3(1, 0, 1)).Magnitude > 1.5 then k.p, k.at, k.n = r.Position, os.clock(), 0
-    elseif os.clock() - k.at > 0.7 then -- มีของขวาง: กระโดดก่อน ยังติดก็หาทางอ้อม อ้อมไม่ได้ค่อยลอย
-        k.at = os.clock(); k.n += 1; h.Jump = true
-        if k.n == 3 and not dodging then return F.reachFoe(e) elseif k.n > 5 then F.air[e.m] = true end
-    end
-    return true
-end
 function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย คืน "dead" | "lost" | "stop" | "stuck" | "weak"
     local epoch, startHp, hpAt, swapped, immune = X.epoch, e.h.Health, os.clock(), false, nil
     local nm = W.name(e.t)
-    if Cfg.safe then F.alt = F.altOf[e.t] == true elseif F.altOf[e.t] ~= nil then F.alt = F.altOf[e.t] end -- จุดยืนที่ตีตัวนี้เข้า จำไว้ใช้ครั้งหน้า
+    if F.altOf[e.t] ~= nil then F.alt = F.altOf[e.t] end -- จุดยืนที่ตีตัวนี้เข้า จำไว้ใช้ครั้งหน้า
     Aim.on()
-    if F.evade() and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
+    if Cfg.dodge and LP:GetAttribute("AttackWarnings") == false then LP:SetAttribute("AttackWarnings", true) end
     F.big, F.hp, F.cast, F.side, F.backAt, F.foe = 0, nil, nil, nil, nil, e; e.boss = boss
     local rg = W.data(e.t); rg = rg and type(rg.ranged) == "table" and type(rg.ranged.speed) == "number" and rg.ranged or nil
     do local _, h = char(); if F.rests() and h and h.Health / h.MaxHealth * 100 < Cfg.hpLow and not F.rest(e) then return "stop" end end
     if not e.r.Parent then return "lost" end
-    if not F.reachFoe(e) then return "stop" end
-    startHp, hpAt = e.h.Health, os.clock() -- เริ่มจับเวลา "ตีไม่เข้า" ตอนไปถึง ไม่นับเวลาเดินทาง
+    if not Mv.go(F.spot(e).Position, 3) then return "stop" end
     local P, no; if boss and Cfg.bossGiveUp and e.r.Parent then P, no = F.round(e); if no then return "weak" end end
     while X.alive do
         if X.epoch ~= epoch or gameBusy() then return "stop" end
@@ -993,16 +742,15 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         if P then P.seen = os.clock(); if not P.rests and P.seen - P.at > 90 and F.hopeless(e) or P.rests and P.seen - P.at > (F.stay(e) and 600 or 240) and P.p - F.pct(e) <= 0.5 then return "weak" end end
         if not e.m.Parent or not e.r.Parent then return e.h.Health <= 0 and "dead" or "lost" end
         if e.h.Health <= 0 then return "dead" end
+        if e.m:GetAttribute("Asleep") == true then return "lost" end
         if valid and not valid() then return "stop" end
-        if e.h.Health < startHp - 0.01 then if Cfg.safe then F.tune(e, true) end; F.dmg[e.t] = math.max(F.dmg[e.t] or 0, startHp - e.h.Health); startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
+        if e.h.Health < startHp - 0.01 then F.dmg[e.t] = math.max(F.dmg[e.t] or 0, startHp - e.h.Health); startHp, hpAt = e.h.Health, os.clock() elseif e.h.Health > startHp then startHp = e.h.Health end
         if boss and (e.m:GetAttribute("IFramesUntil") or 0) > now() then -- บอสกำลังอมตะชั่วคราว (ฉากเปลี่ยนร่าง): รอ ไม่นับว่าตีไม่เข้า
             immune = immune or os.clock(); if os.clock() - immune < 120 then hpAt = math.max(hpAt, os.clock() - 5) end
         else immune = nil end
         if os.clock() - hpAt > (boss and 40 or 18) then return "stuck" end
-        if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > (Cfg.safe and 12 or 7) then swapped = true; F.alt = not F.alt; F.altOf[e.t] = F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
-        if os.clock() - hpAt > 12 and (Cfg.m1 or Cfg.skills) and not F.air[e.m] and F.foot(e) then F.air[e.m] = true; F.alt = false; F.altOf[e.t] = nil; log("ยืนพื้นตีไม่ถึง ลอยตีตัวนี้แทน") end
+        if not swapped and (Cfg.m1 or Cfg.skills) and os.clock() - hpAt > 7 then swapped = true; F.alt = not F.alt; F.altOf[e.t] = F.alt; log("ตีไม่เข้า ลองเปลี่ยนจุดยืนให้เอง") end
         -- เลือดน้อย: หนีออกนอกระยะแล้วพัก
-        local hurt = F.hp ~= nil and h.Health < F.hp - 0.5
         if F.hp and h.Health < F.hp then F.big = math.max(F.big or 0, F.hp - h.Health)
             if rg and F.hp - h.Health > h.MaxHealth * 0.04 and os.clock() - (F.cast or -9) > 1 then F.cast = os.clock() end -- โดนระยะประชิดจนมองลูกไม่ทัน ก็นับเป็นจังหวะยิง
         end; F.hp = h.Health
@@ -1013,21 +761,20 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
             if P then P.seen = hpAt; if e.r.Parent and F.hopeless(e) then return "weak" end end
         end
         if not e.r.Parent then continue end
-        local foot = F.foot(e)
         local spot = F.spot(e)
         local dodging = false
-        if F.evade() then
+        if Cfg.dodge then
             local rings = F.rings()
             if #rings > 0 then
                 local _, _, r = char()
                 if F.inside(rings, spot.Position, 2.5) or (r and F.inside(rings, r.Position, 2.5)) then
                     dodging = true
-                    if not F.dodgeAt or F.inside(rings, F.dodgeAt, 2.5) then F.dodgeAt = F.safeSpot(rings, (foot or Cfg.safe) and r and r.Position or V3(spot.Position.X, e.r.Position.Y + 2, spot.Position.Z)) end
+                    if not F.dodgeAt or F.inside(rings, F.dodgeAt, 2.5) then F.dodgeAt = F.safeSpot(rings, V3(spot.Position.X, e.r.Position.Y + 2, spot.Position.Z)) end
                     spot = CFrame.lookAt(F.dodgeAt, V3(e.r.Position.X, F.dodgeAt.Y, e.r.Position.Z))
                 end
             end
         end
-        if F.evade() and not dodging then
+        if Cfg.dodge and not dodging then
             local _, _, r = char(); local v = r and F.shot(r.Position)
             if v then F.sideAt, F.side = os.clock(), F.aside(r.Position, v, e.r.Position) end
             if F.side and os.clock() - F.sideAt < 0.35 then dodging = true; spot = CFrame.lookAt(F.side, V3(e.r.Position.X, F.side.Y, e.r.Position.Z)) else F.side = nil end
@@ -1036,21 +783,15 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
                 F.backAt = F.backAt or os.clock(); local w = os.clock() - F.backAt
                 if w > 4.5 then F.backAt = nil elseif w < 1.8 then
                     local a = (r.Position - e.r.Position) * V3(1, 0, 1); a = a.Magnitude > 3 and a.Unit or -(e.r.CFrame.LookVector * V3(1, 0, 1)).Unit
-                    local p = e.r.Position + a * 42 + V3(0, Cfg.safe and F.high(e) or 6, 0); dodging = true; spot = CFrame.lookAt(p, V3(e.r.Position.X, p.Y, e.r.Position.Z))
+                    local p = e.r.Position + a * 42 + V3(0, 6, 0); dodging = true; spot = CFrame.lookAt(p, V3(e.r.Position.X, p.Y, e.r.Position.Z))
                 end
             elseif not F.side then F.backAt = nil end
         end
         if dodging then hpAt = math.max(hpAt, os.clock() - 5) else F.dodgeAt = nil end
         local _, _, r = char(); if not r then return "stop" end
-        if Cfg.safe and not F.alt and (Cfg.m1 or Cfg.skills) and not select(2, F.reach()) then
-            if dodging or (r.Position - spot.Position).Magnitude > 3 then F.tune(e, true) else F.tune(e, false, hurt) end
-        end
         if (r.Position - spot.Position).Magnitude > 60 then
-            if not (foot and F.reachFoe(e) or not foot and Mv.go(spot.Position, 3)) then return "stop" end
-            hpAt = os.clock()
-        elseif foot then if not F.step(e, spot, dodging) then return "stop" end
+            if not Mv.go(spot.Position, 3) then return "stop" end
         else -- เลื่อนตามตัวแบบลื่น ไม่กระโดดทีเดียว
-            if Cfg.safe and not F.alt and not dodging and r.Position.Y < spot.Position.Y - 1.5 and ((spot.Position - r.Position) * V3(1, 0, 1)).Magnitude > 5 then spot = spot.Rotation + V3(r.Position.X, spot.Position.Y, r.Position.Z) end -- ขึ้นให้สูงก่อน ค่อยเข้าไปหา ไม่ลอยผ่านหน้ามัน
             local gap, step = (spot.Position - r.Position), math.max(60, Cfg.speed) * 0.06
             if gap.Magnitude > step and Cfg.moveMode ~= "วาร์ปทันที" then Mv.hold = spot.Rotation + (r.Position + gap.Unit * step) else Mv.hold = spot end
         end
@@ -1098,7 +839,7 @@ function F.pull(e, set, valid) -- คืน false = มีอย่างอื�
         if valid and not valid() then return false end
         if o.r.Parent and o.h.Health > 0 then
             say(("รวมมอน • %s %d/%d"):format(W.name(o.t), n - i + 1, n)); F.pulled[o.m] = os.clock()
-            if not Mv.go(o.r.Position + V3(0, Cfg.safe and math.min(F.high(o), 11) or o.r.Size.Y / 2 + 4, 0), 3) then return false end
+            if not Mv.go(o.r.Position + V3(0, o.r.Size.Y / 2 + 4, 0), 3) then return false end
             local p0, stop = o.r.Position, os.clock() + 0.6
             while o.r.Parent and os.clock() < stop and (o.r.Position - p0).Magnitude < 1.5 do task.wait(0.05) end
         end
@@ -1204,8 +945,7 @@ function F.hunt(set, valid) -- หามอนในชุดที่ต้อ�
     if not X.N.cross(best) then return true end -- มอนอยู่คนละฝั่งประตูหอคอย: เข้า/ออกทางประตูก่อน
     F.area[tostring(best)] = os.clock()
     say("ไปหา " .. W.name(bt))
-    if Mv.nat() and Cfg.safe and Mv.hold and distTo(best) < 80 then if not Mv.fly(best + V3(0, 14, 0), 6) then return true end -- รอเกิดใหม่แถวเดิม: ลอยรอ ไม่ลงไปยืนให้ตี
-    elseif not Mv.go(best + V3(0, 14, 0), 6, nil, function() local _, d = F.nearest(set); return d ~= nil and d < 120 end) then return true end
+    if not Mv.go(best + V3(0, 14, 0), 6) then return true end
     local stop = os.clock() + 3
     while X.alive and os.clock() < stop and not F.nearest(set) do task.wait(0.1) end
     return true
@@ -1337,7 +1077,7 @@ function B.home(turn) -- ตีบอสเสร็จ: คืนจุดเ�
 end
 function B.state(b) -- สถานะสั้นๆ ไว้โชว์: ทำไมยังไม่ไปตีตัวนี้
     local need = b.lv - (Cfg.kaitun and Cfg.kaiGap or Cfg.bossGap)
-    return b.shut or B.weak(b.t) and "ข้ามไว้ก่อน" or level() < need and next(Cfg.bosses) == nil and "รอเลเวล " .. need or b.alive and (b.guess and "พร้อมไปหา" or "เกิดอยู่") or b.left and clock(b.left) or "ยังไม่เกิด"
+    return b.shut or B.weak(b.t) and "ข้ามไว้ก่อน" or level() < need and next(Cfg.bosses) == nil and "รอเลเวล " .. need or b.nap and "หลับอยู่" or b.alive and (b.guess and "พร้อมไปหา" or "เกิดอยู่") or b.left and clock(b.left) or "ยังไม่เกิด"
 end
 function B.run(b, inside)
     if b.dungeon and floorNo() == 2 then return X.Sc.run(b.t) end
@@ -1346,16 +1086,17 @@ function B.run(b, inside)
         if not ok then if why then B.skip[b.key] = os.clock() + 180; log("ไปหา " .. b.name .. " ไม่ได้: " .. why, "bad") end return true end
     end
     if not b.dungeon and not X.N.cross(b.pos) then return true end
-    if not B.prep(b) then return true end
+    if not W.naps[b.t] and not B.prep(b) then return true end -- รอบก่อนยังหลับอยู่: แค่ไปดูก่อน ยังไม่ต้องย้ายจุดเกิด
     say("ไปหาบอส " .. b.name)
     F.native(false, false)
     local set = { [b.t] = true }
     local e = F.nearest(set)
     if not e then
-        if not Mv.go(b.pos + V3(0, b.dungeon and 12 or b.guess and 8 or 25, 0), 6, nil, function() local _, d = F.nearest(set); return d ~= nil and d < 60 end) then return true end
+        if not Mv.go(b.pos + V3(0, b.dungeon and 12 or b.guess and 8 or 25, 0), 6) then return true end
         local stop = os.clock() + (b.guess and 9 or 5)
-        repeat e = F.nearest(set); if e then break end; task.wait(0.15) until os.clock() > stop or not X.alive
+        repeat e = F.nearest(set); if e or W.asleep(b.t) then break end; task.wait(0.15) until os.clock() > stop or not X.alive
     end
+    if not e and W.asleep(b.t) then log(("%s หลับอยู่ ตีไม่เข้า ไปทำอย่างอื่นก่อน อีก %d นาทีกลับมาดู"):format(b.name, W.NAP // 60)); return true end
     if not e and b.guess then local h = W.HUNT[b.t]; W.gone[b.t] = os.clock() + h[2]; log(("ไปดูแล้ว %s ยังไม่เกิด อีก %d นาทีไปดูใหม่"):format(b.name, h[2] // 60)); return true end
     if not e then B.skip[b.key] = os.clock() + 60; log("ยังไม่เห็นตัวบอส " .. b.name .. " พัก 1 นาที"); return true end
     B.done(F.fight(e, true), e, b)
@@ -1535,7 +1276,7 @@ function Q.focus(set) -- ทำทีละตัวให้จบ: เลื�
         local _, _, r = char(); local best, bc = nil, math.huge
         for mob, k in left do
             local d = math.huge; for _, p in W.areas(mob) do if r then d = math.min(d, (p - r.Position).Magnitude) end end
-            local c = k * 6 + (d < math.huge and d / math.max(20, Mv.pace()) or 60) + ((Q.slow[mob] or 0) > t and 1e5 or 0)
+            local c = k * 6 + (d < math.huge and d / math.max(20, Cfg.moveMode == "วาร์ปทันที" and 1000 or Cfg.speed) or 60) + ((Q.slow[mob] or 0) > t and 1e5 or 0)
             if c < bc then best, bc = mob, c end
         end
         Q.fm = best
@@ -1565,10 +1306,6 @@ function Q.take() -- รับเควสให้เต็ม 3 อัน
     if n >= max or (Q.wait or 0) > os.clock() then return false end
     local up = {}; if not Cfg.boss then for _, b in W.bosses() do if b.alive then up[b.t] = true end end end -- เปิดออโต้บอส = เควสบอสไปรับตอนถึงคิวบอส
     local of = {}; for _, o in Q.offers() do if not o.boss or up[o.mob] then table.insert(of, o) end end
-    if Mv.nat() and #of > 0 then -- เดินเท้า: เอากระดานใกล้สุด และถ้ามีเควสค้างอยู่แล้วไม่วิ่งไปกระดานไกลๆ เพิ่ม
-        local bid, bd; for _, o in of do local d = distTo(o.pos); if not bd or d < bd - 1 then bid, bd = o.board, d end end
-        if n > 0 and bd > 250 then of = {} else local l = {}; for _, o in of do if o.board == bid then table.insert(l, o) end end; of = l end
-    end
     if #of == 0 then Q.wait, Q.took = os.clock() + 20, nil; return false end
     -- ไปกระดานของเควสที่ดีสุด รับอันที่ใช้มอนตัวเดียวกันก่อน (ฆ่าทีเดียวนับหลายเควส)
     local first, list = of[1], {}
@@ -1602,9 +1339,6 @@ function Q.loot(p, tier, old) -- ยืนรอของกระเด็น�
             if not pick[1].Parent then got += 1 end
         else
             say("รอของออกจากกล่อง")
-            if Cfg.safe and Mv.hot(p) then -- มอนอยู่ใกล้: ลอยรอเหนือกล่อง
-                local _, _, r = char(); if r and r.Position.Y < p.Y + 11 then Mv.hold = r.CFrame.Rotation + V3(r.Position.X, p.Y + 14, r.Position.Z) end
-            end
             if wait then quiet = nil
             elseif next(last) then quiet = quiet or os.clock(); if os.clock() - quiet > 0.8 then break end
             elseif os.clock() - t0 > build + 2.5 then break end
@@ -2509,7 +2243,7 @@ function K.text()
 end
 X.K = K
 local N = { wait = 0, fails = 0, note = "" }
-N.NEED = { 38, 98 } -- เลเวลที่ไปแล้วตีมอนโลกใหม่ไหว
+N.NEED = { 38, 82 } -- เลเวลที่เริ่มไปสู้บอสเฝ้าประตู (ล้มแล้ว = ข้ามได้เลย ไม่ดูเลเวล)
 N.DOOR = { { "EnterRootHalls", V3(2555, 130, 1444), "TowerGate", V3(2560, 66, 1400) }, { "EnterSanctuary", V3(676.8, 95, -3453), "F2_B2", V3(672, 54, -3440) } }
 function N.info() -- อ่านจากตารางของเกม: ประตูของชั้นนี้ เปิดไปไหน ต้องล้มใคร
     local M = G.mod("Data.Beacons"); if not M or type(M.List) ~= "table" then return nil end
@@ -2728,7 +2462,7 @@ end
 function N.why() -- ทำไมยังไม่ไปโลกถัดไป (nil = ไปได้เลย)
     if not Cfg.nextWorld then return "ปิดสวิตช์ไว้ (หน้าเดินทาง)" end
     local i = N.info(); if not i then return "อยู่โลกสุดท้ายแล้ว" end
-    if level() < i.need and not (N.open(i) and i.floor == 1) then return "รอเลเวล " .. i.need end
+    if level() < i.need and not N.open(i) and not N.beat(i.boss) then return "รอเลเวล " .. i.need end
     if os.clock() < N.wait then return (N.note ~= "" and N.note .. " • " or "") .. "ลองใหม่ใน " .. clock(N.wait - os.clock()) end
     if N.open(i) then return nil end -- ประตูเปิดแล้ว ไปได้เลย ไม่ต้องสู้ ไม่ต้องรอเลเวล
     local k = N.key() -- หอคอยยังไม่เปิดให้เข้า ต้องล้มตัวนี้ก่อน
@@ -2805,7 +2539,7 @@ function N.text()
     local i = N.info(); if not i then return "อยู่โลกสุดท้ายที่เกมเปิดแล้ว" end
     local b = N.boss(i)
     local s = N.open(i) and "เปิดประตูแล้ว ข้ามได้เลย ไม่ต้องสู้" or N.beat(i.boss) and "ล้มบอสแล้ว เหลือไปเปิดประตูโลก ไม่ต้องสู้ซ้ำ" or ("ต้องล้ม " .. W.name(i.boss) .. " (Lv." .. W.lv(i.boss) .. ") ในหอคอยก่อน" .. (b and not b.alive and b.left and " • เกิดใน " .. clock(b.left) or ""))
-    return ("ถัดไป: %s • ไปเองเมื่อเลเวล %d (ตอนนี้ %d)\n%s%s"):format(i.name, i.need, level(), s .. (floorNo() == 2 and not W.iceOpen() and "\nทะเลน้ำแข็งยังปิด: ล้ม Rimefang Alpha (Lv." .. W.lv("RimefangAlpha") .. ") ก่อน" or ""), N.note ~= "" and "\nรอบล่าสุด: " .. N.note or "")
+    return ("ถัดไป: %s • ล้ม %s แล้วไปเลย (ไปสู้เองตอนเลเวล %d ตอนนี้ %d)\n%s%s"):format(i.name, W.name(i.boss), i.need, level(), s .. (floorNo() == 2 and not W.iceOpen() and "\nทะเลน้ำแข็งยังปิด: ล้ม Rimefang Alpha (Lv." .. W.lv("RimefangAlpha") .. ") ก่อน" or ""), N.note ~= "" and "\nรอบล่าสุด: " .. N.note or "")
 end
 ---------------------------------------------------------------- บอสในหอคอย (มอนข้างในไม่โหลดจนกว่าจะเข้าไป เลยต้องเข้าแล้วเดินดูทีละห้อง)
 local Tw = { wait = 0, went = {}, got = {}, deaths = 0, empty = 0, KIND = W.ELITE, LAST = "Bramwell" }
@@ -3039,17 +2773,13 @@ function Brain.step() -- true = ทำงานไปแล้ว
         local _, n = I.junk(Cfg.sellRar, Cfg.sellCat)
         if n >= math.max(1, Cfg.sellAt) then
             if I.sell() == 0 then I.next.sell = os.clock() + 120 end
-            I.tripAt = 0 -- ไหนๆ ก็มาถึงเมืองแล้ว ทำธุระอื่นต่อเลย
             return true
         end
     end
-    if not Mv.nat() or (I.tripAt or 0) < os.clock() then -- เดินเท้า: รวมธุระในเมืองเป็นรอบๆ ห่างกัน 5 นาที
-        if Cfg.kaitun and I.due("gear", 20) and K.gear() then I.trip = true; return true end
-        if Cfg.upgrade and I.due("up", 12) and U.upgrade() then I.trip = true; return true end
-        if Cfg.dismantle and I.due("dis", 45) and U.dismantle() then I.trip = true; return true end
-        if Cfg.craft and I.due("craft", 12) and U.craft() then I.trip = true; return true end
-        if I.trip then I.trip = nil; I.tripAt = os.clock() + 300 end
-    end
+    if Cfg.kaitun and I.due("gear", 20) and K.gear() then return true end
+    if Cfg.upgrade and I.due("up", 12) and U.upgrade() then return true end
+    if Cfg.dismantle and I.due("dis", 45) and U.dismantle() then return true end
+    if Cfg.craft and I.due("craft", 12) and U.craft() then return true end
     if Cfg.arrows and I.due("arrow", 15) then
         local _, ranged = F.reach()
         local _, _, d = I.item(DV("", "Equipment", "Weapon"))
@@ -3535,8 +3265,6 @@ do
         top.h = 76
         local k = Ui.card(P, 1, "ไก่ตัน")
         Ui.toggle(k, "kaitun", "เปิดไก่ตัน (ทำให้หมด)", "เริ่มจากตัวใหม่เลเวล 1 ได้เลย"); local kt = Ui.note(k, "", 7)
-        Ui.choice(k, "moveMode", "วิธีไป", { "วาร์ปทันที", "บินลื่นๆ", Mv.NAT })
-        Ui.toggle(k, "safe", "ยืนจุดที่มอนตีไม่ถึง", "ลอยเหนือหัวมอน เราตีถึง มันตีไม่ถึง")
         Ui.toggle(k, "kaiRest", "ไก่ตัน: เลือดน้อยหนีไปพัก", "ปิดไว้ = ตีจนตาย เกิดใหม่แล้วกลับไปตีต่อ")
         Ui.toggle(k, "fast", "ตีเร็วสุด", "ฟันต่อเนื่องเท่าที่เกมให้ฟันได้"); Ui.toggle(k, "gather", "รวมมอน", "ล่อมอนมากองแล้วตีทีเดียว")
         Ui.slider(k, "questRound", "ทำเควสรอบละ", 1, 15, 1, " อัน"); Ui.slider(k, "bossRound", "แล้วตีบอส", 1, 10, 1, " ตัว")
@@ -3696,7 +3424,7 @@ do
     ---- เดินทาง
     P = Ui.page("travel", "🧭", "เดินทาง", "บินไปจุดต่างๆ และเปิดบีคอน")
     do
-        local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "วาร์ปทันที", "บินลื่นๆ", Mv.NAT }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "แบบในเกม = วิ่งบนพื้นและยืนสู้ ไม่กินสตามินา แต่ช้ากว่าบิน ทางที่เดินไม่ได้จะลอยข้ามให้", 2, Th.gold)
+        local a = Ui.card(P, 1, "การเคลื่อนที่"); Ui.choice(a, "moveMode", "วิธีไป", { "วาร์ปทันที", "บินลื่นๆ" }); Ui.slider(a, "speed", "ความเร็วบิน", 40, 400, 10, " ม./วิ"); Ui.note(a, "บินช้าๆ ปลอดภัยกว่า วาร์ปไกลๆ เสี่ยงโดนเกมจับ", 1, Th.gold)
         local nw = Ui.card(P, 1, "โลกถัดไป")
         Ui.toggle(nw, "nextWorld", "ไปโลกใหม่ให้เอง", "ล้มบอสในหอคอย เปิดประตู แล้วข้ามไป"); local nt = Ui.note(nw, "", 5)
         Ui.button(nw, "ไปโลกถัดไปตอนนี้", function() X.manualJob("world", function() X.N.wait = 0; X.N.step(); if X.N.note ~= "" then notify("ไปโลกถัดไปไม่สำเร็จ", X.N.note, "bad") end end) end, "main")
@@ -3775,7 +3503,7 @@ function X.destroy()
     for p in Mv.parts do if p.Parent then p.CanCollide = true end end
     if had then local _, _, r = char(); if r then local g = Mv.ground(r.Position, 400); if g then r.CFrame = CFrame.new(g + V3(0, 3.5, 0)) end end end
     Cfg.lowGfx = false; pcall(X.hook.lowGfx, false); pcall(X.hook.no3d, false)
-    for _, c in X.conns do pcall(function() c:Disconnect() end) end; pcall(Mv.stopWalk)
+    for _, c in X.conns do pcall(function() c:Disconnect() end) end
     if X.gui then X.gui:Destroy() end
     if env.__AscendiaTH == X then env.__AscendiaTH = nil end
 end
