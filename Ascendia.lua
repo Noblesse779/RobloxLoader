@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.8"
+local VERSION = "3.9"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -87,7 +87,7 @@ local Cfg = {
     walk = false, walkSpeed = 40, infJump = false, noRag = true, noclip = false, fly = false, flySpeed = 80,
     espBoss = false, espMob = false, espPlayer = false, espChest = false,
     -- ระบบ
-    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 8, world = 0, picks = {},
+    autoEnter = true, slot = "เล่นล่าสุด", kaitun = false, kaiRest = false, kaiOff = {}, kaiMove = false, coded = 0, cfgVer = 9, world = 0, picks = {},
     antiAfk = false, lowGfx = false, no3d = false, rejoin = false, autorun = false, smallFirst = true,
 }
 local DEFAULTS = {}
@@ -123,6 +123,8 @@ function Store.load()
     if (tonumber(t.cfgVer) or 1) < 6 then Cfg.tower = false end -- v3.2 ไม่ไล่ตีบอสทุกห้องในหอคอยแล้ว ลงไปตีตัวที่เปิดประตูโลกตัวเดียว (ปิดให้ครั้งเดียว เปิดเองทีหลังได้)
     if (tonumber(t.cfgVer) or 1) < 7 then Cfg.weak = {} end -- v3.7 ตีบอสจนกว่าจะตาย: ล้างรายชื่อที่เคยข้ามไว้ (ครั้งเดียว)
     if Cfg.moveMode ~= "วาร์ปทันที" and Cfg.moveMode ~= "บินลื่นๆ" then Cfg.moveMode = "บินลื่นๆ" end -- v3.8 กลับไปใช้การเคลื่อนที่แบบ v3.3: วิธีไป "แบบในเกม" ไม่มีแล้ว
+    if Cfg.kaiOff.quest then Cfg.kaiOff = table.clone(Cfg.kaiOff); Cfg.kaiOff.quest = nil end -- v3.9 เลิกจำว่าเคยปิดเควส: ไก่ตันไม่มีเควส = ตีมอนตัวเดิมวนไม่จบ
+    if Cfg.kaitun and (from or (tonumber(t.cfgVer) or 1) < 9) then Cfg.quest = true end -- ไอดีใหม่ที่รับค่ามาจากไอดีอื่น / คนที่ปิดค้างจากรุ่นก่อน (ครั้งเดียว)
     Cfg.cfgVer = DEFAULTS.cfgVer; Store.from = from
 end
 function Store.save()
@@ -797,7 +799,7 @@ function F.fight(e, boss, valid) -- ตีตัวนี้จนตาย ค�
         end
         if os.clock() - hpAt > 4 and I_due("menu", 4) then X.I.closeMenu() end -- เมนูเกมเปิดค้าง = เกมหยุดตีให้
         F.native(Cfg.m1, Cfg.skills)
-        say((dodging and "หลบสกิล • " or "กำลังตี • ") .. nm .. " " .. math.ceil(e.h.Health / math.max(1, e.h.MaxHealth) * 100) .. "%")
+        say((dodging and "หลบสกิล • " or "กำลังตี • ") .. nm .. " " .. math.ceil(e.h.Health / math.max(1, e.h.MaxHealth) * 100) .. "%" .. (not boss and F.note or ""))
         task.wait(0.06)
     end
     return "stop"
@@ -1182,12 +1184,14 @@ function Q.offers() -- เควสที่รับได้ตอนนี้
     local QD = G.mod("Data.Quests"); if not QD then return {} end
     local t = now(); local win, hour = QD.Window(t), QD.MinibossHour(t)
     local act = Q.active(); local taken = D("Quests", "Taken"); local out = {}
+    local c = { all = 0, took = 0, no = 0 }; Q.count = c
     for bid, pos in Q.boards() do
         local function add(list, mark)
             for _, id in list or {} do
                 local d = QD.Definitions[id]
                 local tk = taken and taken:FindFirstChild(id)
                 local bs = d and Q.isBoss(d)
+                if d then c.all += 1; if act[id] or tk and tk.Value == mark then c.took += 1 elseif (Q.fail[id] or 0) >= os.clock() then c.no += 1 end end
                 if d and not act[id] and not (tk and tk.Value == mark) and type(d.Objective) == "table" and d.Objective.Kind == "Defeat"
                     and Cfg.questTiers[d.Tier] and (d.LevelRequirement or 1) <= level() and Q.canHunt(d.Objective.Mob)
                     and (bs or W.lv(d.Objective.Mob) <= level() + math.max(4, Cfg.levelGap)) and (Q.fail[id] or 0) < os.clock() then
@@ -1201,6 +1205,14 @@ function Q.offers() -- เควสที่รับได้ตอนนี้
     local T = { F = 1, C = 2, B = 3, A = 4, S = 5 }
     table.sort(out, function(a, b) if a.pick ~= b.pick then return a.pick end if T[a.tier] ~= T[b.tier] then return (T[a.tier] or 0) > (T[b.tier] or 0) end if a.lv ~= b.lv then return a.lv > b.lv end return a.id < b.id end)
     return out
+end
+function Q.why() -- ทำไมตอนนี้ไม่มีเควสให้ทำ
+    if not Cfg.quest then return "เควสปิดอยู่" end
+    local c = Q.count or { all = 0, took = 0, no = 0 }
+    if c.all == 0 then return "อ่านเควสบนกระดานไม่ได้" end
+    if c.no > 0 then return ("เกมไม่ให้รับเควส %d อัน"):format(c.no) end
+    local QD = G.mod("Data.Quests"); local ok, sec = false, nil; if QD and QD.SecondsLeft then ok, sec = G.call(QD.SecondsLeft, now()) end
+    return "เควสรอบนี้หมดแล้ว" .. (ok and tonumber(sec) and " รอบใหม่อีก " .. clock(sec) or "")
 end
 function Q.exists(t) -- ในเกมมีเควสให้ล่ามอน/บอสตัวนี้ไหม
     if not Q.known then
@@ -2824,8 +2836,10 @@ function Brain.step() -- true = ทำงานไปแล้ว
     if Cfg.farm then
         local set = F.mobSet()
         if next(set) then
-            if Cfg.quest and I.due("noquest", 300) then local QD = G.mod("Data.Quests"); local ok, sec = false, nil; if QD and QD.SecondsLeft then ok, sec = G.call(QD.SecondsLeft, now()) end; log("เควสที่รับได้หมดแล้ว ตีมอนรอรอบใหม่" .. (ok and tonumber(sec) and " อีก " .. clock(sec) or "")) end
-            return F.hunt(set, valid)
+            if Cfg.quest and I.due("noquest", 300) then log(Q.why() .. " • ตีมอนรอ", (Q.count and (Q.count.all == 0 or Q.count.no > 0)) and "gold" or nil) end
+            F.note = (Cfg.quest or Cfg.kaitun) and " • " .. Q.why() or nil
+            local done = F.hunt(set, valid); F.note = nil
+            return done
         end
         say("ยังไม่ได้เลือกมอน (เลือกที่หน้า ฟาร์มมอน)"); return false
     end
@@ -3244,7 +3258,7 @@ X.hook.kaitun = function(v)
     for _, k in KAITUN do if not Cfg[k] and not Cfg.kaiOff[k] then X.set(k, true) end end
 end
 function X.touch(k, v) -- จำว่าผู้ใช้ปิดอะไรเอง ไก่ตันรอบหน้าจะไม่เปิดทับ
-    if not table.find(KAITUN, k) or k == "farm" or k == "autoLevel" or (not Cfg.kaitun and (k == "boss" or k == "quest")) then return end
+    if not table.find(KAITUN, k) or k == "farm" or k == "autoLevel" or k == "quest" or (not Cfg.kaitun and k == "boss") then return end
     Cfg.kaiOff = table.clone(Cfg.kaiOff); Cfg.kaiOff[k] = not v or nil; Store.dirty = true
 end
 do
@@ -3296,7 +3310,7 @@ do
             tiles[4][1].Text = comma(F.bossKills); local up = 0; for _, q in W.bosses() do if q.alive and not q.guess then up += 1 end end; tiles[4][2].Text = "ตอนนี้เกิดอยู่ " .. up .. " ตัว"
             local i = 0
             for _, q in Q.active() do if i < 3 then i += 1; local o = q.def.Objective; ql[i].a.Text = q.def.Name; ql[i].b.Text = type(o) == "table" and o.Count and (math.floor(q.got) .. "/" .. o.Count) or ""; ql[i].d.BackgroundColor3 = Th.a end end
-            for n = i + 1, 3 do ql[n].a.Text = "ว่าง"; ql[n].b.Text = ""; ql[n].d.BackgroundColor3 = Th.line end
+            for n = i + 1, 3 do ql[n].a.Text = n == 1 and Cfg.kaitun and not Cfg.quest and "ว่าง • สวิตช์เควสปิดอยู่" or "ว่าง"; ql[n].b.Text = ""; ql[n].d.BackgroundColor3 = Th.line end
             if P.lv ~= X.logVer then P.lv = X.logVer; for n = 1, 9 do local v = X.log[n]; ll[n].Text = v and (v[1] .. "  " .. v[2]) or (n == 1 and "ยังไม่มีอะไรเกิดขึ้น" or ""); ll[n].TextColor3 = v and (v[3] == "gold" and Th.gold or v[3] == "bad" and Th.bad or v[3] == "ok" and Th.ok) or Th.dim end end
         end
     end
@@ -3351,7 +3365,7 @@ do
             if os.clock() < (P.at or 0) then return end; P.at = os.clock() + 2
             local l, seen = {}, {}; for _, q in Q.offers() do if not seen[q.id] then seen[q.id] = true; table.insert(l, q) end end; for i = 1, 8 do local q = l[i]; ln[i].r.Visible = q ~= nil; if q then ln[i].a.Text = q.name; ln[i].b.Text = "ระดับ " .. q.tier; ln[i].d.BackgroundColor3 = Th.gold end end
             local QD = G.mod("Data.Quests"); local ok, s; if QD and QD.SecondsLeft then ok, s = G.call(QD.SecondsLeft, now()) end
-            nt.Text = (#l == 0 and "ไม่มีเควสที่ตรงเงื่อนไข • " or "") .. (ok and tonumber(s) and "เปลี่ยนรอบใน " .. clock(s) or "")
+            nt.Text = (#l == 0 and Q.count and Q.count.no > 0 and Q.why() .. " • " or #l == 0 and "ไม่มีเควสที่ตรงเงื่อนไข • " or "") .. (ok and tonumber(s) and "เปลี่ยนรอบใน " .. clock(s) or "")
         end
     end
     ---- ของ
