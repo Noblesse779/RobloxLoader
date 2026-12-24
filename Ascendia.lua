@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.3"
+local VERSION = "3.4"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -15,10 +15,42 @@ local function tell(title, text, sec) -- แจ้งเตือนของ Ro
     end)
 end
 tell("Ascendia v" .. VERSION, "กำลังเปิดสคริปต์...", 4)
-local function boot()
 local env = (getgenv and getgenv()) or _G
+local start
+-- กันเปิดซ้อน: ตัวรันเปิดให้เอง + คำสั่งรันต่อหลังย้ายแมพ อาจมาพร้อมกันตอนแมพยังโหลดไม่เสร็จ ต้องเหลือหน้าต่างเดียว
+local function guard(X, run, rivals)
+    local born = os.clock()
+    local shut = X.destroy
+    function X.close() if env.__AscendiaRun == run then env.__AscendiaRun = nil end; shut() end -- ผู้ใช้กดปิดเอง
+    function X.destroy()
+        if not X.alive then return end
+        shut()
+        if env.__AscendiaRun ~= run or os.clock() - born > 60 then return end -- ตัวที่ใหม่กว่ามาแทน หรือผู้ใช้รันตัวอื่นเองทีหลัง
+        task.spawn(function() -- ตัวเก่า (v3.3 ลงไป) ที่เปิดตามมาเองปิดเราไป: รอมันขึ้นแล้วปิดมัน เปิดตัวใหม่กลับมา
+            local stop, o = os.clock() + 30, nil
+            repeat task.wait(0.2); o = env.__AscendiaTH until o and o ~= X and o.destroy or os.clock() > stop or env.__AscendiaRun ~= run
+            if env.__AscendiaRun ~= run then return end
+            if o and o ~= X and o.destroy then pcall(o.destroy) end
+            start()
+        end)
+    end
+    task.spawn(function()
+        while X.alive do
+            if env.__AscendiaRun ~= run then X.destroy() return end
+            local o = env.__AscendiaTH
+            if o ~= X then if o and not table.find(rivals, o) then table.insert(rivals, o) end; env.__AscendiaTH = X end
+            for i = #rivals, 1, -1 do local q = rivals[i]; if q.destroy then table.remove(rivals, i); pcall(q.destroy); env.__AscendiaTH = X end end
+            task.wait(0.2)
+        end
+    end)
+end
+local function boot()
+local run, rivals = {}, {}
+env.__AscendiaRun = run -- ตัวที่เริ่มทีหลังสุดได้ทำงาน
 if env.__AscendiaTH and env.__AscendiaTH.destroy then pcall(env.__AscendiaTH.destroy) end
 if not game:IsLoaded() then game.Loaded:Wait() end
+if env.__AscendiaRun ~= run then return end
+if env.__AscendiaTH then table.insert(rivals, env.__AscendiaTH) end
 
 local Sv = setmetatable({}, { __index = function(t, k) local s = game:GetService(k); rawset(t, k, s); return s end })
 local LP = Sv.Players.LocalPlayer
@@ -1790,7 +1822,8 @@ local H = {}
 local SELF = "https://raw.githubusercontent.com/Noblesse779/RobloxLoader/claude/laughing-dirac-lxunj4/Ascendia.lua"
 function H.queue(force)
     local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-    if q and (Cfg.autorun or force) and not H.queued then H.queued = true; pcall(q, ('task.wait(4); ((getgenv and getgenv()) or _G).__AscendiaSmall = %d; loadstring(game:HttpGet("%s"))()'):format(game.PlaceId, SELF)) end
+    if q and (Cfg.autorun or force) and env.__AscendiaQueued ~= game.JobId then env.__AscendiaQueued = game.JobId; -- เซิร์ฟละครั้งเดียว ถึงจะรันสคริปต์ซ้ำ
+        pcall(q, ('task.wait(4); ((getgenv and getgenv()) or _G).__AscendiaSmall = %d; loadstring(game:HttpGet("%s"))()'):format(game.PlaceId, SELF)) end
 end
 ---- รันครั้งแรก: ไปเซิร์ฟที่คนน้อยที่สุดก่อนเริ่มงาน (แมพละครั้งเดียว ย้ายเสร็จแล้วไม่ย้ายซ้ำ)
 local MARK = "AscendiaTH/small_" .. tostring(LP.UserId) .. ".json"
@@ -3166,7 +3199,7 @@ do
     on(Sv.UserInputService.InputBegan, function(i, busy) if not busy and i.KeyCode == Enum.KeyCode.RightShift then Ui.show(not win.Visible) end end)
     topBtn(W_ - SIDE - 80, "–", Th.dim, function() Ui.show(false) end)
     local armed = 0
-    topBtn(W_ - SIDE - 46, "X", Th.bad, function() if os.clock() < armed then X.destroy() else armed = os.clock() + 3; notify("ปิดสคริปต์?", "กด X อีกครั้งใน 3 วิ เพื่อปิดทั้งหมด", "bad") end end)
+    topBtn(W_ - SIDE - 46, "X", Th.bad, function() if os.clock() < armed then X.close() else armed = os.clock() + 3; notify("ปิดสคริปต์?", "กด X อีกครั้งใน 3 วิ เพื่อปิดทั้งหมด", "bad") end end)
     box(topBtn(W_ - SIDE - 114, "", Th.gold, function() X.stopAll(); notify("หยุดทุกอย่างแล้ว", "ปิดงานออโต้ทั้งหมด") end), 9, 9, 10, 10, Th.gold, 2)
     function Ui.tick()
         local busy = Brain.any() or X.manual ~= nil
@@ -3427,7 +3460,7 @@ do
         local c = Ui.card(P, 2, "เซิร์ฟเวอร์"); Ui.button(c, "ย้ายเซิร์ฟ", function() task.spawn(H.hop) end, nil, 1); Ui.button(c, "เข้าเซิร์ฟใหม่", H.rejoin, nil, 2)
         Ui.toggle(c, "smallFirst", "รันแล้วไปเซิร์ฟคนน้อยสุดก่อน", "ย้ายครั้งเดียวตอนเริ่ม แล้วทำงานต่อให้เอง")
         local d = Ui.card(P, 2, "การตั้งค่า"); local sv = Ui.note(d, "", 2); P.tick = function() sv.Text = Store.err and ("บันทึกไม่ได้: " .. Store.err) or ("บันทึกให้เองทุกครั้งที่กดเปลี่ยน ใช้ร่วมกันทุกไอดี\n" .. (Store.at and "บันทึกล่าสุด " .. Store.at or "ยังไม่มีอะไรเปลี่ยน")); sv.TextColor3 = Store.err and Th.bad or Th.dim end; Ui.button(d, "คืนค่าเริ่มต้นทั้งหมด", function() X.stopAll(); for k, v in DEFAULTS do local n = type(v) == "table" and table.clone(v) or v; if type(v) == "table" or Cfg[k] ~= v then X.set(k, n) end end; notify("คืนค่าเริ่มต้นแล้ว", "ปิดทุกฟังก์ชัน") end)
-        Ui.button(d, "ปิดสคริปต์", function() X.destroy() end, "bad")
+        Ui.button(d, "ปิดสคริปต์", function() X.close() end, "bad")
         local e = Ui.card(P, 2, "วิธีใช้"); Ui.note(e, "• RightShift หรือปุ่มกลม A = ซ่อน/โชว์\n• สี่เหลี่ยมทองบนหัว = หยุดทุกอย่างทันที\n• เกมนี้มีระบบจับโกงที่แบนได้จริง สคริปต์กันให้ไม่ได้ และวาร์ปเสี่ยงกว่าบิน", 5)
     end
     for _, p in Ui.tabs do Ui.layout(p) end
@@ -3447,6 +3480,7 @@ function X.destroy()
     if X.gui then X.gui:Destroy() end
     if env.__AscendiaTH == X then env.__AscendiaTH = nil end
 end
+guard(X, run, rivals)
 X.cfg, X.Q, X.B, X.I, X.U, X.T, X.W, X.Mv, X.G, X.Ui, X.Brain, X.E, X.H, X.L = Cfg, Q, B, I, U, T, W, Mv, G, Ui, Brain, E, H, L
 task.spawn(function() while X.alive do pcall(E.draw); task.wait(0.2) end end)
 task.spawn(function() while X.alive do local ok, e = pcall(Ui.tick); if not ok and X.uiErr ~= e then X.uiErr = e; warn("[AscendiaTH] UI " .. tostring(e)) end; task.wait(0.3) end end)
@@ -3460,8 +3494,11 @@ task.spawn(function()
     if X.alive then Brain.loop() end
 end)
 end
+function start()
 local ok, err = xpcall(boot, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 if not ok then -- พังตอนเปิด: บอกบนจอเลย ไม่ต้องเปิดคอนโซลหา
     warn("[AscendiaTH] เปิดไม่ขึ้น v" .. VERSION .. ": " .. err)
     tell("Ascendia เปิดไม่ขึ้น", err:match("^[^\n]*"):sub(1, 180), 30)
 end
+end
+start()
