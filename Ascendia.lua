@@ -4,7 +4,7 @@
     ทุกฟังก์ชันปิดไว้ก่อน เปิดเองทีละอัน หรือกดปุ่ม "เปิดชุดแนะนำ" ที่หน้าหลัก
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.9"
+local VERSION = "3.10"
 
 local function tell(title, text, sec) -- แจ้งเตือนของ Roblox เอง ใช้ได้แม้หน้าต่างสคริปต์ยังไม่ขึ้น
     task.spawn(function()
@@ -1180,8 +1180,19 @@ function Q.boards()
     for id, p in out do if W.shut(p) or (Q.lost[id] or 0) > os.clock() then out[id] = nil end end
     return out
 end
+function Q.step() -- ขั้นของไกด์โลก 1 ที่ตัวละครค้างอยู่, true = ขั้นนี้กระดานเปิดแล้ว | nil = ไม่ติดไกด์
+    local s = LP:GetAttribute("GuideStep")
+    if floorNo() ~= 1 or type(s) ~= "string" or s == "" or s == "Done" or s == "None" or s:sub(1, 4) == "Lazy" then return nil end
+    local On = G.mod("Data.Onboarding")
+    for _, v in On and On.Steps or {} do if v.Id == s then return s, v.Free == true end end
+    return s, false
+end
+function Q.gated() -- เกมยังไม่เปิดกระดานให้ (ไม่ว่ารับเควสไหนเซิร์ฟเวอร์ก็ปฏิเสธ)
+    local s, free = Q.step(); return s ~= nil and not free or (Q.gate or 0) > os.clock()
+end
 function Q.offers() -- เควสที่รับได้ตอนนี้ {id, board, pos, tier, lv}
     local QD = G.mod("Data.Quests"); if not QD then return {} end
+    if Q.gated() then return {} end
     local t = now(); local win, hour = QD.Window(t), QD.MinibossHour(t)
     local act = Q.active(); local taken = D("Quests", "Taken"); local out = {}
     local c = { all = 0, took = 0, no = 0 }; Q.count = c
@@ -1208,6 +1219,7 @@ function Q.offers() -- เควสที่รับได้ตอนนี้
 end
 function Q.why() -- ทำไมตอนนี้ไม่มีเควสให้ทำ
     if not Cfg.quest then return "เควสปิดอยู่" end
+    if Q.gated() then return "ต้องผ่านไกด์ของเกมก่อน กระดานเควสถึงจะเปิด" end
     local c = Q.count or { all = 0, took = 0, no = 0 }
     if c.all == 0 then return "อ่านเควสบนกระดานไม่ได้" end
     if c.no > 0 then return ("เกมไม่ให้รับเควส %d อัน"):format(c.no) end
@@ -1248,7 +1260,11 @@ function Q.takeAt(of, keep, wait) -- ไปกระดานของเคว�
         if o.board == bid and n < Q.max() and X.alive and keep(o) then
             local r, err = G.req("Quests", { Action = "Take", Id = o.id })
             if r and r.ok then n += 1; got += 1; table.insert(ids, o.id); log("รับเควส " .. o.name .. " (" .. o.tier .. ")", "ok")
-            else Q.fail[o.id] = os.clock() + wait; log("รับเควส " .. o.name .. " ไม่ได้: " .. tostring(r and r.message or err)) end
+            else
+                local why = tostring(r and r.message or err)
+                Q.fail[o.id] = os.clock() + wait; log("รับเควส " .. o.name .. " ไม่ได้: " .. why)
+                if why:lower():find("guide", 1, true) then Q.gate = os.clock() + 120; break end -- ติดไกด์ = อันอื่นก็ไม่ได้เหมือนกัน
+            end
         end
     end
     local stop = os.clock() + 2 -- รอข้อมูลเควสลงมาก่อน ไม่งั้นจะนึกว่ายังไม่ได้รับ
@@ -2762,6 +2778,69 @@ function Sc.run(only)
     if not N.ready() then N.leave() end
     return true
 end
+-- ไกด์โลก 1: ยังทำไม่จบ เกมล็อกกระดานเควสทุกอัน ต้องพาทำทีละขั้นตามที่เกมสั่ง
+Q.GUIDE = { Offer = "ข้ามไกด์", Board = "ไปที่กระดาน", TakeQuests = "รับเควสแรก", PinQuests = "ปักหมุดเควส", CloseBoard = "ปิดกระดาน", DrawWeapon = "ชักอาวุธ", Sprint = "วิ่ง", Dodge = "หลบ", Parry = "ปัดป้อง", Slimes = "ตีสไลม์", Blacksmith = "ไปโรงตีเหล็ก", Craft = "คราฟเกราะหนัง", Equip = "ใส่เกราะหนัง", CloseForge = "ปิดโรงตีเหล็ก", Arrows = "ซื้อธนู", BoarTrouble = "รับเควส Boar Trouble", PinBoar = "ปักหมุดเควส", Reveal = "ไปหาหมูป่า", TravelHome = "กลับเมือง" }
+function Q.guide() -- true = ทำขั้นของไกด์อยู่
+    local s, free = Q.step()
+    if not s or free then
+        if Q.gs then Q.gs, Q.gate, Q.wait = nil, nil, 0; table.clear(Q.fail); log("ผ่านไกด์แล้ว กระดานเควสเปิดให้รับ", "gold") end
+        return false
+    end
+    if Q.gs ~= s then Q.gs, Q.gt, Q.gwait, Q.seenBoar = s, os.clock(), 0, nil; log("ไกด์ของเกมล็อกกระดานอยู่ ทำขั้น: " .. (Q.GUIDE[s] or s), "gold") end
+    if (Q.gwait or 0) > os.clock() then return false end
+    if os.clock() - Q.gt > 150 then
+        Q.gt, Q.gwait, Q.seenBoar = os.clock() + 120, os.clock() + 120, nil
+        log("ไกด์ขั้น " .. (Q.GUIDE[s] or s) .. " ยังไม่ผ่าน ไปฟาร์มก่อน 2 นาทีแล้วลองใหม่", "bad"); return false
+    end
+    local On, QD = G.mod("Data.Onboarding"), G.mod("Data.Quests"); if not (On and QD) then return false end
+    local function still() return X.alive and Q.step() == s end
+    local function rest(t) local stop = os.clock() + t; while still() and os.clock() < stop do task.wait(0.1) end return true end
+    local function tell(a) return G.req("Guide", { Action = a }) end
+    say("ทำไกด์ของเกม • " .. (Q.GUIDE[s] or s))
+    if s == "Offer" then -- เกมถามเองว่าจะข้ามไกด์ไหม
+        local r, err = tell("Skip"); if not (r and r.ok) then log("ข้ามไกด์ไม่ได้: " .. tostring(r and r.message or err)) end
+        return rest(5)
+    elseif s == "DrawWeapon" or s == "Dodge" or s == "Parry" or s == "Slimes" then return F.hunt({ Slime = true }, still)
+    elseif s == "Sprint" then
+        local _, _, r = char(); if not r then return true end
+        F.native(false, false); Mv.release()
+        G.req("Sprint", { sprinting = true })
+        Mv.go(r.Position + V3(0, 0, distTo(On.Places.Slimes) > 80 and 60 or -60), 3); rest(1)
+        if X.alive then G.req("Sprint", { sprinting = false }) end
+        return rest(1)
+    elseif s == "Blacksmith" or s == "Craft" then
+        if not I.toForge() then return rest(1) end
+        tell("Opened")
+        if s == "Craft" then local r, err = G.req("Forge", { Action = "Craft", Id = "LeatherArmor" }); if not (r and r.ok) then log("คราฟเกราะหนังไม่ได้: " .. tostring(r and r.message or err)) end end
+        rest(10); tell("Closed"); return true
+    elseif s == "Equip" then
+        for _, o in D("Inventory", "Armors") and D("Inventory", "Armors"):GetChildren() or {} do
+            local id = o:FindFirstChild("ItemId")
+            if id and id.Value == "LeatherArmor" then G.req("Inventory", { Action = "EquipArmor", Id = o.Name }); break end
+        end
+        return rest(5)
+    elseif s == "CloseForge" or s == "CloseBoard" then tell("Closed"); return rest(4)
+    elseif s == "Reveal" then
+        if Q.seenBoar then return F.hunt({ Boar = true }, still) end -- ไปยืนแล้วยังไม่ผ่าน: ตีหมูป่าต่อเลย
+        F.native(false, false)
+        if Mv.goGround(On.RevealPathPoint or On.RevealSpot, 3) then rest(4); Q.seenBoar = true end
+        return true
+    end
+    local want = LP:GetAttribute("GuideBoard"); want = type(want) == "string" and want ~= "" and want:split(",") or On.BoardQuests[s] or {}
+    local act, n = Q.active(); local of, held = {}, 0
+    local at = Q.boards()[QD.HomeBoard] or On.Places.Board
+    for _, id in want do
+        local d = QD.Definitions[id]
+        if act[id] then held += 1 elseif d and (Q.fail[id] or 0) < os.clock() then table.insert(of, { id = id, board = QD.HomeBoard, pos = at, tier = d.Tier, name = d.Name }) end
+    end
+    if #of > 0 and n >= Q.max() then return false end -- ช่องเควสเต็ม ทำที่ถืออยู่ให้จบก่อน
+    if #of == 0 and held < #want then return rest(1) end
+    F.native(false, false)
+    if distTo(at) > 20 and not Mv.goGround(at + V3(0, -4, 10), 3) then return true end
+    tell("Opened"); rest(0.5)
+    if #of > 0 then Q.takeAt(of, function() return true end, 40) end
+    tell("Closed"); return rest(3)
+end
 local Brain = {}
 function Brain.fighting() return Cfg.farm or Cfg.boss or Cfg.quest end
 function Brain.any() return Brain.fighting() or Cfg.chest or Cfg.sell or Cfg.upgrade or Cfg.craft or Cfg.dismantle or Cfg.arrows or Cfg.pray and X.here("pray") end
@@ -2781,6 +2860,7 @@ end
 function Brain.step() -- true = ทำงานไปแล้ว
     Q.round()
     if Cfg.chest and Q.chest() then return true end
+    if Cfg.quest and Q.guide() then return true end
     if Cfg.sell and I.due("sell", 10) then
         local _, n = I.junk(Cfg.sellRar, Cfg.sellCat)
         if n >= math.max(1, Cfg.sellAt) then
