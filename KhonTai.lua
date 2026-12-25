@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.1"
+local VERSION = "1.2"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -32,7 +32,9 @@ local function on(sig, fn) local c = sig:Connect(fn); table.insert(X.conns, c); 
 local function trim(e) return (tostring(e):gsub("^.-:%d+: ", "")) end
 local function say(s) X.status = s end
 local function log(s, kind)
-    table.insert(X.log, 1, { os.date("%H:%M"), s, kind })
+    local top = X.log[1]
+    if top and top.raw == s then top.n += 1; top[1], top[2] = os.date("%H:%M"), s .. " (x" .. top.n .. ")" return end -- ข้อความซ้ำ นับรวมบรรทัดเดียว
+    table.insert(X.log, 1, { os.date("%H:%M"), s, kind, raw = s, n = 1 })
     if #X.log > 60 then table.remove(X.log) end
 end
 local function comma(n)
@@ -62,7 +64,7 @@ do
     end)
     if not ok then tell("สคริปต์คนใต้", "เกมอัปเดตจนสคริปต์อ่านไม่ได้: " .. trim(e), 12) return end
     G.Text = maybe("Text"); G.CastBoat = maybe("CastBoat"); G.RaftMarkers = maybe("RaftMarkers")
-    G.CageRim = maybe("CageRim"); G.Plots = maybe("Config", "Plots"); G.Orchard = maybe("Config", "Orchard"); G.Claim = maybe("OrchardClaim")
+    G.Orchard = maybe("Config", "Orchard"); G.Claim = maybe("OrchardClaim")
     G.Trunk = maybe("CoconutTrunk"); G.Climb = maybe("Config", "CoconutClimb"); G.Crab = maybe("Config", "CrabTrap"); G.Garden = maybe("Config", "Garden")
     G.Escape = maybe("Config", "JailEscape"); G.Tutor = maybe("Config", "Tutorial")
     if G.Orchard and G.Orchard.applyChisel then pcall(G.Orchard.applyChisel) end
@@ -118,8 +120,20 @@ local Brain = { stand = nil, away = nil }
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
 ---------------------------------------------------------------- เดินทาง: วาร์ป หรือ เดิน (เลือกได้)
-local Walk = { jump = 0, snap = 0, noWarp = false }
-function Walk.warping() return Cfg.travel == "warp" and not Walk.noWarp end
+local Walk = { jump = 0, snap = 0, good = 0, at = nil }
+function Walk.warping() return Cfg.travel == "warp" end
+function Walk.giveUp(why) -- เซิร์ฟเวอร์ไม่ยอมให้วาร์ป: ไม่ฝืน เปลี่ยนเป็นเดินแล้วจำไว้
+    if Cfg.travel ~= "warp" then return end
+    Cfg.travel = "walk"; Walk.at = nil; save()
+    log(why .. " เปลี่ยนเป็นเดินให้แล้ว", "bad")
+end
+function Walk.pulled() -- โดนดึงกลับหลังวาร์ป (ใช้ตอนที่ยังไม่ได้เดินไปไหน)
+    local _, _, r = char()
+    if not (r and Walk.at and flat(r.Position, Walk.at) > 12) then return false end
+    Walk.at = nil; Walk.snap += 1; Walk.good = 0
+    if Walk.snap >= 2 then Walk.giveUp("เซิร์ฟเวอร์ดึงตัวกลับทุกครั้งที่วาร์ป") end
+    return true
+end
 local function rayDown(p, up, down) -- หาพื้นใต้จุดนี้ (ไม่นับตัวคน ผลไม้ น้ำ)
     local ig = {}
     for _, q in Players:GetPlayers() do if q.Character then table.insert(ig, q.Character) end end
@@ -150,28 +164,49 @@ function Walk.warp(to, near) -- true = ถึงแล้ว
     if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
     _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
     Walk.put(r, g)
-    task.wait(0.4)
-    if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
-    _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
-    if flat(r.Position, g) > 12 then -- เกมดึงตัวกลับ: ไม่ฝืน พอครบ 3 ครั้งกลับไปใช้เดิน
-        Walk.snap += 1
-        if Walk.snap >= 3 then Walk.noWarp = true; log("เกมดึงตัวกลับทุกครั้งที่วาร์ป เปลี่ยนเป็นเดินให้แทน", "bad") end
-        return false, "เกมดึงตัวกลับ"
-    end
-    Walk.snap = 0
+    Walk.at = g
+    local till = os.clock() + (Walk.good >= 2 and 0.4 or 3) -- 2 ครั้งแรกเฝ้าดูนานหน่อย เซิร์ฟเวอร์อาจดึงกลับช้า
+    repeat
+        task.wait(0.1)
+        if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
+        if not char() then return false, "ตัวละครยังไม่เกิด" end
+        if Walk.pulled() then return false, "เซิร์ฟเวอร์ดึงตัวกลับ" end
+    until os.clock() > till or not X.alive
+    Walk.good += 1
+    if Walk.good >= 2 then Walk.snap = 0 end
     return true
+end
+function Walk.path(from, to)
+    local path = game:GetService("PathfindingService"):CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+    local ok = pcall(path.ComputeAsync, path, from, to)
+    return ok and path.Status == Enum.PathStatus.Success and path:GetWaypoints() or nil
+end
+function Walk.far(from, to) -- ไกลมาก: หาช่วงที่เดินได้จริงไปทางเป้า ลองเบี่ยงซ้ายขวาเมื่อทางตรงเป็นน้ำ
+    local pts = Walk.path(from, to); if pts then return pts end
+    local base, d = math.atan2(to.Z - from.Z, to.X - from.X), flat(from, to)
+    for _, len in { 280, 160, 80 } do
+        for _, turn in { 0, 30, -30, 60, -60 } do
+            local a = base + math.rad(turn)
+            local p = from + Vector3.new(math.cos(a), 0, math.sin(a)) * len
+            local g = rayDown(p, 60, 140)
+            if g and flat(g, to) < d - 25 then pts = Walk.path(from, g); if pts then return pts end end
+        end
+    end
 end
 function Walk.go(to, near, why) -- true = ถึงแล้ว
     near = near or 4
     local stop, stuck, j = os.clock() + 90, 0, Walk.jump
+    do local _, _, r = char(); if r then stop += flat(r.Position, to) / 10 end end
     do
         local _, _, r = char()
         if r and Walk.warping() and (flat(r.Position, to) > math.max(near, 14) or math.abs(r.Position.Y - to.Y) > 10) then
             if why then say(why .. " (วาร์ป)") end
             local ok, e = Walk.warp(to, near)
             if ok then _, _, r = char(); if r and flat(r.Position, to) <= near then return true end end
+            if not ok and Walk.warping() then return false, e end
             if Walk.jump ~= j then return false, e or "กำลังหนีอยู่" end
         end
+        Walk.at = nil
     end
     while X.alive and os.clock() < stop do
         local _, h, r = char()
@@ -180,13 +215,11 @@ function Walk.go(to, near, why) -- true = ถึงแล้ว
         if flat(r.Position, to) <= near then return true end
         if why then say(why .. " (อีก " .. math.floor(flat(r.Position, to)) .. " ม.)") end
         if h.Sit then h.Sit = false; task.wait(0.4) end
-        local goal, far = to, flat(r.Position, to) > 400
-        if far then goal = r.Position + (to - r.Position).Unit * 300; goal = rayDown(Vector3.new(goal.X, r.Position.Y, goal.Z), 60, 140) or goal end -- ไกลมาก: เดินเป็นช่วง
-        local path = game:GetService("PathfindingService"):CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-        local ok = pcall(path.ComputeAsync, path, r.Position, goal)
-        local pts = ok and path.Status == Enum.PathStatus.Success and path:GetWaypoints() or nil
+        local far = flat(r.Position, to) > 60
+        local pts
+        if far then pts = Walk.far(r.Position, to) else pts = Walk.path(r.Position, to) end
         if not pts then
-            if flat(r.Position, to) > 60 then return false, Cfg.travel == "warp" and "ไปไม่ถึง" or "หาทางเดินไปไม่ได้ ลองเปลี่ยนเป็นวาร์ป" end
+            if far then return false, "หาทางเดินไปไม่ได้" end
             pts = { { Position = to, Action = Enum.PathWaypointAction.Walk } }
         end
         for i, p in pts do
@@ -197,14 +230,13 @@ function Walk.go(to, near, why) -- true = ถึงแล้ว
                 while X.alive and os.clock() - t < 3 do
                     local _, _, r2 = char(); if not r2 then return false, "ตัวละครยังไม่เกิด" end
                     if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
-                    if flat(r2.Position, p.Position) < 2.5 then moved = true break end
+                    if flat(r2.Position, p.Position) < (i == #pts and math.clamp(near - 0.5, 0.8, 2.5) or 2.5) then moved = true break end
                     if flat(r2.Position, to) <= near then h:MoveTo(r2.Position) return true end
                     task.wait(0.05)
                 end
                 if not moved then h.Jump = true; stuck += 1; break end
             end
         end
-        if far then stop = math.max(stop, os.clock() + 60) end
         if stuck >= 5 then return false, "เดินติด" end
         task.wait()
     end
@@ -407,7 +439,7 @@ function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าไ�
     while X.alive and F.bite ~= id and not F.over and os.clock() < stop do
         if rod.Parent ~= LP.Character then ask("CancelCast"); F.cast = nil; return false, "เบ็ดหลุดมือ" end
         if rod:GetAttribute("CastState") == "Bite" then break end
-        if not (want("fish") or Brain.tutFish) then ask("CancelCast"); F.cast = nil; return false, "ปิดตกปลาแล้ว" end
+        if not (want("fish")) then ask("CancelCast"); F.cast = nil; return false, "ปิดตกปลาแล้ว" end
         task.wait()
     end
     if not X.alive then ask("CancelCast"); return false, "ปิดสคริปต์แล้ว" end
@@ -593,35 +625,6 @@ function Home.anchor()
         if a and a:GetAttribute("OwnerUserId") == LP.UserId then return a, p end
     end
 end
-function Home.rim() -- ขอบกระชังที่เกมให้ยืน, ยืนอยู่แล้วหรือยัง
-    if not G.CageRim then return nil end
-    local _, _, r = char(); if not r then return nil end
-    local i, _, a, list = G.CageRim.mine(LP)
-    if not (a and list and #list > 0) then return nil end
-    if i then return r.Position, true end
-    local raft = G.Plots and a.Parent and a.Parent:FindFirstChild(G.Plots.RAFT_INSTANCE_NAME)
-    local half, at = G.CageRim.half(raft), a.CFrame:PointToObjectSpace(r.Position)
-    local spot = list[1]
-    local e = G.CageRim.point(at, spot, half)
-    local out = Vector3.new(e.X - spot.X, 0, e.Z - spot.Z)
-    out = out.Magnitude > 0.001 and out.Unit or Vector3.new(0, 0, 1)
-    return a.CFrame * (Vector3.new(e.X, G.CageRim.DECK_Y, e.Z) + out * (G.CageRim.INSET + 1.5)), false
-end
-function Home.goRim(why)
-    local p, ok = Home.rim()
-    if ok then return true end
-    if not p then
-        local a = Home.anchor(); if not a then return false, "ไม่เจอแพของเรา" end
-        Walk.load(a.Position); p, ok = Home.rim()
-        if not p then return false, "ไม่เจอกระชังของเรา" end
-    end
-    Mk.leave()
-    local went, e = Walk.go(p, 2.5, why)
-    task.wait(0.3)
-    local _, now = Home.rim()
-    if now then return true end
-    return false, went and "ยืนไม่ถึงขอบกระชัง" or e
-end
 local function hold(test) -- หยิบของในกระเป๋ามาถือ
     local c, h = char(); if not c then return nil end
     for _, box in { c, LP:FindFirstChild("Backpack") } do
@@ -679,8 +682,9 @@ function Flee.go(r, list, who)
     if (not best or score < 60) and Flee.safe and Flee.gap(Flee.safe, list) > math.max(score, 60) then best = Flee.safe end
     if not best then return false end
     Walk.jump += 1; Flee.n += 1; Flee.at = os.clock(); Flee.last = who
-    Walk.put(r, best)
-    if os.clock() - (Flee.told or -99) > 20 then Flee.told = os.clock(); log("วาร์ปหนี" .. who .. " (รวม " .. Flee.n .. " ครั้ง)", "ok") end
+    local warp = Walk.warping()
+    if warp then Walk.put(r, best); Walk.at = best else local _, h = char(); if h then h:MoveTo(best) end end
+    if os.clock() - (Flee.told or -99) > 20 then Flee.told = os.clock(); log((warp and "วาร์ปหนี" or "เดินหนี") .. who .. " (รวม " .. Flee.n .. " ครั้ง)", "ok") end
     return true
 end
 function Flee.stuck() return attr("Jailed", false) == true or attr("Cuffed", false) == true or attr("GunKnocked", false) == true or tostring(attr("ArrestState", "")) ~= "" end
@@ -691,6 +695,7 @@ task.spawn(function() -- เฝ้าระวังตลอดตอนขโ�
             local _, h, r = char()
             local hot = Steal.on or (tonumber(attr("WantedStars", 0)) or 0) > 0 or attr("ThiefTag", false) == true
             if not (r and hot and want("flee")) or Flee.stuck() then Flee.near, Flee.hp = nil, nil return end
+            if Walk.warping() and Walk.at and os.clock() - Flee.at < 0.45 and os.clock() - Flee.at > 0.2 then Walk.pulled() end
             local list, close = Flee.threats(), nil
             for _, t in list do local d = flat(r.Position, t[1]); if d <= t[3] and math.abs(r.Position.Y - t[1].Y) < 40 and (not close or d < close[2]) then close = { t[2], d } end end
             local hurt = Flee.hp and h.Health < Flee.hp - 1 and #list > 0 and Flee.gap(r.Position, list) < 80
@@ -735,7 +740,7 @@ function Steal.pick(list) -- ลูกที่คุ้มสุดที่ไ
     return best
 end
 function Steal.stand(m, t) -- จุดยืนที่เอื้อมถึงขั้ว
-    local tip, reach = m:GetAttribute("Tip"), t.reach - 0.8
+    local tip, reach = m:GetAttribute("Tip"), t.reach - 1.5
     for _, d in { 4, 6, 8, 2.5, 10, 12 } do
         for i = 0, 7 do
             local a = i * math.pi / 4
@@ -782,7 +787,7 @@ function Steal.once()
     local at = Steal.stand(m, t)
     if not at then Walk.load(m:GetAttribute("Tip")); at = Steal.stand(m, t) end
     if not at then Steal.bad[m.Name] = os.clock() + 300 return 0.1 end
-    local ok, why = Walk.go(at, 1.5, "ไปเก็บ" .. words(t.nameKey))
+    local ok, why = Walk.go(at, 2, "ไปเก็บ" .. words(t.nameKey))
     if not ok then Steal.bad[m.Name] = os.clock() + 60; say(tostring(why)) return 0.5 end
     local tool = hold(function(x) return x:GetAttribute("HarvestTool") == t.tool end)
     if not tool then
@@ -794,6 +799,20 @@ function Steal.once()
     local j, name = Walk.jump, m.Name
     say("กำลังตัด" .. words(t.nameKey))
     local a = ask("StartCut", name)
+    for i = 1, 3 do -- เซิร์ฟเวอร์บอกให้ช้าลง: ยืนนิ่งรอแล้วลองใหม่ ไม่รัว
+        if a.key ~= "TOO_FAST" or Walk.jump ~= j or not X.alive then break end
+        if Walk.pulled() then say("เซิร์ฟเวอร์ดึงตัวกลับ") return 1 end
+        say("เซิร์ฟเวอร์ให้รอก่อนตัด"); task.wait(2 + i * 2)
+        if Walk.jump == j then a = ask("StartCut", name) end
+    end
+    if Walk.pulled() then ask("CancelCut"); say("เซิร์ฟเวอร์ดึงตัวกลับ") return 1 end
+    if a.key == "TOO_FAST" then
+        Steal.slow = (Steal.slow or 0) + 1
+        if Walk.warping() and Steal.slow >= 2 then Steal.slow = 0; Walk.giveUp("วาร์ปไปแล้วเซิร์ฟเวอร์ไม่ให้ตัด")
+        elseif not Walk.warping() then fail("steal", 300, "เซิร์ฟเวอร์ยังไม่ให้ตัด พักขโมย 5 นาที") end
+        return 1
+    end
+    Steal.slow = 0
     if not (a.ok and type(a.args) == "table") then Steal.bad[name] = os.clock() + 120; say(words(a.key, a.args)); log("ตัดไม่ได้: " .. words(a.key, a.args), "bad") return 1 end
     local stop = os.clock() + (tonumber(a.args.cutTime) or 4) + 0.1
     while X.alive and os.clock() < stop and Walk.jump == j and char() do task.wait(0.05) end
@@ -811,7 +830,7 @@ function Steal.once()
 end
 function Steal.step() -- nil = ไม่มีอะไรทำ ไปตกปลาต่อ
     if not Cfg.steal or not G.Orchard or not ready("steal") then return nil end
-    if attr("TutorialNoSteal", false) == true then return nil end
+    if attr("TutorialNoSteal", false) == true and not Brain.tutGone then return nil end
     if Steal.left() <= 0 and attr("Carrying") == nil then return fail("steal", 600, "โควตาขายผลไม้วันนี้หมดแล้ว กลับไปตกปลา") and nil end
     if held() or Sell.any() and Sell.full() then return nil end
     Mk.leave()
@@ -839,7 +858,7 @@ function Coco.pickup() -- ลูกที่ตกอยู่แล้ว
 end
 function Coco.step()
     if not Cfg.coco or not (G.Trunk and G.Climb) or not ready("coco") or held() then return nil end
-    if attr("TutorialNoSteal", false) == true then return nil end
+    if attr("TutorialNoSteal", false) == true and not Brain.tutGone then return nil end
     Mk.leave(); Steal.on = true
     if Flee.near then return 0.4 end
     if attr("Carrying") ~= nil then
@@ -1019,22 +1038,22 @@ function Trap.drop()
     for _, m in Trap.mine() do if flat(Trap.pos(m), s[1]) < 14 then Trap.stand[m.Name] = s[1] end end
     return true
 end
-function Trap.step(now) -- now = บทสอนสั่งให้ทำเลย
-    if not (want("trap") or now) or not G.Crab or held() or not (ready("trap") or now) then return nil end
+function Trap.step()
+    if not want("trap") or not G.Crab or held() or not ready("trap") then return nil end
     local list, ok, why = Trap.mine(), nil, nil
     if #list == 0 then
-        if not now and money() < 1000 and (tonumber(attr("CrabTrapsOwned", 0)) or 0) == 0 then return nil end
+        if money() < 1000 and (tonumber(attr("CrabTrapsOwned", 0)) or 0) == 0 then return nil end
         ok, why = Trap.drop()
-        if ok then Up.wait.trap = os.clock() + (now and 5 or 300) end
+        if ok then Up.wait.trap = os.clock() + 300 end
     else
-        for _, m in list do if (tonumber(m:GetAttribute("Items")) or 0) >= (now and 1 or 2) and m:GetAttribute("State") == "Deployed" then ok, why = Trap.pull(m) break end end
-        if ok == nil then Up.wait.trap = os.clock() + 20; return now and 1 or nil end
+        for _, m in list do if (tonumber(m:GetAttribute("Items")) or 0) >= 2 and m:GetAttribute("State") == "Deployed" then ok, why = Trap.pull(m) break end end
+        if ok == nil then Up.wait.trap = os.clock() + 20; return nil end
     end
     if ok then Trap.miss = 0; return 0.5 end
     Trap.miss += 1
     if attr("Carrying") == "Trap" then Trap.back() end
     fail("trap", Trap.miss >= 3 and 1800 or 300, "ไซปู: " .. tostring(why))
-    return 1, true
+    return 1
 end
 
 ---------------------------------------------------------------- สวนผักบนแพ
@@ -1146,92 +1165,25 @@ function Jail.step()
     return 3
 end
 
----------------------------------------------------------------- บทสอน: ทำตามลำดับของเกมจริง ช่วงไหนไม่ผ่าน 3 รอบค่อยกดข้ามเฉพาะช่วงนั้น
-local Tut = { d = nil, at = -99, tries = {}, name = "" }
-local PARTS = { -- งาน, ชื่อปุ่มข้ามของเกม, คำอธิบาย
-    { "fish", "first", "ตกปลาตัวแรก" }, { "cage", "first", "เทปลาลงกระชัง" }, { "feed", "feed", "ให้อาหารปลา" }, { "load", "load", "ขายปลาอ้วน" },
-    { "trap_buy", "trap", "ซื้อไซปู" }, { "fuel", "s_fuel", "เติมน้ำมัน" }, { "post_boat", "boat", "ขับเรือ" }, { "trap_pull", "crab", "กู้ไซปู" },
-}
-function Tut.get(force)
-    if not force and os.clock() - Tut.at < 4 then return Tut.d end
-    Tut.at = os.clock()
-    local r = ask("TutorialAction", "Get")
-    if type(r.data) == "table" then Tut.d = r.data end
-    return Tut.d
-end
-function Tut.skip(p)
-    local r = ask("TutorialAction", "Skip", p[2])
-    if r.key == "TOO_FAST" then task.wait(0.5); r = ask("TutorialAction", "Skip", p[2]) end
-    log("ข้ามบทสอนช่วง " .. p[3], r.ok ~= false and "ok" or "bad"); Tut.at = -99
-end
-function Tut.now() -- ช่วงที่ต้องทำตอนนี้
-    local d = Tut.get(); if not d then return nil end
-    local done, skip = type(d.done) == "table" and d.done or {}, type(d.skip) == "table" and d.skip or {}
-    if d.enabled ~= true or d.old or d.off or done.raft or skip.story or skip.raftgoal then return nil end
-    for _, p in PARTS do if not done[p[1]] and not skip[p[2]] and not (p[1] == "trap_pull" and skip.trap) then return p end end
-end
-local Do = {}
-function Do.cage()
-    if (tonumber(attr("BucketCount", 0)) or 0) == 0 then Brain.tutFish = true return "fish" end
-    local ok, why = Home.goRim("เอาปลาไปเทลงกระชัง"); if not ok then return false, why end
-    if not hold(named("Fish bucket")) then return false, "ไม่เจอถังใส่ปลา" end
-    local stop = os.clock() + 4
-    while not tostring(attr("BucketPourTarget", "")):find("^cage") and os.clock() < stop do task.wait(0.1) end
-    local r = ask("FishBucket", "Pour"); return r.ok, words(r.key, r.args)
-end
-function Do.feed()
-    local ok, why = Home.goRim("ไปให้อาหารปลา"); if not ok then return false, why end
-    empty()
-    local r = ask("FeedCage", attr("PlotIndex"), (G.CageRim.mine(LP)) or 1); return r.ok, words(r.key, r.args)
-end
-function Do.load()
-    if attr("Carrying") == nil then
-        local ok, why = Home.goRim("ไปยกลังปลา"); if not ok then return false, why end
-        empty()
-        local stop = os.clock() + 25 -- เกมเร่งให้ปลาอ้วนตอนบทสอน
-        while X.alive and os.clock() < stop do
-            local s = ask("GetState").data
-            if type(s) == "table" and (tonumber(s.readyCount) or 0) > 0 then break end
-            say("รอปลาในกระชังอ้วน"); task.wait(2)
-        end
-        local r = ask("LoadBike"); task.wait(0.5)
-        if attr("Carrying") == nil then return false, words(r.key, r.args) end
+---------------------------------------------------------------- บทสอน: กด "ข้ามทั้งหมด" ของเกม
+local Tut = { n = 0 }
+function Tut.step() -- nil = ไม่มีบทสอน ไปฟาร์มได้เลย
+    if not want("tutor") or attr("TutorialStory", false) ~= true or Tut.n >= 3 or not rest("tutor", 5) then return nil end
+    Tut.n += 1
+    say("ข้ามบทสอน")
+    local function gone(sec) local stop = os.clock() + sec; while attr("TutorialStory", false) == true and os.clock() < stop do task.wait(0.1) end; return attr("TutorialStory", false) ~= true end
+    local gui = LP:FindFirstChild("PlayerGui")
+    local b = gui and gui:FindFirstChild("SkipAll", true) -- ปุ่มเดียวกับที่กดเอง ป้ายสอนบนจอจะหายไปด้วย
+    if b and b:IsA("GuiButton") and press(b) and gone(4) then log("ข้ามบทสอนทั้งหมดแล้ว", "ok") return 0.5 end
+    local r = ask("TutorialAction", "Skip", "story")
+    if r.key == "TOO_FAST" then task.wait(1); r = ask("TutorialAction", "Skip", "story") end
+    if r.ok then
+        Tut.n = 9; Brain.tutGone = true
+        log(gone(4) and "ข้ามบทสอนทั้งหมดแล้ว" or "ข้ามบทสอนแล้ว ถ้าป้ายสอนยังค้างบนจอ เข้าเกมใหม่จะหาย", "ok")
+        return 0.5
     end
-    local ok, why = Walk.go((Mk.near()), 10, "แบกลังปลาไปขาย"); if not ok then return false, why end
-    return Sell.now()
-end
-function Do.trap_buy()
-    local ok, why = Trap.buy(); if not ok then return false, why end
-    return Trap.bait()
-end
-function Do.fuel(p) Tut.skip(p) return true end -- ต้องขี่รถจริง สคริปต์ไม่ขับแทน
-Do.post_boat = Do.fuel
-function Do.trap_pull(p)
-    local s, bad = Trap.step(true)
-    return not bad and s ~= nil, "วาง/กู้ไซปูไม่สำเร็จ"
-end
-function Tut.step() -- nil = จบแล้ว/ไปฟาร์มปกติ
-    Brain.tutFish = false
-    if not want("tutor") or attr("TutorialStory", false) ~= true then Tut.name = "" return nil end
-    local p = Tut.now()
-    if not p then Tut.name = Tut.d and "เหลือแค่เก็บเงินอัปแพ" or "" return nil end
-    Tut.name = p[3]
-    if p[1] == "fish" then Brain.tutFish = true return nil end
-    if held() then return nil end
-    say("บทสอน: " .. p[3])
-    local before = Walk.jump
-    local ok, why = Do[p[1]](p)
-    if ok == "fish" then return nil end
-    Tut.at = -99
-    task.wait(1)
-    local again = Tut.now()
-    if again ~= p then if (again == nil or again[1] ~= p[1]) and p[1] ~= "fuel" and p[1] ~= "post_boat" then log("ผ่านบทสอน: " .. p[3], "ok") end return 0.3 end
-    if Walk.jump ~= before then return 1 end
-    -- งานที่ต้องทำหลายรอบ (ไซปู/ลังปลา) สำเร็จแต่ยังไม่จบ ให้เวลามากกว่า
-    Tut.tries[p[1]] = (Tut.tries[p[1]] or 0) + (ok and 0.2 or 1)
-    if not ok then log("บทสอน " .. p[3] .. ": " .. tostring(why), "bad") end
-    if Tut.tries[p[1]] >= 3 then Tut.skip(p) end
-    return 2
+    if Tut.n >= 3 then log("ข้ามบทสอนไม่ได้: " .. words(r.key, r.args) .. " ไปฟาร์มต่อเลย", "bad") end
+    return 0.5
 end
 
 ---------------------------------------------------------------- ตัวคุมหลัก: ทำทีละอย่างเรียงตามความสำคัญ
@@ -1241,13 +1193,11 @@ function Brain.step()
     if Enter.busy() then say("กำลังเข้าเกม") return 0.5 end
     if attr("Jailed", false) == true then return Jail.step() end
     if Flee.stuck() then say("โดนจับ/โดนยิงล้ม รอก่อน") return 1 end
-    -- 0) บทสอนมาก่อน จบแล้วค่อยฟาร์มปกติ
     local z = Tut.step(); if z then return z end
-    local fishing, atMarket = want("fish") or Brain.tutFish, Cfg.spot == "market"
+    local fishing, atMarket = want("fish"), Cfg.spot == "market"
     if attr("Carrying") == "FishCrate" and want("sell") then local ok, why = Sell.trip(); if not ok then say("ขายลังปลาไม่ได้: " .. tostring(why)) return 5 end return 0.5 end
     -- 1) ปลาในมือ/ถังเต็ม ต้องจัดการก่อน ไม่งั้นโยนต่อไม่ได้
     if held() then
-        if Brain.tutFish and ask("FishBucket", "Put").ok then return 0.6 end -- บทสอนต้องใช้ปลาไปเลี้ยง
         local _, d = Mk.near()
         if want("sell") and d <= SELL_IN then
             local ok, why = Sell.trip(); if ok then return 0.3 end
@@ -1274,11 +1224,9 @@ function Brain.step()
         if cost and (not nr or cost < nr or money() >= cost + nr) and Up.raft() then return 0.5 end
     end
     -- 3) งานที่ติ๊กเพิ่ม: ขโมยสวน (ได้เงินต่อลูกสูง) > มะพร้าว > ไซปู > สวนผัก แล้วกลับมาตกปลา
-    if not Brain.tutFish then
-        z = Steal.step() or Coco.step(); if z then return z end
-        Steal.on = false
-        z = Trap.step() or Veg.step(); if z then return z end
-    end
+    z = Steal.step() or Coco.step(); if z then return z end
+    Steal.on = false
+    z = Trap.step() or Veg.step(); if z then return z end
     if attr("Carrying") == "Trap" and want("trap") and Trap.back() then return 0.3 end
     if attr("Carrying") ~= nil then say("ถือของอยู่ (" .. tostring(attr("Carrying")) .. ") วางก่อนถึงจะตกปลาได้") return 2 end
     if not fishing then
@@ -1388,10 +1336,10 @@ do
     local function wide(k, n, h, auto) toggle(L, 8, y, 280, k, n, h, auto); y += 44 end
     local function pair(a, b) toggle(L, 8, y, 137, a[1], a[2], a[3], a[4]); if b then toggle(L, 151, y, 137, b[1], b[2], b[3], b[4]) end; y += 44 end
     local function pick(paintFn, click) local b = btn(L, "", 8, y, 280, 36, Th.row, function() click(); save() end); table.insert(paint, function() b.Text = paintFn() end); y += 42 end
-    wide("kaitun", "★ ไก่ตัน (เปิดให้หมด)", "เข้าเกม > บทสอน > ฟาร์มเงินดีสุด อัปของเอง")
-    pick(function() return Cfg.travel == "warp" and (Walk.noWarp and "เดินทาง: เดิน (เกมไม่ยอมให้วาร์ป)" or "เดินทาง: วาร์ป (ไว แต่เสี่ยงกว่า)") or "เดินทาง: เดิน (ช้า แต่เสี่ยงน้อยกว่า)" end,
-        function() Cfg.travel = Cfg.travel == "warp" and "walk" or "warp"; Walk.noWarp, Walk.snap = false, 0 end)
-    head("เริ่มเกม"); pair({ "enter", "เข้าเกมเอง", "กดปุ่มหน้าโหลด", true }, { "tutor", "เล่นบทสอน", "ทำตามลำดับเกม", true })
+    wide("kaitun", "★ ไก่ตัน (เปิดให้หมด)", "เข้าเกม > ข้ามบทสอน > ฟาร์มเงิน อัปของเอง")
+    pick(function() return Cfg.travel == "warp" and "เดินทาง: วาร์ป (ไว แต่เสี่ยงกว่า)" or "เดินทาง: เดิน (ช้า แต่เสี่ยงน้อยกว่า)" end,
+        function() Cfg.travel = Cfg.travel == "warp" and "walk" or "warp"; Walk.snap, Walk.good, Walk.at = 0, 0, nil end)
+    head("เริ่มเกม"); pair({ "enter", "เข้าเกมเอง", "กดปุ่มหน้าโหลด", true }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย", true })
     head("หาเงิน"); pair({ "fish", "ตกปลา", "ชนะมินิเกมให้", true }, { "sell", "ขายปลา", "ขายเมื่อถังเต็ม", true })
     pair({ "trap", "ไซปู", "วาง+กู้เอง", true }, { "garden", "สวนผักบนแพ", "ปลูก+เก็บ+ขาย", true })
     pick(function() return Cfg.spot == "market" and "จุดตกปลา: ข้างตลาด (ขายได้เลย)" or "จุดตกปลา: ตรงที่ยืนอยู่" end,
@@ -1399,7 +1347,7 @@ do
     head("ขโมย (ไก่ตันไม่เปิดให้ เพราะเสี่ยงติดคุก)")
     wide("steal", "ขโมยสวน ทุเรียน/สะตอ/ปาล์ม", "ตัด+แบกไปขายเอง จนโควตาวันนี้หมด")
     pair({ "coco", "ปีนมะพร้าว", "เงินน้อยกว่าทุเรียน" }, { "pick", "สะเดาะกุญแจ", "พลาด=โทษเพิ่ม" })
-    pair({ "flee", "วาร์ปหนี", "ตำรวจ หมา เจ้าของ", true }, { "bail", "ประกันตัวเอง", "ใช้บัตร/เงิน", true })
+    pair({ "flee", "หนีเอง", "ตำรวจ หมา เจ้าของ", true }, { "bail", "ประกันตัวเอง", "ใช้บัตร/เงิน", true })
     pick(function() return "หนีเมื่อเข้าใกล้: " .. Cfg.fleeAt .. " ม." end, function() local n = { [25] = 35, [35] = 50, [50] = 70 }; Cfg.fleeAt = n[Cfg.fleeAt] or 25 end)
     head("อัปของ + ของฟรี"); pair({ "rod", "ซื้อเบ็ด", "เงินพอซื้อเลย", true }, { "raft", "อัปแพ", "ถังใหญ่ขึ้น", true })
     pair({ "quest", "รับรางวัลเควส", "รวมโบนัส", true }, { "daily", "ของรายวัน", "ล็อกอิน+ออนไลน์", true })
@@ -1424,7 +1372,7 @@ do
             local rl = tonumber(attr("RaftLevel", 1)) or 1; local nx = Up.real or (G.Raft.Levels[rl + 1] or {}).cost
             info[3].Text = "แพเลเวล " .. rl .. (nx and "  •  ขั้นต่อไป ฿" .. comma(nx) or "")
             info[4].Text = "ได้ปลา " .. St.caught .. "  หลุด " .. St.lost .. "  •  ขายได้ ฿" .. comma(St.earned) .. " (฿" .. comma(St.earned / h) .. "/ชม.)"
-            info[5].Text = Free.quest .. (Tut.name ~= "" and "  •  บทสอน: " .. Tut.name or "")
+            info[5].Text = Free.quest 
             info[6].Text = "สวน " .. Steal.n .. " ลูก ฿" .. comma(Steal.money) .. (Steal.time > 60 and " (฿" .. comma(Steal.money / Steal.time * 3600) .. "/ชม.)" or "") .. "  •  โควตา " .. comma(Steal.left()) .. "  หนี " .. Flee.n
             for i, l in rows do
                 local e = X.log[i]
