@@ -1,10 +1,10 @@
 --[[
-    คนใต้เนทีฟ - ชาวใต้แท้ • สคริปต์ฟาร์ม + ไก่ตัน (ไทย)
+    คนใต้เนทีฟ - ชาวใต้แท้ • สคริปต์ฟาร์มแบบแยกแท็บ เปิดทีละอย่างเอง (ไทย)
     ใช้กับแมพ 129481103505596
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "1.2"
+local VERSION = "2.0"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -104,10 +104,11 @@ local function flat(a, b) return Vector2.new(a.X - b.X, a.Z - b.Z).Magnitude end
 ---------------------------------------------------------------- ตั้งค่า (จำแยกตามรหัส)
 local FILE = "KhonTai_" .. LP.UserId .. ".json"
 local Cfg = {
-    kaitun = false, fish = false, spot = "market", sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
+    fish = false, spot = "market", sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
     quest = false, daily = false, mail = false, afk = false,
     travel = "warp", enter = false, tutor = false, trap = false, garden = false, bail = false, flee = false, fleeAt = 35,
-    steal = false, coco = false, pick = false, -- สามอันนี้เสี่ยง ไก่ตันไม่เปิดให้
+    steal = false, coco = false, pick = false, -- สามอันนี้เสี่ยงติดคุก
+    durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
 }
 pcall(function()
     if isfile and isfile(FILE) then
@@ -115,7 +116,6 @@ pcall(function()
     end
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
-local function want(k) return Cfg.kaitun or Cfg[k] end -- ไก่ตัน = เปิดทุกอย่าง ยกเว้นที่ต้องติ๊กเอง: จุติ ขโมยสวน ปีนมะพร้าว สะเดาะกุญแจ
 local Brain = { stand = nil, away = nil }
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
@@ -256,7 +256,7 @@ function Enter.busy() return Enter.gui() ~= nil and attr("LoadSeconds") == nil a
 task.spawn(function()
     local did = {}
     while X.alive and Enter.busy() do
-        if want("enter") then
+        if Cfg.enter then
             for _, n in { "Start", "Skip" } do
                 local b = Enter.gui() and Enter.gui():FindFirstChild(n, true)
                 if b and not did[n] and b:IsA("GuiButton") and shown(b) then
@@ -439,7 +439,8 @@ function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าไ�
     while X.alive and F.bite ~= id and not F.over and os.clock() < stop do
         if rod.Parent ~= LP.Character then ask("CancelCast"); F.cast = nil; return false, "เบ็ดหลุดมือ" end
         if rod:GetAttribute("CastState") == "Bite" then break end
-        if not (want("fish")) then ask("CancelCast"); F.cast = nil; return false, "ปิดตกปลาแล้ว" end
+        if not Cfg.fish then ask("CancelCast"); F.cast = nil; return false, "ปิดตกปลาแล้ว" end
+        if Brain.job then ask("CancelCast"); F.cast = nil; return false, "พักตกปลา ไปทำตามปุ่มที่กดก่อน" end
         task.wait()
     end
     if not X.alive then ask("CancelCast"); return false, "ปิดสคริปต์แล้ว" end
@@ -602,7 +603,7 @@ task.spawn(function()
     task.wait(4)
     while X.alive do
         for _, j in { { "daily", Free.daily }, { "mail", Free.mail }, { "quest", Free.quests } } do
-            if X.alive and want(j[1]) then
+            if X.alive and Cfg[j[1]] then
                 local ok, e = pcall(j[2])
                 if not ok then log("รับของฟรีพลาด: " .. trim(e), "bad") end
                 task.wait(1)
@@ -612,7 +613,7 @@ task.spawn(function()
     end
 end)
 on(LP.Idled, function()
-    if not want("afk") then return end
+    if not Cfg.afk then return end
     pcall(function() local v = game:GetService("VirtualUser"); v:CaptureController(); v:ClickButton2(Vector2.new()) end)
 end)
 
@@ -694,7 +695,7 @@ task.spawn(function() -- เฝ้าระวังตลอดตอนขโ�
         pcall(function()
             local _, h, r = char()
             local hot = Steal.on or (tonumber(attr("WantedStars", 0)) or 0) > 0 or attr("ThiefTag", false) == true
-            if not (r and hot and want("flee")) or Flee.stuck() then Flee.near, Flee.hp = nil, nil return end
+            if not (r and hot and Cfg.flee) or Flee.stuck() then Flee.near, Flee.hp = nil, nil return end
             if Walk.warping() and Walk.at and os.clock() - Flee.at < 0.45 and os.clock() - Flee.at > 0.2 then Walk.pulled() end
             local list, close = Flee.threats(), nil
             for _, t in list do local d = flat(r.Position, t[1]); if d <= t[3] and math.abs(r.Position.Y - t[1].Y) < 40 and (not close or d < close[2]) then close = { t[2], d } end end
@@ -709,8 +710,9 @@ task.spawn(function() -- เฝ้าระวังตลอดตอนขโ�
 end)
 
 ---------------------------------------------------------------- ขโมยสวน: ทุเรียน / สะตอ / ปาล์ม
-local SITES = { { "Durian", Vector3.new(225, 7, 990) }, { "Sator", Vector3.new(-186, 8, 960) }, { "Palm", Vector3.new(-56, 8, 940) } }
+local SITES = { { "Durian", Vector3.new(225, 7, 990), "durian" }, { "Sator", Vector3.new(-186, 8, 960), "sator" }, { "Palm", Vector3.new(-56, 8, 940), "palm" } }
 local BUYER = Vector3.new(-670, 12, 1272)
+function Steal.sites() local out = {}; for _, s in SITES do if Cfg[s[3]] then table.insert(out, s) end end; return out end -- สวนที่ติ๊กเลือกไว้
 function Steal.left() return tonumber(attr("OrchardQuotaLeft", 0)) or 0 end
 function Steal.buyer()
     local o = workspace
@@ -731,7 +733,7 @@ function Steal.pick(list) -- ลูกที่คุ้มสุดที่ไ
     local safe = math.max(Cfg.fleeAt + 45, 80) -- เจ้าของสวนมองเห็น 60 ม. หมาวิ่ง 20 ม./วิ: เลือกต้นที่ตัดเสร็จก่อนโดนเห็น
     for _, m in f and f:GetChildren() or {} do
         local ty, tip = m:GetAttribute("TreeType"), m:GetAttribute("Tip")
-        if (ty == "Durian" or ty == "Sator" or ty == "Palm") and typeof(tip) == "Vector3" and tip.Y > -5 and not m:GetAttribute("Cutting") and not m:GetAttribute("ClimbOnly")
+        if (ty == "Durian" and Cfg.durian or ty == "Sator" and Cfg.sator or ty == "Palm" and Cfg.palm) and typeof(tip) == "Vector3" and tip.Y > -5 and not m:GetAttribute("Cutting") and not m:GetAttribute("ClimbOnly")
             and (Steal.bad[m.Name] or 0) < os.clock() and flat(tip, Vector3.new(375, 0, 575)) > 80 and Flee.gap(tip, list) > safe then
             local s = Steal.worth(m) / (1 + flat(r.Position, tip) / (Walk.warping() and 4000 or 200))
             if s > score then best, score = m, s end
@@ -771,14 +773,15 @@ function Steal.once()
     end
     local m = Steal.pick(list)
     if not m then -- ของในสวนโหลดเมื่ออยู่ใกล้ ลองไล่ไปทีละสวน
-        Steal.site = (Steal.site or 0) % #SITES + 1
-        local s = SITES[Steal.site]
+        local sites = Steal.sites(); if #sites == 0 then return 1 end
+        Steal.site = (Steal.site or 0) % #sites + 1
+        local s = sites[Steal.site]
         Walk.load(s[2]); task.wait(0.5)
         m = Steal.pick(Flee.threats())
         if not m then
             Steal.miss = (Steal.miss or 0) + 1
             say("ยังไม่มีผลไม้ที่ปลอดภัย หาสวนถัดไป")
-            if Steal.miss >= #SITES * 2 then Steal.miss = 0; fail("steal", 120, "ตอนนี้ไม่มีผลไม้ให้เก็บ พักแล้วค่อยมาใหม่") end
+            if Steal.miss >= #sites * 2 then Steal.miss = 0; fail("steal", 120, "ตอนนี้ไม่มีผลไม้ให้เก็บ พักแล้วค่อยมาใหม่") end
             return 1
         end
     end
@@ -830,6 +833,7 @@ function Steal.once()
 end
 function Steal.step() -- nil = ไม่มีอะไรทำ ไปตกปลาต่อ
     if not Cfg.steal or not G.Orchard or not ready("steal") then return nil end
+    if #Steal.sites() == 0 and attr("Carrying") == nil then return nil end
     if attr("TutorialNoSteal", false) == true and not Brain.tutGone then return nil end
     if Steal.left() <= 0 and attr("Carrying") == nil then return fail("steal", 600, "โควตาขายผลไม้วันนี้หมดแล้ว กลับไปตกปลา") and nil end
     if held() or Sell.any() and Sell.full() then return nil end
@@ -1038,8 +1042,8 @@ function Trap.drop()
     for _, m in Trap.mine() do if flat(Trap.pos(m), s[1]) < 14 then Trap.stand[m.Name] = s[1] end end
     return true
 end
-function Trap.step()
-    if not want("trap") or not G.Crab or held() or not ready("trap") then return nil end
+function Trap.step(once)
+    if not (once or Cfg.trap) or not G.Crab or held() or not ready("trap") then return nil end
     local list, ok, why = Trap.mine(), nil, nil
     if #list == 0 then
         if money() < 1000 and (tonumber(attr("CrabTrapsOwned", 0)) or 0) == 0 then return nil end
@@ -1084,8 +1088,8 @@ function Veg.choose(have) -- มีเมล็ดอยู่แล้วใช
     table.sort(list, function(a, b) return a[3] > b[3] end)
     return list
 end
-function Veg.step()
-    if not want("garden") or not G.Garden or held() or not rest("garden", 60) then return nil end
+function Veg.step(once)
+    if not (once or Cfg.garden) or not G.Garden or held() or not rest("garden", 60) then return nil end
     local spots = Veg.spots(); if #spots == 0 then return nil end
     local todo, blank = {}, {}
     for _, s in spots do
@@ -1156,7 +1160,7 @@ function Jail.step()
     end
     local left = tonumber(attr("JailRemaining", 0)) or 0
     say("ติดคุกอยู่ เหลือ " .. math.floor(left) .. " วิ")
-    if want("bail") and rest("bail", 20) then
+    if Cfg.bail and rest("bail", 20) then
         if (tonumber(attr("CouponBail", 0)) or 0) > 0 then local r = ask("CouponUse", "Bail"); log(r.ok and "ใช้บัตรประกันตัวแล้ว" or "ใช้บัตรประกันตัวไม่ได้: " .. words(r.key, r.args), r.ok and "ok" or "bad"); if r.ok then return 3 end end
         local cost = tonumber(attr("BailCost", 0)) or 0
         if cost > 0 and left > 45 and money() >= cost * 3 then local r = ask("JailPayBail"); log(r.ok and "จ่ายค่าประกัน ฿" .. comma(cost) or "จ่ายค่าประกันไม่ได้: " .. words(r.key, r.args), r.ok and "ok" or "bad"); if r.ok then return 3 end end
@@ -1168,7 +1172,7 @@ end
 ---------------------------------------------------------------- บทสอน: กด "ข้ามทั้งหมด" ของเกม
 local Tut = { n = 0 }
 function Tut.step() -- nil = ไม่มีบทสอน ไปฟาร์มได้เลย
-    if not want("tutor") or attr("TutorialStory", false) ~= true or Tut.n >= 3 or not rest("tutor", 5) then return nil end
+    if not Cfg.tutor or attr("TutorialStory", false) ~= true or Tut.n >= 3 or not rest("tutor", 5) then return nil end
     Tut.n += 1
     say("ข้ามบทสอน")
     local function gone(sec) local stop = os.clock() + sec; while attr("TutorialStory", false) == true and os.clock() < stop do task.wait(0.1) end; return attr("TutorialStory", false) ~= true end
@@ -1187,6 +1191,16 @@ function Tut.step() -- nil = ไม่มีบทสอน ไปฟาร์�
 end
 
 ---------------------------------------------------------------- ตัวคุมหลัก: ทำทีละอย่างเรียงตามความสำคัญ
+function Brain.order(name, fn) -- รับคำสั่งจากปุ่ม (กดซ้ำ = ใช้อันล่าสุด)
+    if attr("Jailed", false) == true then log("ติดคุกอยู่ ใช้ปุ่มนี้ไม่ได้", "bad") return end
+    Brain.job = { name, fn }; log("รับคำสั่ง: " .. name)
+end
+local WORK = { "steal", "coco", "trap", "garden", "sell", "rod", "raft", "rebirth" }
+function Brain.busy() for _, k in WORK do if Cfg[k] then return true end end return false end
+function Brain.stop() -- ปิดทุกงานที่ใช้ตัวละครหรือเงิน (ของฟรี กันหลุด หนี ประกันตัว ไม่แตะ)
+    Cfg.fish = false; for _, k in WORK do Cfg[k] = false end
+    Brain.job, Brain.away = nil, nil; Walk.jump += 1; save(); log("หยุดทุกงานแล้ว", "ok")
+end
 function Brain.step()
     local c, _, r = char()
     if not c then say("รอตัวละครเกิด") return 1 end
@@ -1194,21 +1208,28 @@ function Brain.step()
     if attr("Jailed", false) == true then return Jail.step() end
     if Flee.stuck() then say("โดนจับ/โดนยิงล้ม รอก่อน") return 1 end
     local z = Tut.step(); if z then return z end
-    local fishing, atMarket = want("fish"), Cfg.spot == "market"
-    if attr("Carrying") == "FishCrate" and want("sell") then local ok, why = Sell.trip(); if not ok then say("ขายลังปลาไม่ได้: " .. tostring(why)) return 5 end return 0.5 end
+    local job = Brain.job
+    if job then -- ปุ่มสั่งทำทันที: ทำในคิวเดียวกับงานอื่น จะได้ไม่แย่งตัวละครกัน
+        Brain.job = nil; say(job[1])
+        local ok, done, why = pcall(job[2])
+        if not ok then log(job[1] .. " พลาด: " .. trim(done), "bad") elseif not done then log(job[1] .. " ไม่ได้: " .. tostring(why or "ยังไม่มีอะไรให้ทำ"), "bad") end
+        return 0.5
+    end
+    local fishing, atMarket = Cfg.fish, Cfg.spot == "market"
+    if attr("Carrying") == "FishCrate" and Cfg.sell then local ok, why = Sell.trip(); if not ok then say("ขายลังปลาไม่ได้: " .. tostring(why)) return 5 end return 0.5 end
     -- 1) ปลาในมือ/ถังเต็ม ต้องจัดการก่อน ไม่งั้นโยนต่อไม่ได้
     if held() then
         local _, d = Mk.near()
-        if want("sell") and d <= SELL_IN then
+        if Cfg.sell and d <= SELL_IN then
             local ok, why = Sell.trip(); if ok then return 0.3 end
             say("ขายไม่ได้: " .. tostring(why)); log("ขายไม่ได้: " .. tostring(why), "bad")
         end
         if held() and not Sell.full() and ask("FishBucket", "Put").ok then return 0.6 end
-        if held() and want("sell") then local ok, why = Sell.trip(); if not ok then say("ขายปลาในมือไม่ได้: " .. tostring(why)) return 8 end; return 0.5 end
+        if held() and Cfg.sell then local ok, why = Sell.trip(); if not ok then say("ขายปลาในมือไม่ได้: " .. tostring(why)) return 8 end; return 0.5 end
         if held() then say("ถือปลาอยู่ในมือ ขายหรือเก็บก่อนถึงจะตกต่อได้") return 2 end
     end
     if Sell.full() then
-        if not want("sell") then if fishing then say("ถังเต็ม เปิดขายปลาก่อนถึงจะตกต่อได้") return 3 end
+        if not Cfg.sell then if fishing then say("ถังเต็ม เปิดขายปลาก่อนถึงจะตกต่อได้") return 3 end
         else
             local ok, why = Sell.trip()
             if not ok then say("ถังเต็มแต่ขายไม่ได้: " .. tostring(why)); log("ขายไม่ได้: " .. tostring(why), "bad") return 8 end
@@ -1216,10 +1237,10 @@ function Brain.step()
         end
     end
     -- 2) ใช้เงิน: เบ็ดก่อน (ปลาดีขึ้น+กินไวขึ้น) แล้วค่อยแพ
-    if want("rod") and Up.rod() then return 0.5 end
+    if Cfg.rod and Up.rod() then return 0.5 end
     if Up.rebirth() then return 2 end
-    if want("raft") then
-        local nr = want("rod") and Up.rodNext()
+    if Cfg.raft then
+        local nr = Cfg.rod and Up.rodNext()
         local cost = Up.cost()
         if cost and (not nr or cost < nr or money() >= cost + nr) and Up.raft() then return 0.5 end
     end
@@ -1227,10 +1248,10 @@ function Brain.step()
     z = Steal.step() or Coco.step(); if z then return z end
     Steal.on = false
     z = Trap.step() or Veg.step(); if z then return z end
-    if attr("Carrying") == "Trap" and want("trap") and Trap.back() then return 0.3 end
+    if attr("Carrying") == "Trap" and Cfg.trap and Trap.back() then return 0.3 end
     if attr("Carrying") ~= nil then say("ถือของอยู่ (" .. tostring(attr("Carrying")) .. ") วางก่อนถึงจะตกปลาได้") return 2 end
     if not fishing then
-        say((Cfg.sell or Cfg.rod or Cfg.raft or Cfg.quest or Cfg.daily or Cfg.mail) and "ยังไม่ได้เปิดตกปลา" or "ว่าง")
+        say(Brain.busy() and "รอรอบงานถัดไป" or "ว่าง เลือกงานจากแท็บด้านซ้ายได้เลย")
         return 1
     end
     -- 4) ตกปลา
@@ -1303,7 +1324,7 @@ do
     local sc = mk("UIScale", {}, win)
     local function fit() local v = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize; if v and v.X > 50 then sc.Scale = math.clamp(math.min(v.X * 0.96 / W, v.Y * 0.92 / H), 0.45, 1) end end
     fit(); if workspace.CurrentCamera then on(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), fit) end
-    txt(win, "คนใต้ • ฟาร์ม + ไก่ตัน", 18, 10, 300, 24, 17, Th.text, Bd); txt(win, "v" .. VERSION .. " • RightShift ซ่อน/โชว์", 18, 33, 300, 16, 11, Th.dim)
+    txt(win, "คนใต้ • ฟาร์มแยกแท็บ", 18, 10, 300, 24, 17, Th.text, Bd); txt(win, "v" .. VERSION .. " • RightShift ซ่อน/โชว์", 18, 33, 300, 16, 11, Th.dim)
     local statusL = txt(win, "", 18, 56, W - 36, 24, 13, Th.on, Bd)
     local ball = corner(mk("TextButton", { Position = UDim2.new(0, 12, 0.5, 0), Size = UDim2.fromOffset(46, 46), BackgroundColor3 = Th.on, Text = "คนใต้", TextSize = 11, Font = Bd, TextColor3 = Th.bg, Visible = false }, gui), 23)
     local function show(v) win.Visible = v; ball.Visible = not v end
@@ -1318,49 +1339,117 @@ do
         on(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then from = nil end end)
     end
     local paint = {}
-    local function toggle(par, x, y, w, key, name, hint, auto)
-        local f = corner(mk("TextButton", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 40), BackgroundColor3 = Th.row, Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, par), 8)
+    -- แถบแท็บด้านซ้าย + หน้าของแต่ละแท็บด้านขวา
+    local side = corner(mk("Frame", { Position = UDim2.fromOffset(16, 86), Size = UDim2.fromOffset(132, 328), BackgroundColor3 = Th.card, BorderSizePixel = 0 }, win), 10)
+    local PX, PW = 156, W - 156 - 16
+    local lastL = txt(win, "", PX + 4, H - 38, PW - 8, 22, 11, Th.dim)
+    local tabs, L, y = {}, nil, 8
+    local function open(i)
+        for n, t in tabs do t.page.Visible = n == i; t.b.BackgroundColor3 = n == i and Th.on or Th.row; t.b.TextColor3 = n == i and Th.bg or Th.text end
+    end
+    local function done() if L then L.CanvasSize = UDim2.fromOffset(0, y + 4) end end
+    local function tab(name) -- เริ่มแท็บใหม่ ของที่สร้างต่อจากนี้อยู่ในแท็บนี้
+        done()
+        local i = #tabs + 1
+        L = corner(mk("ScrollingFrame", { Name = name, Position = UDim2.fromOffset(PX, 86), Size = UDim2.fromOffset(PW, 300), BackgroundColor3 = Th.card, BorderSizePixel = 0, CanvasSize = UDim2.fromOffset(0, 300), ScrollBarThickness = 5, ScrollBarImageColor3 = Th.on, Visible = false }, win), 10)
+        y = 8
+        tabs[i] = { page = L, b = btn(side, name, 6, 6 + (i - 1) * 35, 120, 31, Th.row, function() open(i) end) }
+    end
+    local FW = PW - 20 -- เต็มแถว
+    local HW = math.floor((FW - 8) / 2) -- ครึ่งแถว
+    local function toggle(x, w, key, name, hint)
+        local f = corner(mk("TextButton", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 40), BackgroundColor3 = Th.row, Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, L), 8)
         txt(f, name, 12, 4, w - 64, 18, 13); txt(f, hint, 12, 21, w - 64, 14, 10, Th.dim)
         local t = corner(mk("Frame", { Position = UDim2.fromOffset(w - 46, 11), Size = UDim2.fromOffset(34, 18), BorderSizePixel = 0 }, f), 9)
         local k = corner(mk("Frame", { Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Th.text, BorderSizePixel = 0 }, t), 7)
-        table.insert(paint, function() local v = Cfg[key] or (auto and Cfg.kaitun); t.BackgroundColor3 = v and Th.on or Th.bg; k.Position = UDim2.fromOffset(v and 18 or 2, 2) end)
-        on(f.Activated, function()
-            if auto and Cfg.kaitun then log("ไก่ตันเปิดอันนี้ให้อยู่แล้ว ปิดไก่ตันก่อนถ้าจะเลือกเอง") return end
-            Cfg[key] = not Cfg[key]; save()
+        table.insert(paint, function() local v = Cfg[key]; t.BackgroundColor3 = v and Th.on or Th.bg; k.Position = UDim2.fromOffset(v and 18 or 2, 2) end)
+        on(f.Activated, function() Cfg[key] = not Cfg[key]; save() end)
+    end
+    local function head(t) txt(L, t, 12, y, FW, 18, 12, Th.on, Bd); y += 21 end
+    local function wide(k, n, h) toggle(8, FW, k, n, h); y += 44 end
+    local function pair(a, b) toggle(8, HW, a[1], a[2], a[3]); if b then toggle(16 + HW, HW, b[1], b[2], b[3]) end; y += 44 end
+    local function pick(paintFn, click) local b = btn(L, "", 8, y, FW, 34, Th.row, function() click(); save() end); table.insert(paint, function() b.Text = paintFn() end); y += 40 end
+    local function acts(a, b) -- ปุ่มสั่งทำทันที แถวละไม่เกินสอง
+        btn(L, a[1], 8, y, b and HW or FW, 34, Th.row, a[2]); if b then btn(L, b[1], 16 + HW, y, HW, 34, Th.row, b[2]) end; y += 40
+    end
+    local function job(name, fn) return { name, function() Brain.order(name, fn) end } end
+    local function goto_(name, at, near) -- at คืนตำแหน่ง หรือ nil ถ้ายังหาไม่เจอ
+        return job(name, function()
+            local p = at(); if not p then return false, "ยังหาตำแหน่งไม่เจอ" end
+            Brain.away = nil
+            return Walk.go(p, near or 10, name)
         end)
     end
-    local L = corner(mk("ScrollingFrame", { Position = UDim2.fromOffset(16, 86), Size = UDim2.fromOffset(300, 328), BackgroundColor3 = Th.card, BorderSizePixel = 0, CanvasSize = UDim2.fromOffset(0, 700), ScrollBarThickness = 5, ScrollBarImageColor3 = Th.on }, win), 10)
-    local R = corner(mk("Frame", { Position = UDim2.fromOffset(324, 86), Size = UDim2.fromOffset(300, 328), BackgroundColor3 = Th.card, BorderSizePixel = 0 }, win), 10)
-    local y = 8
-    local function head(t) txt(L, t, 10, y, 270, 18, 12, Th.on, Bd); y += 21 end
-    local function wide(k, n, h, auto) toggle(L, 8, y, 280, k, n, h, auto); y += 44 end
-    local function pair(a, b) toggle(L, 8, y, 137, a[1], a[2], a[3], a[4]); if b then toggle(L, 151, y, 137, b[1], b[2], b[3], b[4]) end; y += 44 end
-    local function pick(paintFn, click) local b = btn(L, "", 8, y, 280, 36, Th.row, function() click(); save() end); table.insert(paint, function() b.Text = paintFn() end); y += 42 end
-    wide("kaitun", "★ ไก่ตัน (เปิดให้หมด)", "เข้าเกม > ข้ามบทสอน > ฟาร์มเงิน อัปของเอง")
-    pick(function() return Cfg.travel == "warp" and "เดินทาง: วาร์ป (ไว แต่เสี่ยงกว่า)" or "เดินทาง: เดิน (ช้า แต่เสี่ยงน้อยกว่า)" end,
-        function() Cfg.travel = Cfg.travel == "warp" and "walk" or "warp"; Walk.snap, Walk.good, Walk.at = 0, 0, nil end)
-    head("เริ่มเกม"); pair({ "enter", "เข้าเกมเอง", "กดปุ่มหน้าโหลด", true }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย", true })
-    head("หาเงิน"); pair({ "fish", "ตกปลา", "ชนะมินิเกมให้", true }, { "sell", "ขายปลา", "ขายเมื่อถังเต็ม", true })
-    pair({ "trap", "ไซปู", "วาง+กู้เอง", true }, { "garden", "สวนผักบนแพ", "ปลูก+เก็บ+ขาย", true })
+    local function market() return (Mk.near()) end
+
+    ------------------------------------------------ 1
+    tab("ภาพรวม")
+    local info = {}
+    for i = 1, 6 do info[i] = txt(L, "", 12, y, FW - 8, 18, 12); y += 19 end
+    y += 4
+    acts({ "หยุดทุกงาน", Brain.stop })
+    head("บันทึกล่าสุด")
+    local rows = {}
+    for i = 1, 20 do rows[i] = txt(L, "", 12, y, FW - 8, 17, 11, Th.dim); y += 18 end
+    ------------------------------------------------ 2
+    tab("ตกปลา")
+    head("ตกปลา"); pair({ "fish", "ตกปลา", "โยน+สู้ปลาให้เอง" }, { "sell", "ขายปลา", "ขายเมื่อถังเต็ม" })
     pick(function() return Cfg.spot == "market" and "จุดตกปลา: ข้างตลาด (ขายได้เลย)" or "จุดตกปลา: ตรงที่ยืนอยู่" end,
         function() Cfg.spot = Cfg.spot == "market" and "here" or "market"; Brain.stand, Brain.away = nil, nil end)
-    head("ขโมย (ไก่ตันไม่เปิดให้ เพราะเสี่ยงติดคุก)")
-    wide("steal", "ขโมยสวน ทุเรียน/สะตอ/ปาล์ม", "ตัด+แบกไปขายเอง จนโควตาวันนี้หมด")
-    pair({ "coco", "ปีนมะพร้าว", "เงินน้อยกว่าทุเรียน" }, { "pick", "สะเดาะกุญแจ", "พลาด=โทษเพิ่ม" })
-    pair({ "flee", "หนีเอง", "ตำรวจ หมา เจ้าของ", true }, { "bail", "ประกันตัวเอง", "ใช้บัตร/เงิน", true })
+    head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Sell.trip), goto_("ไปตลาดปลา", market, 10))
+    ------------------------------------------------ 3
+    tab("อัปเกรด")
+    head("ซื้อให้เองเมื่อเงินพอ"); pair({ "rod", "ซื้อเบ็ด", "ซื้อขั้นต่อไปเรื่อย ๆ" }, { "raft", "อัปแพ", "ถังใหญ่ขึ้น" })
+    head("ซื้อครั้งเดียวตอนนี้")
+    acts(job("ซื้อเบ็ดขั้นต่อไป", function() Up.wait.rod = nil; return Up.rod(), "เงินไม่พอ หรือเบ็ดเต็มขั้นแล้ว" end),
+        job("อัปแพขั้นต่อไป", function() Up.wait.raft = nil; return Up.raft(), "เงินไม่พอ หรือแพเต็มขั้นแล้ว" end))
+    head("จุติ"); wide("rebirth", "จุติเองเมื่อครบ (ของบางอย่างหาย)", "ย้อนกลับไม่ได้ อ่านในเกมก่อนว่าอะไรหาย")
+    ------------------------------------------------ 4
+    tab("ไซปู + ผัก")
+    head("ไซปู"); wide("trap", "ไซปู", "ซื้อไซ+เหยื่อ วาง แล้วกู้เองเมื่อมีปู")
+    acts(job("วาง/กู้ไซรอบเดียว", function() Up.wait.trap = nil; return Trap.step(true) ~= nil, "ยังไม่มีไซที่พร้อมกู้ เงินไม่พอ หรือมือไม่ว่าง" end))
+    head("สวนผักบนแพ"); wide("garden", "สวนผักบนแพ", "เก็บ ขาย ซื้อเมล็ด แล้วปลูกใหม่เอง")
+    acts(job("ทำสวนผักรอบเดียว", function() Up.wait.garden = nil; return Veg.step(true) ~= nil, "ยังไม่มีผักให้เก็บหรือหลุมว่าง" end))
+    ------------------------------------------------ 5
+    tab("ขโมยสวน")
+    head("เสี่ยงติดคุก: เปิด \"หนีเอง\" ในแท็บตำรวจ + คุก ไว้ด้วย"); wide("steal", "ขโมยสวน", "ตัด+แบกไปขายเอง จนโควตาวันนี้หมด")
+    head("เลือกผลไม้"); pair({ "durian", "ทุเรียน", "สวนทุเรียน" }, { "sator", "สะตอ", "สวนสะตอ" }); wide("palm", "ปาล์ม", "สวนปาล์ม")
+    head("มะพร้าว"); wide("coco", "ปีนมะพร้าว", "ปีน บิดลูก แล้วเอาไปขาย")
+    head("สั่งทำทันที"); acts(job("ขายผลไม้ที่ถืออยู่", function() if attr("Carrying") == nil then return false, "ไม่ได้ถือผลไม้อยู่" end return Steal.sell() end))
+    ------------------------------------------------ 6
+    tab("ตำรวจ + คุก")
+    head("หนี (ทำงานตอนขโมยหรือมีดาว)"); wide("flee", "หนีเอง", "ตำรวจ หมา เจ้าของสวน เข้าใกล้แล้วหนี")
     pick(function() return "หนีเมื่อเข้าใกล้: " .. Cfg.fleeAt .. " ม." end, function() local n = { [25] = 35, [35] = 50, [50] = 70 }; Cfg.fleeAt = n[Cfg.fleeAt] or 25 end)
-    head("อัปของ + ของฟรี"); pair({ "rod", "ซื้อเบ็ด", "เงินพอซื้อเลย", true }, { "raft", "อัปแพ", "ถังใหญ่ขึ้น", true })
-    pair({ "quest", "รับรางวัลเควส", "รวมโบนัส", true }, { "daily", "ของรายวัน", "ล็อกอิน+ออนไลน์", true })
-    pair({ "mail", "กล่องจดหมาย", "รับของให้หมด", true }, { "afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด", true })
-    wide("rebirth", "จุติเองเมื่อครบ (ของบางอย่างหาย)", "ไก่ตันไม่เปิดให้ อ่านในเกมก่อนว่าอะไรหาย")
-    L.CanvasSize = UDim2.fromOffset(0, y + 4)
+    head("ติดคุก"); wide("bail", "ประกันตัวเอง", "ใช้บัตรก่อน ไม่มีค่อยจ่ายเงิน"); wide("pick", "สะเดาะกุญแจ", "พลาดแล้วโทษเพิ่ม")
+    ------------------------------------------------ 7
+    tab("ของฟรี")
+    head("รับให้เอง"); pair({ "quest", "รางวัลเควส", "รวมโบนัส" }, { "daily", "ของรายวัน", "ล็อกอิน+ออนไลน์" }); wide("mail", "กล่องจดหมาย", "รับของให้หมด")
+    local taking = false
+    acts({ "รับทั้งหมดตอนนี้", function()
+        if taking then return end
+        taking = true
+        for _, f in { Free.daily, Free.mail, Free.quests } do local ok, e = pcall(f); if not ok then log("รับของฟรีพลาด: " .. trim(e), "bad") end end
+        taking = false; log("เช็กของฟรีครบแล้ว", "ok")
+    end })
+    head("โค้ดแจกของ")
+    local box = corner(mk("TextBox", { Position = UDim2.fromOffset(8, y), Size = UDim2.fromOffset(FW - 98, 34), BackgroundColor3 = Th.row, Text = "", PlaceholderText = "ใส่โค้ดแจกของ", TextSize = 13, Font = Md, TextColor3 = Th.text, PlaceholderColor3 = Th.dim, ClearTextOnFocus = false, BorderSizePixel = 0 }, L), 8)
+    btn(L, "ใช้โค้ด", FW - 82, y, 90, 34, Th.row, function() local s = box.Text:gsub("%s", ""); if s ~= "" then box.Text = ""; Free.code(s) end end); y += 40
+    ------------------------------------------------ 8
+    tab("เดินทาง")
+    pick(function() return Cfg.travel == "warp" and "เดินทาง: วาร์ป (ไว แต่เสี่ยงกว่า)" or "เดินทาง: เดิน (ช้า แต่เสี่ยงน้อยกว่า)" end,
+        function() Cfg.travel = Cfg.travel == "warp" and "walk" or "warp"; Walk.snap, Walk.good, Walk.at = 0, 0, nil end)
+    head("ไปที่ (ถ้าเปิดตกปลาอยู่ จะกลับไปตกต่อเอง)")
+    acts(goto_("ไปแพของเรา", function() local a = Home.anchor(); return a and a.Position end), goto_("ไปตลาดปลาใกล้สุด", market))
+    acts(goto_("ไปร้านเมล็ดผัก", function() return SEEDS end), goto_("ไปที่รับซื้อผัก", function() return VEGBUY end))
+    acts(goto_("ไปสวนทุเรียน", function() return SITES[1][2] end), goto_("ไปสวนสะตอ", function() return SITES[2][2] end))
+    acts(goto_("ไปสวนปาล์ม", function() return SITES[3][2] end), goto_("ไปที่รับซื้อผลไม้", Steal.buyer, 14))
+    ------------------------------------------------ 9
+    tab("ตั้งค่า")
+    head("ตอนเข้าเกม"); pair({ "enter", "เข้าเกมเอง", "กดปุ่มหน้าโหลด" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" })
+    head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
+    acts({ "ปิดสคริปต์", function() X.close() end })
+    done(); open(1)
 
-    local info = {}
-    for i = 1, 6 do info[i] = txt(R, "", 12, 6 + (i - 1) * 19, 276, 18, 12) end
-    local box = corner(mk("TextBox", { Position = UDim2.fromOffset(8, 125), Size = UDim2.fromOffset(200, 30), BackgroundColor3 = Th.row, Text = "", PlaceholderText = "ใส่โค้ดแจกของ", TextSize = 13, Font = Md, TextColor3 = Th.text, PlaceholderColor3 = Th.dim, ClearTextOnFocus = false, BorderSizePixel = 0 }, R), 8)
-    btn(R, "ใช้โค้ด", 214, 125, 78, 30, Th.row, function() local s = box.Text:gsub("%s", ""); if s ~= "" then box.Text = ""; Free.code(s) end end)
-    local rows = {}
-    for i = 1, 9 do rows[i] = txt(R, "", 12, 161 + (i - 1) * 18, 276, 17, 11, Th.dim) end
     task.spawn(function()
         while X.alive do
             pcall(function()
@@ -1372,18 +1461,19 @@ do
             local rl = tonumber(attr("RaftLevel", 1)) or 1; local nx = Up.real or (G.Raft.Levels[rl + 1] or {}).cost
             info[3].Text = "แพเลเวล " .. rl .. (nx and "  •  ขั้นต่อไป ฿" .. comma(nx) or "")
             info[4].Text = "ได้ปลา " .. St.caught .. "  หลุด " .. St.lost .. "  •  ขายได้ ฿" .. comma(St.earned) .. " (฿" .. comma(St.earned / h) .. "/ชม.)"
-            info[5].Text = Free.quest 
+            info[5].Text = Free.quest
             info[6].Text = "สวน " .. Steal.n .. " ลูก ฿" .. comma(Steal.money) .. (Steal.time > 60 and " (฿" .. comma(Steal.money / Steal.time * 3600) .. "/ชม.)" or "") .. "  •  โควตา " .. comma(Steal.left()) .. "  หนี " .. Flee.n
-            for i, l in rows do
-                local e = X.log[i]
+            local function line(l, e)
                 l.Text = e and e[1] .. "  " .. e[2] or ""
                 l.TextColor3 = e and (e[3] == "bad" and Th.bad or e[3] == "ok" and Th.ok or e[3] == "money" and Th.gold) or Th.dim
             end
+            for i, l in rows do line(l, X.log[i]) end
+            line(lastL, X.log[1])
             for _, p in paint do p() end
             end)
             task.wait(0.25)
         end
     end)
 end
-log("เปิดสคริปต์แล้ว กดไก่ตันอันเดียวพอ", "ok")
-tell("คนใต้ v" .. VERSION, "พร้อมใช้แล้ว กดเปิดไก่ตันได้เลย", 6)
+log("เปิดสคริปต์แล้ว เลือกงานจากแท็บด้านซ้ายได้เลย", "ok")
+tell("คนใต้ v" .. VERSION, "พร้อมใช้แล้ว เลือกเปิดทีละอย่างในแต่ละแท็บ", 6)
