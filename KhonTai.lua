@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.1"
+local VERSION = "3.2"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -80,7 +80,7 @@ do
     G.Text = maybe("Text"); G.CastBoat = maybe("CastBoat"); G.RaftMarkers = maybe("RaftMarkers")
     G.Orchard = maybe("Config", "Orchard"); G.Claim = maybe("OrchardClaim")
     G.Trunk = maybe("CoconutTrunk"); G.Climb = maybe("Config", "CoconutClimb"); G.Crab = maybe("Config", "CrabTrap"); G.Garden = maybe("Config", "Garden")
-    G.Escape = maybe("Config", "JailEscape"); G.Tutor = maybe("Config", "Tutorial")
+    G.Gfx = maybe("GraphicsQuality"); G.Escape = maybe("Config", "JailEscape"); G.Tutor = maybe("Config", "Tutorial")
     G.FM = maybe("FishMath"); G.Rim = maybe("CageRim"); G.Plots = maybe("Config", "Plots")
     G.Zones = maybe("Config", "Zones"); G.Shapes = maybe("SeaZoneShapes"); G.Board = maybe("Config", "BoatBoard"); G.Fuel = maybe("Config", "Fuel")
     if G.Orchard and G.Orchard.applyChisel then pcall(G.Orchard.applyChisel) end
@@ -146,14 +146,20 @@ local Cfg = {
     hop = 100, -- วาร์ปจากเรือขึ้นฝั่งได้ไกลสุดกี่เมตร (ลดเองเมื่อวาร์ปไม่ผ่าน)
     crate = true, -- ตกบนเรือ: ใส่ลังสีฟ้าบนเรือให้เต็มก่อนแล้วขายทีเดียว
     boat = true, boatTo = "auto", -- ขึ้นนั่งขับเรือแล้วขับไปจุดตกปลาเอง
+    startOn = false, -- เคยเปิดเข้าเกมเอง/ข้ามบทสอนให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
 }
+local Fresh = true -- รหัสที่ยังไม่เคยรันสคริปต์นี้: เข้าเกม ข้ามสอน แล้ววนเรือตกปลาเองเลย
 pcall(function()
     if isfile and isfile(FILE) then
+        Fresh = false
         for k, v in Http:JSONDecode(readfile(FILE)) do if Cfg[k] ~= nil and type(v) == type(Cfg[k]) then Cfg[k] = v end end
     end
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
+if not isfile then Fresh = false end -- ตัวรันจำค่าไม่ได้: แยกรหัสใหม่/เก่าไม่ออก ไม่เปิดงานเอง
+if not Cfg.startOn then Cfg.startOn, Cfg.enter, Cfg.tutor = true, true, true; save() end
+if Fresh then Cfg.fish, Cfg.rod = true, true; save() end
 if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
 if not Cfg.sellOn then Cfg.sellOn, Cfg.sell = true, true; save() end
 local Hold, Fleet_ -- ลังบนเรือ / วนเรือ (นิยามอยู่ด้านล่าง)
@@ -323,10 +329,30 @@ end
 local function shown(b) local o = b; while o and o:IsA("GuiObject") do if not o.Visible then return false end; o = o.Parent end; return true end
 function Enter.gui() local p = LP:FindFirstChild("PlayerGui"); return p and p:FindFirstChild("NS_Loading") end
 function Enter.busy() return Enter.gui() ~= nil and attr("LoadSeconds") == nil and os.clock() - Enter.t0 < 120 end
+function Enter.low(set) -- ภาพเบาสุดที่เกมมีให้
+    local q = G.Gfx; if not q then return false end
+    local ok = pcall(function()
+        local want = q.fastOn and not q.fastOn() and "Low" or "Fast"
+        if set and q.picked() ~= want then q.set(want, true) end
+    end)
+    return ok
+end
+function Enter.pick() -- หน้าเลือกภาพ: กดป้ายเบาสุด (nil = หน้านี้ไม่ขึ้น)
+    local gui = Enter.gui(); if not gui then return nil end
+    for _, n in { "Fast", "Low" } do
+        for _, b in gui:GetDescendants() do
+            if b.Name == n and b:IsA("GuiButton") and shown(b) then return press(b) or Enter.low(true) end -- กดปุ่มไม่ได้: ตั้งค่าผ่านระบบภาพของเกมแทน
+        end
+    end
+end
 task.spawn(function()
     local did = {}
     while X.alive and Enter.busy() do
         if Cfg.enter then
+            if not did.pic and LP:GetAttribute("GfxPicking") ~= nil then
+                local ok = Enter.pick()
+                if ok ~= nil then did.pic = true; log(ok and "เลือกภาพเบาสุดให้แล้ว" or "เลือกภาพให้ไม่ได้ เลือกเองได้เลย", ok and "ok" or "bad"); task.wait(0.3) end
+            end
             for _, n in { "Start", "Skip" } do
                 local b = Enter.gui() and Enter.gui():FindFirstChild(n, true)
                 if b and not did[n] and b:IsA("GuiButton") and shown(b) then
@@ -338,6 +364,7 @@ task.spawn(function()
         end
         task.wait(0.5)
     end
+    if Fresh and Cfg.enter and X.alive then Enter.low(true) end -- รหัสใหม่ที่รันไม่ทันหน้าเลือกภาพ
 end)
 
 ---------------------------------------------------------------- เรือ: จำที่ยืนบนเรือไว้ จะได้กลับขึ้นลำเดิมถูก
@@ -2305,6 +2332,11 @@ local function press_(p) -- กดปุ่ม E/F ลอยของเกม
 end
 local function spot_(p) local q = p.Parent; return q and (q:IsA("Attachment") and q.WorldPosition or q:IsA("BasePart") and q.Position) or nil end
 function Fleet.level() return tonumber(attr("BoatLevel", 0)) or 0 end
+function Fleet.top() -- เรือขั้นสูงสุด (1-3) ที่เรามี
+    local top = 1
+    for n in tostring(attr("BoatsOwned", "")):gmatch("%d+") do n = tonumber(n); if n <= 3 and n > top then top = n end end
+    return top
+end
 function Fleet.want()
     if not (Cfg.loop and Cfg.fish and Cfg.sell) then return false end
     return tostring(attr("BoatsOwned", "")):match("%d") ~= nil and (tonumber(attr("PartyBoatHost", 0)) or 0) == 0 and attr("PoliceOnDuty") ~= true
@@ -2366,12 +2398,34 @@ function Fleet.spawn() -- ยังไม่มีเรือ: วาร์ป�
     local box = RS:FindFirstChild("VehicleRemotes"); local call = box and box:FindFirstChild("CallVehicle")
     if not call then return false, "ไม่เจอคำสั่งเรียกเรือ" end
     say("กำลังเรียกเรือ")
-    local r; task.spawn(function() local fine, a = pcall(call.InvokeServer, call, "Boat", { level = math.max(Fleet.level(), 1) }); r = fine and a or {} end)
+    local r; task.spawn(function() local fine, a = pcall(call.InvokeServer, call, "Boat", { level = math.max(Fleet.level(), Fleet.top()) }); r = fine and a or {} end)
     if till(8, Fleet.find) then log("เรียกเรือออกมาแล้ว", "ok"); task.wait(1) return true end
     Fleet.call = os.clock() + 15
     st = tostring(attr("BoatCallState", ""))
     local key = type(r) == "table" and r.key or st ~= "" and st or nil
     return false, key and words(key, type(r) == "table" and r.args or nil) or "เกมไม่ตอบ"
+end
+function Fleet.swap(m) -- มีเรือขั้นดีกว่าลำที่ใช้อยู่: ไปเรียกลำนั้นที่แพ (true = ได้ลำใหม่แล้ว)
+    local lv, top = tonumber(m:GetAttribute("BoatLevel")) or 1, Fleet.top()
+    if lv > 3 or top <= lv or os.clock() < (Fleet.swapAt or 0) or Hold.load(m) > 0 or Hold.far() then return false end
+    Fleet.swapAt = os.clock() + 900
+    local at = Fleet.post(); if not at then return false end
+    log("มีเรือขั้น " .. top .. " แล้ว ไปเรียกมาใช้แทน")
+    if Boat.seat() then local up = Boat.rise(m); if not up then return false end end
+    local j = Walk.jump
+    Walk.force = true; local ok, why = Walk.go(at, 6, "ไปเรียกเรือขั้น " .. top); Walk.force = nil
+    local function got() local b = Fleet.find(); return b ~= nil and tonumber(b:GetAttribute("BoatLevel")) == top end
+    if ok and Walk.jump == j then
+        local box = RS:FindFirstChild("VehicleRemotes"); local call = box and box:FindFirstChild("CallVehicle")
+        if call and not tostring(attr("BoatCallState", "")):find("TOW_OFFER") then
+            empty(); say("กำลังเรียกเรือขั้น " .. top)
+            task.spawn(function() pcall(call.InvokeServer, call, "Boat", { level = top }) end)
+            ok = till(8, got); why = "เกมไม่ให้เรียก"
+        else ok, why = false, "เรียกเรือตอนนี้ไม่ได้" end
+    end
+    if ok then Fleet.there, Fleet.per = nil, nil; log("เปลี่ยนเป็นเรือขั้น " .. top .. " แล้ว", "ok"); task.wait(1)
+    elseif Walk.jump == j then log("เปลี่ยนเรือไม่ได้: " .. tostring(why) .. " ใช้ลำเดิมไปก่อน", "bad") end
+    return true
 end
 function Fleet.range(m) -- ขับต่อได้อีกกี่เมตร, เต็มถังได้กี่เมตร
     local f, cap = tonumber(m:GetAttribute("Fuel")), tonumber(m:GetAttribute("FuelCapacity"))
@@ -2545,6 +2599,7 @@ function Fleet.step()
         if not ok and Walk.jump == j then Hold.off, Hold.why = os.clock() + 20, why; Sell.fail(why) end
         return 0.3
     end
+    if Fleet.swap(m) then return 0.3 end
     local to = Boat.spot(id, p)
     local need = to and (flat(p, to) + flat(to, (Mk.near()))) * 1.3 or 0
     local ok, why = Fleet.enough(m, need)
@@ -2595,9 +2650,13 @@ end
 function Brain.step()
     local c, _, r = char()
     if not c then say("รอตัวละครเกิด") return 1 end
-    if Enter.busy() then say("กำลังเข้าเกม") return 0.5 end
+    if Enter.busy() then Enter.saw = true; say("กำลังเข้าเกม") return 0.5 end
     if attr("Jailed", false) == true then return Jail.step() end
     if Flee.stuck() then say("โดนจับ/โดนยิงล้ม รอก่อน") return 1 end
+    if (Fresh or Enter.saw and (tonumber(attr("RaftLevel", 1)) or 1) <= 1) and Cfg.tutor and Tut.n == 0 and attr("TutorialStory", false) ~= true then -- บทสอนขึ้นช้ากว่าตัวละคร: รอข้ามก่อนออกเรือ
+        Tut.t0 = Tut.t0 or os.clock()
+        if os.clock() - Tut.t0 < 12 then say("รอบทสอนขึ้น จะได้ข้ามให้") return 0.3 end
+    end
     local z = Tut.step(); if z then return z end
     local job = Brain.job
     if job then -- ปุ่มสั่งทำทันที: ทำในคิวเดียวกับงานอื่น จะได้ไม่แย่งตัวละครกัน
@@ -2902,7 +2961,7 @@ do
     acts(goto_("ไปสวนปาล์ม", function() return SITES[3][2] end), goto_("ไปที่รับซื้อผลไม้", Steal.buyer, 14))
     ------------------------------------------------ 9
     tab("ตั้งค่า")
-    head("ตอนเข้าเกม"); pair({ "enter", "เข้าเกมเอง", "กดปุ่มหน้าโหลด" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" })
+    head("ตอนเข้าเกม"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" })
     head("ระบบกันพัง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
     head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
     acts({ "ปิดสคริปต์", function() X.close() end })
