@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.2"
+local VERSION = "2.3"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -105,7 +105,8 @@ local function flat(a, b) return Vector2.new(a.X - b.X, a.Z - b.Z).Magnitude end
 local FILE = "KhonTai_" .. LP.UserId .. ".json"
 local Cfg = {
     fish = false, sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
-    quest = false, daily = false, mail = false, afk = false,
+    quest = false, daily = true, mail = false, afk = false, -- daily = หน้า "รางวัล" รับฟรี ไม่เสียเงิน เลยเปิดไว้ให้
+    dailyOn = false, -- เคยเปิด daily ให้คนที่มีค่าเก่าแล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     travel = "warp", enter = false, tutor = false, trap = false, garden = false, bail = false, flee = false, fleeAt = 35,
     steal = false, coco = false, pick = false, -- สามอันนี้เสี่ยงติดคุก
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
@@ -116,6 +117,7 @@ pcall(function()
     end
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
+if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
 local Brain = { away = nil, rod = nil, grab = false } -- rod = เบ็ดที่ผู้เล่นถือตกอยู่, grab = เบ็ดหลุดมือเพราะเกม/สคริปต์ ต้องหยิบคืน (ผู้เล่นเก็บเอง = ไม่หยิบ)
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
@@ -566,12 +568,47 @@ function Free.quests()
     end
     Free.quest = "เควสวันนี้รับแล้ว " .. done .. "/" .. #list
 end
+function Free.waiting(d) -- ของที่กดรับได้ตอนนี้ในหน้า "รางวัล": ล็อกอิน, เวลาเล่น, วันของโบนัสต่อเนื่อง, เข้ากลุ่ม
+    local login, play, n = d.login, d.play, 0
+    local date = type(login) == "table" and login.date
+    if type(date) == "table" and type(date.st) == "table" then -- แบบปฏิทิน: มีหลายวันรอรับพร้อมกันได้
+        for _, st in date.st do if st == "ready" then n += 1 end end
+        if n == 0 and ((tonumber(date.back) or 0) > 0 or (tonumber(date.restReady) or 0) > 0) then n = 1 end
+    elseif type(login) == "table" and not login.claimedToday then n = 1 end
+    local can = false
+    if type(play) == "table" then
+        if type(play.ladder) == "table" then can = play.ladder.can == true -- แบบหลายขั้น (15 นาที ... 24 ชม.)
+        else can = play.ready == true and not play.done end
+    end
+    local days = {}
+    for _, s in type(d.streak) == "table" and type(d.streak.steps) == "table" and d.streak.steps or {} do
+        if type(s) == "table" and s.st == "ready" and s.d then table.insert(days, s.d) end
+    end
+    local g = type(d.group) == "table" and d.group.got ~= true and tonumber(d.group.id)
+    return n, can, days, g or nil
+end
+function Free.claim(what, ...) -- คืนข้อมูลชุดใหม่หลังรับ หรือ nil ถ้ารับไม่ได้
+    local r = ask("DailyAction", ...)
+    log(r.ok and "รับ" .. what .. "แล้ว" or "รับ" .. what .. "ไม่ได้: " .. words(r.key, r.args), r.ok and "ok" or "bad")
+    task.wait(0.6)
+    return r.ok and (type(r.data) == "table" and r.data or {}) or nil
+end
 function Free.daily()
     local r = ask("DailyAction", "Get")
     local d = r.data
-    if type(d) ~= "table" then return end
-    if type(d.login) == "table" and not d.login.claimedToday then if ask("DailyAction", "Claim").ok then log("รับของล็อกอินรายวัน", "ok") end; task.wait(0.6) end
-    if type(d.play) == "table" and d.play.ready and not d.play.done then if ask("DailyAction", "ClaimPlay").ok then log("รับของเวลาออนไลน์", "ok") end end
+    if type(d) ~= "table" then log("เปิดหน้ารางวัลไม่ได้: " .. words(r.key, r.args), "bad") return end
+    local n, can, days, group = Free.waiting(d)
+    if can then Free.claim("รางวัลเวลาเล่น", "ClaimPlay") end
+    for _ = 1, 10 do -- รับทีละครั้งจนกว่าเกมจะบอกว่าหมด
+        if n == 0 or not X.alive then break end
+        local new = Free.claim("รางวัลล็อกอิน", "Claim")
+        n = new and new.login and Free.waiting(new) or 0
+    end
+    for _, day in days do Free.claim("โบนัสล็อกอินต่อเนื่อง " .. day .. " วัน", "ClaimStreak", day) end
+    if group and not Free.grouped then
+        local ok, member = pcall(function() return LP:IsInGroup(group) end)
+        if ok and member then Free.grouped = true; Free.claim("รางวัลเข้ากลุ่ม", "GroupClaim") end
+    end
 end
 function Free.mail()
     local r = ask("MailAction", "List")
@@ -1398,7 +1435,7 @@ do
     head("ติดคุก"); wide("bail", "ประกันตัวเอง", "ใช้บัตรก่อน ไม่มีค่อยจ่ายเงิน"); wide("pick", "สะเดาะกุญแจ", "พลาดแล้วโทษเพิ่ม")
     ------------------------------------------------ 7
     tab("ของฟรี")
-    head("รับให้เอง"); pair({ "quest", "รางวัลเควส", "รวมโบนัส" }, { "daily", "ของรายวัน", "ล็อกอิน+ออนไลน์" }); wide("mail", "กล่องจดหมาย", "รับของให้หมด")
+    head("รับให้เอง"); pair({ "quest", "รางวัลเควส", "รวมโบนัส" }, { "daily", "หน้ารางวัล", "ล็อกอิน+เวลาเล่น" }); wide("mail", "กล่องจดหมาย", "รับของให้หมด")
     local taking = false
     acts({ "รับทั้งหมดตอนนี้", function()
         if taking then return end
