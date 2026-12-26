@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.3"
+local VERSION = "3.4"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -2021,6 +2021,7 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
     local t0, i, side, sideT, turn = os.clock(), 1, 0, 0, nil
     local best, bestT, back, tries, slow = math.huge, os.clock(), 0, 0, nil
     local stop = t0 + 60 + dist / 20
+    local tie, dock, loose, still = nil, nil, 0, os.clock() -- เริ่มแก้เชือกเมื่อไหร่, เวลาเทียบท่าล่าสุด, ปล่อยคันเร่งถึงเมื่อไหร่, ขยับล่าสุดเมื่อไหร่
     Boat.t, Boat.s, Boat.mine, Boat.idle, Boat.since, Boat.from, Boat.on = 0, 0, nil, false, nil, os.clock(), true
     table.clear(Boat.past)
     local function run()
@@ -2040,14 +2041,22 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
             local f, rt = root.CFrame.LookVector, root.CFrame.RightVector
             local speed = v.X * f.X + v.Z * f.Z
             local left = flat(p, to)
+            local dk = m:GetAttribute("DockAt")
+            if dk ~= dock then dock = dk; if dk ~= nil then loose = now + 0.5 end end -- เทียบท่าแล้วเกมไม่รับคันเร่งจนกว่าจะปล่อยก่อน 1 ครั้ง
+            if tie and m:GetAttribute("MooredAt") == nil then stop += now - tie; tie, loose = nil, math.max(loose, now + 0.4) end
+            if math.abs(speed) > 1 or Boat.t == 0 then still = now elseif now - still > 3 then still, loose = now, now + 0.5 end -- เร่งแล้วเรือนิ่ง: ปล่อยแล้วกดใหม่
             if slow or goal and goal.done and goal.done() or left <= ring and (goal or Boat.at(id, p.X, p.Z, 15)) or left <= math.min(ring, 25) then -- ถึงแล้ว เบรกจนหยุด
                 slow = slow or now
                 Boat.s, Boat.t = 0, speed > 5 and -1 or 0
                 say("ถึง" .. name .. "แล้ว กำลังหยุดเรือ")
                 if math.abs(speed) < 2 or now - slow > 12 then return true end
-            elseif m:GetAttribute("MooredAt") ~= nil then -- เพิ่งขึ้นเรือ เกมกำลังแก้เชือกให้
-                Boat.t, Boat.s = 0, 0; bestT = now
-                if now - t0 > 10 then return false, "เรือผูกเชือกอยู่ แก้เชือกก่อน" end
+            elseif m:GetAttribute("MooredAt") ~= nil then -- เรือผูกเชือกอยู่: เกมแก้ให้เมื่อเห็นคนขับกดคันเร่ง (ปล่อยก่อน แล้วกดเดินหน้า/ถอยสลับกัน)
+                tie = tie or now; bestT = now
+                local k = now - tie
+                Boat.t, Boat.s = k % 3.5 < 0.5 and 0 or k % 7 < 3.5 and 1 or -1, 0
+                say("กำลังแก้เชือกเรือ")
+                if k > 25 then return false, "แก้เชือกเรือไม่ออก" end
+            elseif loose > now then Boat.t, Boat.s = 0, 0
             elseif m:GetAttribute("EngineOn") == false then
                 Boat.t, Boat.s = 0.5, 0
                 say("รอเครื่องเรือติด"); bestT = now
@@ -2225,8 +2234,20 @@ function Hold.fill() -- ย้ายปลาในถังไปลังจ�
 end
 function Hold.sit(m) -- ขึ้นนั่งที่คนขับ
     local s = m:FindFirstChild("DriverSeat", true); if not s then return false, "ไม่เจอที่คนขับ" end
-    empty(); ask("VehicleMount", s)
-    if not till(3, function() return Boat.seat() == m end) then return false, "ขึ้นนั่งที่คนขับไม่ได้" end
+    local function sat() return Boat.seat() == m end
+    local j, why = Walk.jump, nil
+    for n = 1, 3 do -- เกมหน่วงหรือยืนห่างไป: ขยับไปข้างที่คนขับแล้วลองใหม่
+        if sat() then break end
+        if Walk.jump ~= j or not X.alive then return false, "สั่งหยุดแล้ว" end
+        local who = s.Occupant; if who and who.Parent ~= LP.Character then return false, "มีคนนั่งที่คนขับอยู่" end
+        local _, h, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
+        if n > 1 and not h.SeatPart and Deck.under() == m then Walk.put(r, s.Position + Vector3.new(0, r.Size.Y / 2 + 2, 0)); task.wait(0.4) end
+        empty(); local a = ask("VehicleMount", s)
+        if till(a.ok == false and 1 or 4, sat) then break end
+        why = a.key and a.key ~= "BAD_REQUEST" and a.key ~= "NOT_READY" and words(a.key, a.args) or why
+        task.wait(0.5)
+    end
+    if not sat() then return false, "ขึ้นนั่งที่คนขับไม่ได้" .. (why and " (" .. why .. ")" or "") end
     Boat.used = m -- ไม่ให้ตัวขับอัตโนมัติพาไปที่อื่น
     return true
 end
