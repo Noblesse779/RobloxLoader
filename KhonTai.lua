@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.1"
+local VERSION = "2.2"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -324,7 +324,7 @@ function Rod.hold(mine) -- mine = เบ็ดที่อยากถือ (�
     return t.Parent == c and t or nil
 end
 local Spot = {}
-function Spot.aim(from, rod, look) -- หาทิศ+แรงโยนที่ลงน้ำจริง ด้วยกฎเดียวกับเกม
+function Spot.aim(from, rod, look, arc) -- arc = เบี่ยงจากทางที่หันได้ไม่เกินกี่องศา (ตอนนั่ง) -- หาทิศ+แรงโยนที่ลงน้ำจริง ด้วยกฎเดียวกับเกม
     local lv = G.Rods.get(tonumber(rod:GetAttribute("RodLevel")) or 1)
     local ignore = G.Cast.defaultIgnore()
     local zones = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Zones")
@@ -333,9 +333,9 @@ function Spot.aim(from, rod, look) -- หาทิศ+แรงโยนที�
     local rp = RaycastParams.new()
     rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = ignore; rp.IgnoreWater = true; rp.RespectCanCollide = true
     local clear = tonumber(G.Fishing.WATER_CLEARANCE) or 0.5
-    local face = look and math.atan2(look.Z, look.X) or 0
+    local face, deep = look and math.atan2(look.Z, look.X) or 0, false
     for _, power in { 1, 0.75, 0.5, 0.25 } do
-        for i = 0, 15 do -- เริ่มจากทางที่หันหน้าอยู่ แล้วค่อยเบี่ยงซ้ายขวา
+        for i = 0, arc and math.floor(arc / 22.5) * 2 or 15 do -- เริ่มจากทางที่หันหน้าอยู่ แล้วค่อยเบี่ยงซ้ายขวา
             local a = face + math.ceil(i / 2) * (i % 2 == 0 and 1 or -1) * math.pi / 8
             local dir = Vector3.new(math.cos(a), 0, math.sin(a))
             local at = from + dir * (lv.cast.min + (lv.cast.max - lv.cast.min) * power)
@@ -347,10 +347,12 @@ function Spot.aim(from, rod, look) -- หาทิศ+แรงโยนที�
                     local okb, sure = true, true
                     if G.CastBoat then okb, sure = pcall(G.CastBoat.sure, LP, land) end
                     if not okb or sure then return dir, power, land end
+                    deep = true
                 end
             end
         end
     end
+    return nil, deep -- deep = มีน้ำให้โยน แต่เขตนั้นต้องใช้เรือขั้นสูงกว่า
 end
 
 ---------------------------------------------------------------- ตกปลา
@@ -400,17 +402,18 @@ function F.fight(id, params) -- เล่นมินิเกมด้วยต
     return result and r.ok, not result and sim.broken and "ปลาแรงเกินเบ็ด สายขาด" or nil, kept
 end
 function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าได้ปลา, หรือ false + เหตุผล
-    local c, _, r = char()
+    local c, h, r = char()
     if not c then return false, "รอตัวละครเกิด" end
+    local seat = h.SeatPart ~= nil -- นั่งอยู่ (เช่นบนเรือ): ห้ามหมุนตัว ไม่งั้นเรือหมุนตาม
     local ok, why = pcall(G.Cast.why, LP, c, nil, G.Cast.nearHole(r.Position))
     if ok and why then return false, words(why), why end
-    local dir, power = Spot.aim(r.Position, rod, r.CFrame.LookVector)
+    local dir, power = Spot.aim(r.Position, rod, r.CFrame.LookVector, seat and 45 or nil)
     if G.Cast.nearHole(r.Position) then dir, power = r.CFrame.LookVector * Vector3.new(1, 0, 1), 0.5 end
-    if not dir then return false, "ตรงนี้โยนไม่ถึงน้ำ ขยับเข้าใกล้น้ำอีกนิด", "NO_WATER" end
+    if not dir then return false, power and "น้ำแถวนี้ต้องใช้เรือขั้นสูงกว่านี้ ขับกลับเข้าใกล้ฝั่งอีกหน่อย" or seat and "นั่งอยู่แล้วโยนไม่ถึงน้ำ ลุกขึ้นยืนก่อน" or "ตรงนี้โยนไม่ถึงน้ำ ขยับเข้าใกล้น้ำอีกนิด", "NO_WATER" end
     local rest = (tonumber(G.Fishing.CAST_COOLDOWN) or 1) + 0.1 - (os.clock() - F.last)
     if rest > 0 then task.wait(rest) end
     F.cast, F.bite, F.over = nil, nil, nil
-    r.CFrame = CFrame.lookAt(r.Position, r.Position + dir)
+    if not seat then r.CFrame = CFrame.lookAt(r.Position, r.Position + dir) end
     say("กำลังโยนเบ็ด")
     G.Remotes.get("FishCharge"):FireServer(true)
     task.wait(power * (tonumber(G.Fishing.CHARGE_TIME) or 1.2))
