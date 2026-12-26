@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.7"
+local VERSION = "3.8"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -154,6 +154,9 @@ local Cfg = {
     gardenOn = false, -- เคยเปิดสวนผักให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     mini = true, -- เข้าเกมแล้วย่อหน้าต่างสคริปต์ + ปิดหน้าต่างของเกมที่เด้งขึ้นมา
     cageAll = false, -- ขุนปลาดีทุกรอบแม้แพไกล (ปิด = แวะเฉพาะรอบที่คุ้มกว่าขายสด)
+    fuelAt = 30, -- น้ำมันเหลือกี่ % ถึงขับไปเติม
+    float = true, -- กันจมน้ำ: มีพื้นใสรองเท้าบนผิวน้ำ
+    legOn = false, -- เคยล้างระยะวาร์ปที่จำผิดตอนจมน้ำแล้ว (ทำครั้งเดียว)
     leg = 0, -- วาร์ปรวดเดียวไม่ผ่าน: วาร์ปทีละกี่เมตร (0 = รวดเดียว)
     giftOn = false, -- เคยเปิดรับเควส/จดหมายให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
@@ -175,6 +178,7 @@ if Cfg.auto then -- ไม่ดูว่ารหัสใหม่หรือ
     Cfg.held = ""; save()
 end
 if not Cfg.gardenOn then Cfg.gardenOn, Cfg.garden = true, true; save() end
+if not Cfg.legOn then Cfg.legOn, Cfg.leg, Cfg.hop, Cfg.travel = true, 0, 100, "warp"; save() end
 if not Cfg.giftOn then Cfg.giftOn, Cfg.quest, Cfg.mail = true, true, true; save() end
 if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
 if not Cfg.sellOn then Cfg.sellOn, Cfg.sell = true, true; save() end
@@ -196,9 +200,11 @@ end
 function Walk.pulled() -- โดนดึงกลับหลังวาร์ป (ใช้ตอนที่ยังไม่ได้เดินไปไหน)
     local _, _, r = char()
     if not (r and Walk.at and flat(r.Position, Walk.at) > 12) then return false end
-    Walk.at = nil; Walk.snap += 1; Walk.good = 0
+    if r ~= Walk.body or Walk.from and flat(r.Position, Walk.from) > (Walk.len or 0) * 2 + 60 then Walk.at = nil return false end -- ตาย/เกิดใหม่/เกมพาไปที่อื่น ไม่ใช่โดนดึงกลับ
+    Walk.at = nil; Walk.snap += 1; Walk.good = 0; Walk.hops = 0
     if Walk.sea or Cfg.leg > 0 and (Walk.len or 0) > Cfg.leg * 1.2 then return true end -- วาร์ปจากเรือ: ตัวขับเรือจะเข้าใกล้ฝั่งกว่าเดิมเอง
     local leg = math.floor(math.min(Walk.len or 0, Cfg.leg > 0 and Cfg.leg or math.huge) * 0.6)
+    Walk.bad = math.min(Walk.bad or math.huge, Walk.len or math.huge)
     if leg >= LEG then -- ไกลไป: ครั้งต่อไปวาร์ปเป็นช่วงสั้นลง
         Cfg.leg, Walk.snap = leg, 0; save()
         log("วาร์ปไกลไปโดนดึงกลับ จะวาร์ปทีละ " .. leg .. " ม. แทน")
@@ -223,7 +229,7 @@ function Walk.ground(p, near) -- จุดยืนจริงที่ใก�
         end
     end
 end
-function Walk.put(r, p) r.CFrame = CFrame.new(p) * (r.CFrame - r.CFrame.Position); r.AssemblyLinearVelocity = Vector3.zero end
+function Walk.put(r, p) Walk.body, Walk.from = r, r.Position; r.CFrame = CFrame.new(p) * (r.CFrame - r.CFrame.Position); r.AssemblyLinearVelocity = Vector3.zero end
 function Walk.load(p) pcall(function() LP:RequestStreamAroundAsync(p, 5) end) end
 function Walk.next(from, to, leg) -- พื้นที่ยืนได้ห่างไปไม่เกิน leg ในทางที่ใกล้เป้าขึ้น
     local d, base = flat(from, to), math.atan2(to.Z - from.Z, to.X - from.X)
@@ -255,6 +261,7 @@ function Walk.legs(to, near, quick, close) -- วาร์ปทีละช่�
         else
             Walk.load(r.Position + (to - r.Position).Unit * Cfg.leg)
             local g = Walk.next(r.Position, to, Cfg.leg)
+            if not g and close and d / Cfg.leg * 0.45 > 6 then Walk.dry = true return false, "เรืออยู่ไกลเกินจะข้ามน้ำทีละช่วง" end -- อยู่เหนือน้ำนานเกมนับว่าจม
             if not g and close then g = r.Position + Vector3.new(to.X - r.Position.X, 0, to.Z - r.Position.Z).Unit * Cfg.leg; g = Vector3.new(g.X, G.Water.getHeight(g.X, g.Z) + 4, g.Z) end -- ไปหาเรือ: ข้ามน้ำทีละช่วง
             local k = g and math.floor(g.X / 6) .. "," .. math.floor(g.Z / 6)
             if not g or seen[k] == Cfg.leg then Walk.dry = true return false, "ไม่เจอพื้นให้วาร์ปต่อไปทางนั้น" end -- วนที่เดิม = ไม่มีทาง
@@ -267,6 +274,8 @@ function Walk.legs(to, near, quick, close) -- วาร์ปทีละช่�
                 if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
                 if not char() then return false, "ตัวละครยังไม่เกิด" end
             until Walk.pulled() or os.clock() > till
+            Walk.hops = (Walk.hops or 0) + 1
+            if Walk.hops >= 8 and Cfg.leg > 0 and Cfg.leg * 1.4 < (Walk.bad or math.huge) then Cfg.leg = math.floor(Cfg.leg * 1.4); Walk.hops = 0; save() end -- ผ่านมาหลายช่วงแล้ว ลองยาวขึ้น
         end
         if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
     end
@@ -308,6 +317,51 @@ function Walk.leap(to, near, quick) -- วาร์ปรวดเดียว (
     if Walk.good >= 2 then Walk.snap = 0 end
     return true
 end
+function Walk.hop(g) -- ข้ามไปจุดนี้ทีเดียว (ระยะสั้นจากเรือขึ้นแพ) ไม่สนระยะต่อช่วง
+    local _, h, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
+    if h.Sit then h.Sit = false; task.wait(0.4); _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end end
+    local j = Walk.jump
+    Walk.sea, Walk.len = true, flat(r.Position, g); Walk.put(r, g); Walk.at = g
+    local stop = os.clock() + 0.4
+    repeat
+        task.wait(0.05)
+        if Walk.jump ~= j then return false, "สั่งหยุดแล้ว" end
+        if not char() then return false, "ตัวละครยังไม่เกิด" end
+        if Walk.pulled() then return false, "เซิร์ฟเวอร์ดึงตัวกลับ" end
+    until os.clock() > stop
+    return true
+end
+function Walk.glide(g) -- ลอยไปช้า ๆ เท่าความเร็ววิ่ง (วาร์ปไม่ผ่านก็ยังไปได้)
+    local _, h, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
+    if h.Sit then h.Sit = false; task.wait(0.4) end
+    local j, stop = Walk.jump, os.clock() + flat(r.Position, g) / 10 + 3
+    Walk.at, Walk.gliding = nil, true
+    local ok, why = false, "ลอยไปไม่ถึง"
+    while X.alive and os.clock() < stop do
+        local dt = math.min(task.wait(), 0.1)
+        if Walk.jump ~= j then why = "สั่งหยุดแล้ว" break end
+        _, h, r = char(); if not r then why = "ตัวละครยังไม่เกิด" break end
+        local p, step = r.Position, math.clamp(h.WalkSpeed, 14, 22) * dt
+        local left = flat(p, g)
+        if left <= step + 0.5 then Walk.put(r, g); ok = true break end
+        local to = p + Vector3.new(g.X - p.X, 0, g.Z - p.Z) / left * step
+        Walk.put(r, Vector3.new(to.X, math.max(g.Y + 0.5, p.Y - 20 * dt), to.Z))
+    end
+    Walk.gliding = nil
+    if ok then task.wait(0.3) end
+    return ok, why
+end
+function Walk.wet(a, b) -- ทางตรงจาก a ไป b มีช่วงที่เป็นน้ำไหม (คืนความยาวช่วงน้ำ หรือ nil)
+    local d = flat(a, b); local n, bad = math.max(1, math.ceil(d / 3)), 0
+    for i = 1, n do if not rayDown(a:Lerp(b, i / n), 8, 45) then bad += 1 end end
+    return bad > 0 and bad * d / n or nil
+end
+function Walk.cross(to, near) -- ทางเดินมีน้ำขวาง: ลอยข้ามไปหาพื้น ไม่ลงน้ำ
+    local _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
+    local g = Walk.ground(to, near or 10); if not g then return false, "ตรงนั้นเป็นน้ำ ไม่เดินลงไป" end
+    if (Walk.wet(r.Position, g) or 0) > 150 then return false, "ทางผ่านน้ำไกลเกินไป ไม่เดินลงไป" end
+    return Walk.glide(g)
+end
 function Walk.path(from, to)
     local path = game:GetService("PathfindingService"):CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
     local ok = pcall(path.ComputeAsync, path, from, to)
@@ -330,6 +384,7 @@ function Walk.smoothGo(to, near)
     local j, _, h, r = Walk.jump, char(); if not r then return false end
     local stop = os.clock() + flat(r.Position, to) / math.max(8, h.WalkSpeed) * 1.5 + 1
     local best, at = math.huge, os.clock()
+    if Walk.wet(r.Position, to) then return false end -- มีน้ำขวาง: ไม่เดิน
     if h.Sit then h.Sit = false; task.wait(0.4) end
     while X.alive and Walk.jump == j and os.clock() < stop do
         _, h, r = char(); if not r then return false end
@@ -362,6 +417,17 @@ function Walk.go(to, near, why, quick) -- true = ถึงแล้ว
             if why then say(why .. " (วาร์ป)") end
             local ok, e = Walk.warp(to, near, quick)
             if ok then _, _, r = char(); if r and flat(r.Position, to) <= near then return true end end
+            if not ok and Walk.jump == j and Walk.warping() then -- ทางปกติไม่ผ่าน แต่ใกล้: ข้ามไปทีเดียว ไม่ได้ก็ลอยไป
+                local _, _, me = char(); local gap = me and flat(me.Position, to) or math.huge
+                if me and gap >= 150 and Walk.dry then Walk.load(to) end
+                local g = me and (gap < 150 or Walk.dry) and Walk.ground(to, near)
+                if g then
+                    local tried = Cfg.leg <= 0
+                    ok = not tried and Walk.hop(g) or false
+                    if not ok and gap < 150 and Walk.jump == j then ok = Walk.glide(g) end
+                    if ok then _, _, r = char(); if r and flat(r.Position, to) <= near then return true end end
+                end
+            end
             if not ok and Walk.warping() and (Walk.force or not Walk.dry) then return false, e end -- ไม่มีพื้นให้วาร์ปต่อ: เดินต่อเอง
             if Walk.jump ~= j then return false, e or "กำลังหนีอยู่" end
         end
@@ -382,7 +448,12 @@ function Walk.go(to, near, why, quick) -- true = ถึงแล้ว
             pts = { { Position = to, Action = Enum.PathWaypointAction.Walk } }
         end
         for i, p in pts do
-            if i > 1 or #pts == 1 then
+            local _, _, me = char(); if not me then return false, "ตัวละครยังไม่เกิด" end
+            if (i > 1 or #pts == 1) and Walk.wet(me.Position, p.Position) then
+                local k = i; while k < #pts and not rayDown(pts[k].Position, 8, 45) do k += 1 end -- ข้ามไปขึ้นพื้นจุดถัดไป
+                local ok, e = Walk.cross(pts[k].Position, k == #pts and near or 6); if not ok then return false, e end
+                break
+            elseif i > 1 or #pts == 1 then
                 if p.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
                 h:MoveTo(p.Position)
                 local t, moved = os.clock(), false
@@ -396,7 +467,11 @@ function Walk.go(to, near, why, quick) -- true = ถึงแล้ว
                 if not moved then h.Jump = true; stuck += 1; break end
             end
         end
-        if stuck >= 5 then return false, "เดินติด" end
+        if stuck >= 5 then
+            local _, _, me = char()
+            if me and flat(me.Position, to) < 150 and Walk.cross(to, near) then return true end -- เดินติด: ลอยไปแทน
+            return false, "เดินติด"
+        end
         task.wait()
     end
     return false, "เดินนานเกินไป"
@@ -825,14 +900,61 @@ function Sell.fail(why) -- ขึ้นป้ายบนจอด้วย จ�
     say("ขายปลาไม่ได้: " .. why); log("ขายไม่ได้: " .. why, "bad")
     if Sell.told ~= why or os.clock() - (Sell.toldAt or 0) > 60 then Sell.told, Sell.toldAt = why, os.clock(); tell("ขายปลาไม่ได้", why, 8) end
 end
-function Sell.trip() -- เดินไปขายถ้าอยู่ไกล
+function Sell.spots(at) -- จุดยืนในระยะที่ป้ารับซื้อ เรียงจากใกล้ตัวเราสุด (หลังร้านก็ได้)
+    local _, _, r = char(); if not r then return {} end
+    local me, out = r.Position, {}
+    for ring = 3, SELL_IN - 3, 3 do
+        for i = 0, 15 do
+            local a = i * math.pi / 8
+            local g = rayDown(at + Vector3.new(math.cos(a) * ring, 0, math.sin(a) * ring), 5, 14)
+            if g and (g - at).Magnitude <= SELL_IN - 2 and math.abs(g.Y - at.Y) < 7 then table.insert(out, g) end
+        end
+    end
+    table.sort(out, function(p, q) return flat(p, me) < flat(q, me) end)
+    return out
+end
+function Sell.trip() -- ไปให้ถึงระยะขายแล้วขาย ทางหนึ่งไม่ได้ก็ลองทางถัดไป
     local at, d = Mk.near()
     if not at then return false, "ไม่เจอตลาด" end
-    if d > SELL_IN then
-        Mk.leave()
-        local ok, why = Walk.go(at, 12, "เดินไปขายปลา", true) -- ไม่ยืนเฝ้านาน ถ้าโดนดึงกลับจะรู้ตอนขาย
-        if not ok then return false, why end
+    if d <= SELL_IN then
+        local ok, why, none = Sell.deal(); if ok or none or not Sell.away(why) then return ok, why, none end
     end
+    Mk.leave()
+    local j, spots = Walk.jump, nil
+    local function spot(n) -- n = ลำดับที่ใกล้สุด
+        spots = spots or Sell.spots(at)
+        return spots[math.min(n, #spots)]
+    end
+    local ways = {
+        near = function() local g = spot(1); if not g then return false, "ไม่เจอพื้นใกล้ป้า" end say("วาร์ปไปจุดใกล้ป้าสุด"); return Walk.hop(g) end,
+        next = function() local g = spot(8); if not g then return false, "ไม่เจอพื้นใกล้ป้า" end say("วาร์ปไปใกล้ป้าอีกจุด"); return Walk.hop(g) end,
+        glide = function() local g = spot(1) or at + Vector3.new(0, 3, 0); say("ลอยไปหาป้า"); return Walk.glide(g) end,
+        front = function() return Walk.go(at, 12, "เดินไปขายปลา", true) end, -- ไม่ยืนเฝ้านาน ถ้าโดนดึงกลับจะรู้ตอนขาย
+    }
+    local order = d > 130 and { "front", "near", "glide" } or { "near", "next", "glide", "front" }
+    if not Walk.warping() then order = { "front" } end
+    local k = table.find(order, Sell.way); if k and d <= 130 then table.remove(order, k); table.insert(order, 1, Sell.way) end -- ทางที่เคยได้ลองก่อน
+    local last
+    for _, w in order do
+        local _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
+        if w == "front" or flat(r.Position, at) <= 130 then
+            local ok, why = ways[w]()
+            if Walk.jump ~= j or not X.alive then return false, "สั่งหยุดแล้ว" end
+            if ok then
+                local none; ok, why, none = Sell.deal()
+                if ok or none then Sell.way = w return ok, why, none end
+                if Walk.jump ~= j or not Sell.away(why) then return false, why end
+            end
+            last = why or last
+        end
+    end
+    return false, last or "ไปหาป้าไม่ได้"
+end
+function Sell.away(why) -- ขายไม่ได้เพราะเซิร์ฟเวอร์เห็นว่าเราอยู่ไกล
+    why = tostring(why)
+    return why:find("ดึงตัวกลับ") ~= nil or why:find("ป้ายังไม่รับ") ~= nil or why:find(words("TOO_FAR"), 1, true) ~= nil or why:find("FAR") ~= nil
+end
+function Sell.deal() -- ยืนในระยะแล้ว: ขาย
     say("กำลังขายปลา")
     -- เพิ่งวาร์ปมา เซิร์ฟเวอร์อาจยังเห็นเราอยู่ที่เดิม: ลองใหม่ถี่ ๆ แทนที่จะรอรอบหน้า
     local stop, j, none, n = os.clock() + 7, Walk.jump, 0, 0
@@ -1362,7 +1484,7 @@ function Flee.go(r, list, who)
     if not best then return false end
     Walk.jump += 1; Flee.n += 1; Flee.at = os.clock(); Flee.last = who
     local warp = Walk.warping()
-    if warp then Walk.put(r, best); Walk.at = best else local _, h = char(); if h then h:MoveTo(best) end end
+    if warp or Walk.wet(r.Position, best) then Walk.put(r, best); Walk.at = best else local _, h = char(); if h then h:MoveTo(best) end end
     if os.clock() - (Flee.told or -99) > 20 then Flee.told = os.clock(); log((warp and "วาร์ปหนี" or "เดินหนี") .. who .. " (รวม " .. Flee.n .. " ครั้ง)", "ok") end
     return true
 end
@@ -2254,6 +2376,7 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
     local tie, dock, loose, still = nil, nil, 0, os.clock() -- เริ่มแก้เชือกเมื่อไหร่, เวลาเทียบท่าล่าสุด, ปล่อยคันเร่งถึงเมื่อไหร่, ขยับล่าสุดเมื่อไหร่
     Boat.t, Boat.s, Boat.mine, Boat.idle, Boat.since, Boat.from, Boat.on = 0, 0, nil, false, nil, os.clock(), true
     table.clear(Boat.past)
+    local fuel0, at0, gone, fuelT = tonumber(m:GetAttribute("Fuel")) or 0, root.Position, 0, os.clock()
     local function run()
         while true do
             task.wait(0.05)
@@ -2265,7 +2388,15 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
             if Brain.job then return false, "ไปทำตามปุ่มที่กดก่อน" end
             if attr("Jailed", false) == true or Flee.stuck() then return false, "โดนจับ" end
             if now > stop then return false, "ขับนานเกินไป" end
-            if tonumber(m:GetAttribute("Fuel")) == 0 then return false, "น้ำมันหมดกลางทาง" end
+            local fu = tonumber(m:GetAttribute("Fuel"))
+            if fu and fu <= 0 then return false, "น้ำมันหมดกลางทาง" end
+            if fu and not goal and now - fuelT > 1 then -- ขาไป: วัดที่กินจริงตลอดทาง เหลือแค่พอกลับเมื่อไหร่ให้หันกลับ
+                fuelT = now; gone += flat(at0, root.Position); at0 = root.Position
+                local cap, shop = tonumber(m:GetAttribute("FuelCapacity")) or 0, Mk.near()
+                local can = Fleet_.fleet.range(m)
+                if cap > 0 and gone > 300 and fuel0 - fu > cap * 0.02 then can = math.min(can, gone / (fuel0 - fu) * fu * 0.9) end
+                if shop and flat(root.Position, shop) > 250 and flat(root.Position, to) > 60 and can < flat(root.Position, shop) * 1.3 + 200 then return false, "น้ำมันเหลือแค่พอกลับ" end
+            end
             if m:GetAttribute("TowedBy") ~= nil then return false, "เรือโดนลากอยู่" end
             local p, v = root.Position, root.AssemblyLinearVelocity
             local f, rt = root.CFrame.LookVector, root.CFrame.RightVector
@@ -2593,7 +2724,7 @@ function Hold.trip() -- อยู่บนเรือ: ขับเข้าไ
         end
     end
     m = Hold.mine() or m
-    if ok or halt() or gap <= 40 or not (tostring(why):find("ดึงตัวกลับ") or tostring(why):find(words("TOO_FAR"), 1, true)) then break end
+    if ok or halt() or gap <= 40 or not (tostring(why):find("ดึงตัวกลับ") or tostring(why):find("ไม่เจอพื้น") or tostring(why):find("ลอยไปไม่ถึง") or tostring(why):find(words("TOO_FAR"), 1, true)) then break end
     Cfg.hop = math.clamp(math.floor(gap * 0.75), 35, Cfg.hop); save() -- วาร์ปไกลขนาดนี้ไม่ผ่าน: ขับเข้าไปใกล้กว่าเดิมแล้วลองใหม่
     log("วาร์ปจากเรือ " .. math.floor(gap) .. " ม. ไม่ผ่าน จะขับเข้าใกล้กว่านี้ (" .. Cfg.hop .. " ม.)", "bad")
     ok, why, key = true, nil, nil
@@ -2624,7 +2755,8 @@ function Hold.trip() -- อยู่บนเรือ: ขับเข้าไ
         local far = flat(m.PrimaryPart.Position, from) * 2.6
         local fed, dry = Fleet_.fleet.enough(m, far); if halt() then return false, "สั่งหยุดแล้ว" end
         if not fed then log("เติมน้ำมันไม่ได้: " .. tostring(dry), "bad") end
-        local up, no = Hold.sit(m)
+        local up, no
+        if not fed and Fleet_.fleet.range(m) < far then no = "น้ำมันไม่พอไปกลับ ตกแถวนี้ก่อน" else up, no = Hold.sit(m) end
         if up then
             up, no = Boat.drive(nil, { to = from, ring = 25, name = "กลับจุดตกปลาเดิม" })
             if not up and no == nil then return mine() end
@@ -2940,9 +3072,13 @@ function Fleet.range(m) -- ขับต่อได้อีกกี่เม�
     return f / cap * full, full
 end
 function Fleet.target(m) -- เขตที่ได้เงินดีสุดของเรือขั้นนี้ ที่น้ำมันเต็มถังไปกลับไหว
-    if Cfg.boatTo ~= "auto" and Boat.can(Cfg.boatTo, m) then return Cfg.boatTo end
-    local _, lv = Rod.best(); lv = math.clamp(lv, 1, 5)
     local _, full = Fleet.range(m); local home = Mk.near()
+    full *= 1.3 - Cfg.fuelAt / 100 -- ไปกลับแล้วต้องเหลือสำรอง (2.6 ด้านล่างเผื่อทางอ้อมไว้ 1.3 เท่าแล้ว)
+    if Cfg.boatTo ~= "auto" and Boat.can(Cfg.boatTo, m) then
+        local p = Boat.spot(Cfg.boatTo, home); if not Fleet.per or not p or flat(p, home) * 2.6 < full then return Cfg.boatTo end
+        if Fleet.short ~= Cfg.boatTo then Fleet.short = Cfg.boatTo; log("จุดหมายที่เลือกไกลเกินถังของเรือลำนี้ ใช้จุดที่ไปกลับไหวแทน", "bad") end
+    end
+    local _, lv = Rod.best(); lv = math.clamp(lv, 1, 5)
     local id, top = nil, 0
     for k, v in Boat.RATE do
         if v[lv] > top and Boat.can(k, m) then
@@ -3000,6 +3136,7 @@ function Gas.tow(m) -- ไม่มีขวดสำรอง: เรียก�
     if attr("TowState") == nil then re:FireServer("tow") end
     if not till(5, function() return attr("TowState") ~= nil end) then log("เรียกเรือลากไม่ได้", "bad") return false end
     log("น้ำมันหมดกลางทะเล เรียกลุงเรือลากให้แล้ว")
+    if Cfg.mini then pcall(Enter.tidy) end -- ปิดหน้าต่าง "น้ำมันแห้งแล้ว"
     local stop = os.clock() + 150
     while attr("TowState") ~= nil and os.clock() < stop and not halt() do say("รอเรือลากพากลับฝั่ง"); task.wait(0.5) end
     if halt() or attr("TowState") ~= nil then return false end
@@ -3080,14 +3217,49 @@ function Gas.fill(m) -- ขับไปจอดข้างปั๊ม หย�
     log("เติมน้ำมันแล้ว " .. math.floor(num(m, "Fuel", 0) / full * 100) .. "% (฿" .. comma(math.max(spent - money(), 0)) .. ")", "ok")
     return up, no
 end
-function Fleet.enough(m, dist) -- น้ำมันพอไหม ไม่พอไปเติม: true = ไปต่อได้
+function Fleet.enough(m, dist) -- น้ำมันพอไหม ไม่พอไปเติม: true = ไปต่อได้ (กลับมาแล้วต้องยังเหลือ Cfg.fuelAt %)
     local have, full = Fleet.range(m)
-    if have >= math.min(dist, full * 0.9) then return true end
-    return Gas.fill(m)
+    if have >= math.min(math.max(dist, dist / 1.3 + full * Cfg.fuelAt / 100), full * 0.9) then return true end -- dist เผื่อทางอ้อมมา 1.3 เท่าแล้ว
+    local ok, why = true, nil
+    if not (Gas.poor and money() < Gas.poor) then ok, why = Gas.fill(m) end
+    if not ok then return false, why end
+    if Fleet.range(m) >= math.min(dist + full * 0.1, full * 0.9) then return true end -- เติมได้แค่ตามเงินที่มี: ดูซ้ำว่าไปกลับไหวจริง
+    Gas.poor = money() + 150
+    return false, "เงินไม่พอเติมน้ำมันให้ไปกลับไหว ตกแถวนี้หาเงินก่อน"
+end
+function Gas.low(m) -- ถึงเวลาไปเติมหรือยัง: เหลือไม่ถึง Cfg.fuelAt % หรือเหลือแค่พอกลับ
+    local f, cap = tonumber(m:GetAttribute("Fuel")), tonumber(m:GetAttribute("FuelCapacity"))
+    if not f or not cap or cap <= 0 or os.clock() < math.max(Gas.off, Gas.lowOff or 0) then return false end
+    local gap = flat(m.PrimaryPart.Position, (Mk.near()))
+    if gap > 250 and Fleet.range(m) < gap * 1.3 + 300 then return true end
+    return f / cap * 100 <= Cfg.fuelAt and not (Gas.poor and money() < Gas.poor and gap <= 250)
+end
+function Gas.top(m) -- น้ำมันเหลือน้อย: หมดแล้วเรียกลุงก่อน ขายปลาเอาเงิน แล้วเติม
+    local j = Walk.jump
+    local function halt() return Walk.jump ~= j or not X.alive end
+    log("น้ำมันเหลือ " .. math.floor(num(m, "Fuel", 0) / num(m, "FuelCapacity", 20) * 100) .. "% ไปเติมก่อน")
+    if num(m, "Fuel", 1) <= 0 and Hold.far() then
+        local ok = Gas.save(m); if halt() then return end
+        if not ok and Hold.far() then Gas.lowOff = os.clock() + 60; say("น้ำมันหมด รอเรียกลุงเรือลากรอบใหม่") return end
+        m = Hold.mine() or m
+    end
+    if Cfg.sell and os.clock() >= Hold.off and (Hold.load(m) > 0 or Sell.any()) then
+        local ok, why = Hold.trip(); if halt() then return end
+        if why == "ขับเองแล้ว" then return end
+        if not ok then Hold.off, Hold.why = os.clock() + 20, why end
+        m = Hold.mine() or m
+    end
+    if num(m, "Fuel", 0) / num(m, "FuelCapacity", 20) * 100 > 85 then return end -- เติมระหว่างทางไปแล้ว
+    local ok, why = Gas.fill(m); if halt() then return end
+    if why == "ขับเองแล้ว" then Hold.free = m return end
+    if not ok then Gas.lowOff = os.clock() + 60; log("เติมน้ำมันไม่ได้: " .. tostring(why), "bad") return end
+    m = Hold.mine() or m
+    Gas.poor = num(m, "Fuel", 0) / num(m, "FuelCapacity", 20) * 100 <= Cfg.fuelAt and money() + 150 or nil -- เงินหมดก่อนเต็ม: มีเงินเพิ่มค่อยเติมต่อ
 end
 function Fleet.fail(why, sec) -- พลาด 3 รอบแรกยืนรอลองใหม่ (ไม่โยนเบ็ดบนฝั่ง) เกินนั้นตกตรงที่ยืนไปก่อน 5 นาที
     Fleet.bad += 1; Fleet.why = tostring(why)
-    sec = Fleet.bad > 3 and 300 or sec or 60; Fleet.off = os.clock() + sec
+    Fleet.poor = Fleet.why:find("เงินไม่พอ") ~= nil -- ไม่มีเงินเติมน้ำมัน: ตกแถวนี้หาเงินก่อน (อย่างอื่นรอลองใหม่ ไม่ตกก่อนถึงจุด)
+    sec = Fleet.bad > 3 and (Fleet.poor and 60 or 180) or Fleet.poor and 60 or math.min(sec or 15, 20); Fleet.off = os.clock() + sec
     log("วนเรือไม่ได้: " .. Fleet.why .. " ลองใหม่ใน " .. sec .. " วิ", "bad")
     if Fleet.told ~= why then Fleet.told = why; tell("วนเรือไม่ได้", Fleet.why, 8) end
     if Boat.seat() then Boat.rise(Boat.seat()) end
@@ -3107,7 +3279,7 @@ function Fleet.slip() -- ตกจากเรือกลางทะเล เ
 end
 function Fleet.step()
     if not Fleet.on() then
-        if Fleet.want() and Fleet.bad <= 3 and not Hold.mine() then say("วนเรือไม่ได้: " .. tostring(Fleet.why) .. " (ลองใหม่ใน " .. math.ceil(Fleet.off - os.clock()) .. " วิ)") return 1 end
+        if Fleet.want() and Fleet.bad <= 3 and not Fleet.poor then say("วนเรือไม่ได้: " .. tostring(Fleet.why) .. " (ลองใหม่ใน " .. math.ceil(Fleet.off - os.clock()) .. " วิ)") return 1 end
         return nil
     end
     local j, m = Walk.jump, Hold.mine()
@@ -3124,6 +3296,7 @@ function Fleet.step()
         Brain.away, Brain.deck = nil, nil
         return 0.1
     end
+    if Gas.low(m) then Gas.top(m) return 0.3 end
     local id, p = Fleet.target(m), m.PrimaryPart.Position
     if not id then return Fleet.fail("ไม่เจอจุดที่เรือลำนี้ไปได้") end
     if Boat.at(id, p.X, p.Z, 15) or Fleet.there and Fleet.there[1] == id and flat(p, Fleet.there[2]) < 60 then -- ถึงแล้ว ตกได้
@@ -3145,7 +3318,8 @@ function Fleet.step()
     local ok, why = Fleet.enough(m, need)
     if Walk.jump ~= j then return 0.3 end
     if not ok and why ~= "ขับเองแล้ว" then
-        if Fleet.range(m) < (to and flat(p, to) + flat(to, (Mk.near())) or 0) * 1.3 + 300 then return Fleet.fail(why, 60) end -- ไปแล้วกลับไม่ถึง: ไม่ออก จะได้ไม่ค้างกลางทะเล
+        local have, full = Fleet.range(m)
+        if have < (to and flat(p, to) + flat(to, (Mk.near())) or 0) * 1.3 + full * 0.1 + 300 then return Fleet.fail(why, 60) end -- ไปแล้วกลับไม่ถึง: ไม่ออก จะได้ไม่ค้างกลางทะเล
         ok = true
     end
     if ok and Boat.seat() ~= m then ok, why = Hold.sit(m); if not ok then return Fleet.fail(why) end end
@@ -3161,6 +3335,7 @@ function Fleet.step()
     if why == "ขับเองแล้ว" then Hold.free = m; log("ขับเองแล้ว ปล่อยให้เลย ลุกจากที่คนขับเมื่อไหร่จะทำต่อให้") return 0.3 end
     if not ok then
         if why == "ไปทำตามปุ่มที่กดก่อน" then return 0.1 end
+        if why == "น้ำมันเหลือแค่พอกลับ" or why == "น้ำมันหมดกลางทาง" then Gas.lowOff = nil; if Gas.low(m) then Gas.top(m) return 0.3 end end
         return Fleet.fail(why)
     end
     log("ถึง" .. Boat.NAME[id] .. "แล้ว", "ok")
@@ -3169,6 +3344,71 @@ function Fleet.step()
 end
 
 Fleet_ = { fleet = Fleet, gas = Gas }
+
+---------------------------------------------------------------- กันจมน้ำ: พื้นใสใต้เท้าบนผิวน้ำ + เกมยังนับว่าอยู่ในน้ำก็พากลับเรือ/ฝั่ง
+function Walk.dryPad()
+    local _, h, r = char()
+    local pad = Walk.pad
+    local function hide() if pad then pad.Parent = nil end end
+    if not (Cfg.float and r and h.Health > 0) or h.SeatPart or Walk.gliding then return hide() end
+    local p = r.Position
+    local y = G.Water.getHeight(p.X, p.Z)
+    local wet = attr("SwimWet", false) == true or h:GetState() == Enum.HumanoidStateType.Swimming
+    if p.Y > y + 14 or p.Y < y - 1 and not wet or p.Y < y - 25 or Deck.under() then return hide() end
+    local rp = RaycastParams.new()
+    rp.FilterType = Enum.RaycastFilterType.Exclude; rp.IgnoreWater = true; rp.RespectCanCollide = true
+    rp.FilterDescendantsInstances = pad and { LP.Character, pad } or { LP.Character }
+    local from = math.max(p.Y, y + 1)
+    local hit = workspace:Raycast(Vector3.new(p.X, from, p.Z), Vector3.new(0, y - 1.5 - from, 0), rp)
+    if hit then return hide() end -- มีพื้น/เรือ/สะพานรองอยู่แล้ว หรือน้ำตื้นยืนถึง
+    if not pad then
+        pad = Instance.new("Part"); pad.Name = "Pad"; pad.Size = Vector3.new(6, 1, 6); pad.Transparency = 1
+        pad.Anchored = true; pad.CanCollide = true; pad.CanTouch = false; pad.CastShadow = false; Walk.pad = pad
+    end
+    pad.CFrame = CFrame.new(p.X, y - 0.3, p.Z) -- ผิวบนสูงกว่าน้ำ 0.2
+    if not pad.Parent then pad.Parent = workspace end
+    local stand = y + 0.4 + (h.RigType == Enum.HumanoidRigType.R6 and 2 or tonumber(h.HipHeight) or 2) + r.Size.Y / 2
+    if p.Y < stand - 1 then Walk.put(r, Vector3.new(p.X, stand, p.Z)) end -- จมไปแล้ว: ยกขึ้นมายืนบนพื้น
+end
+on(Run.Heartbeat, Walk.dryPad)
+ConnectionManager:Add({ Disconnect = function() if Walk.pad then Walk.pad:Destroy(); Walk.pad = nil end end })
+function Walk.ashore() -- เกมยังนับว่าอยู่ในน้ำ (ครบ 10 วิ = จม): วาร์ปกลับเรือเรา ไม่มีก็ขึ้นฝั่ง/แพที่ใกล้สุด
+    local _, h, r = char(); if not r or h.Health <= 0 or h.SeatPart then return false end
+    local m, pos = Fleet.find()
+    if m and m.PrimaryPart and flat(pos, r.Position) < 300 then
+        return "กลับขึ้นเรือ", m.PrimaryPart.CFrame:PointToWorldSpace(Deck.stand(m, h, r))
+    end
+    local best, bd = nil, math.huge
+    for _, ring in { 15, 30, 60, 100, 150 } do
+        for i = 0, 11 do
+            local a = i * math.pi / 6
+            local g = rayDown(r.Position + Vector3.new(math.cos(a) * ring, 0, math.sin(a) * ring), 25, 60)
+            if g and flat(g, r.Position) < bd then best, bd = g, flat(g, r.Position) end
+        end
+        if best then break end
+    end
+    if not best then return false end
+    return "ขึ้นฝั่ง", best
+end
+task.spawn(function()
+    local since
+    while X.alive do
+        pcall(function()
+            local _, h = char()
+            if not (Cfg.float and h) or h.SeatPart or Walk.gliding or Flee.stuck() or not (attr("SwimWet", false) == true or h:GetState() == Enum.HumanoidStateType.Swimming) then since = nil return end
+            since = since or os.clock()
+            if os.clock() - since < ((Cfg.fish or Brain.busy()) and 0.8 or 4) then return end -- ว่ายเล่นเองไม่กวน จนใกล้จะจม
+            local how, to = Walk.ashore()
+            if how then
+                log("ตกน้ำอยู่ พา" .. how .. "ก่อนจม", "ok")
+                local ok = Walk.hop(to); local _, _, r = char()
+                if not ok and r and r == Walk.body and flat(r.Position, to) < 150 then Walk.glide(to) end -- วาร์ปไม่ผ่าน: ลอยไป
+            end
+            since = os.clock()
+        end)
+        task.wait(0.2)
+    end
+end)
 ---------------------------------------------------------------- ตัวคุมหลัก: ทำทีละอย่างเรียงตามความสำคัญ
 function Brain.order(name, fn) -- รับคำสั่งจากปุ่ม (กดซ้ำ = ใช้อันล่าสุด)
     if attr("Jailed", false) == true then log("ติดคุกอยู่ ใช้ปุ่มนี้ไม่ได้", "bad") return end
@@ -3447,6 +3687,7 @@ do
     head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Hold.any), goto_("ไปหาป้าขายปลา", market, 10))
     head("วนเรือ (เปิดตกปลา + ขายปลาเอง ด้วย)")
     wide("loop", "วนตกปลาด้วยเรืออัตโนมัติ", "เรียกเรือ > ขับไปจุดดีสุดของเรือขั้นนี้ > ตกจนเต็ม > กลับมาขาย > เติมน้ำมัน แล้ววนใหม่")
+    pick(function() return "ไปเติมน้ำมันเมื่อเหลือ: " .. Cfg.fuelAt .. "%" end, function() Cfg.fuelAt = ({ [20] = 30, [30] = 40, [40] = 50 })[Cfg.fuelAt] or 20 end)
     acts(job("เติมน้ำมันเรือตอนนี้", function() local m = Hold.mine(); if not m then return false, "ต้องอยู่บนเรือของเราก่อน" end return Gas.fill(m) end))
     head("เรือ"); wide("boat", "ขึ้นเรือแล้วขับไปจุดตกปลาเอง", "นั่งที่คนขับแล้วไปเลย กดขับเองเมื่อไหร่ก็ยกเลิก")
     pick(function()
@@ -3512,7 +3753,7 @@ do
     ------------------------------------------------ 9
     tab("ตั้งค่า")
     head("ตอนเข้าเกม"); wide("auto", "รันแล้วเริ่มงานเองทันที", "ตกปลา+ขาย+วนเรือ ไม่ต้องกดอะไร ปิดถ้าอยากเลือกงานเอง"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" }); wide("mini", "ย่อทุกหน้าต่างตอนเข้าเกม", "ย่อสคริปต์เหลือปุ่มกลม + ปิดหน้าต่าง/ป้ายอีเวนต์ที่เด้งขึ้นมา")
-    head("ระบบกันพัง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
+    head("ระบบกันพัง"); wide("float", "กันจมน้ำ", "มีพื้นใสรองเท้า เดินบนน้ำได้ ถ้ายังเปียกอยู่จะพากลับเรือ/ฝั่ง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
     head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
     acts({ "ปิดสคริปต์", function() X.close() end })
     done(); open(1)
