@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.0"
+local VERSION = "2.1"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -104,7 +104,7 @@ local function flat(a, b) return Vector2.new(a.X - b.X, a.Z - b.Z).Magnitude end
 ---------------------------------------------------------------- ตั้งค่า (จำแยกตามรหัส)
 local FILE = "KhonTai_" .. LP.UserId .. ".json"
 local Cfg = {
-    fish = false, spot = "market", sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
+    fish = false, sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
     quest = false, daily = false, mail = false, afk = false,
     travel = "warp", enter = false, tutor = false, trap = false, garden = false, bail = false, flee = false, fleeAt = 35,
     steal = false, coco = false, pick = false, -- สามอันนี้เสี่ยงติดคุก
@@ -116,7 +116,7 @@ pcall(function()
     end
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
-local Brain = { stand = nil, away = nil }
+local Brain = { away = nil, rod = nil, grab = false } -- rod = เบ็ดที่ผู้เล่นถือตกอยู่, grab = เบ็ดหลุดมือเพราะเกม/สคริปต์ ต้องหยิบคืน (ผู้เล่นเก็บเอง = ไม่หยิบ)
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
 ---------------------------------------------------------------- เดินทาง: วาร์ป หรือ เดิน (เลือกได้)
@@ -272,9 +272,9 @@ end)
 
 ---------------------------------------------------------------- ตลาดปลา
 local Mk = {}
-function Mk.leave() -- โหมดตกตรงที่ยืน: จำที่เดิมไว้ ทำธุระเสร็จจะเดินกลับ
+function Mk.leave() -- กำลังตกปลาอยู่: จำที่เดิมไว้ ทำธุระเสร็จจะกลับมา
     local _, _, r = char()
-    if r and Cfg.spot == "here" and not Brain.away then Brain.away = r.Position end
+    if r and Cfg.fish and Brain.rod and not Brain.away then Brain.away, Brain.grab = r.Position, true end
 end
 function Mk.list() -- จุดขายทุกตลาดที่โหลดอยู่
     local out = {}
@@ -308,10 +308,13 @@ function Rod.best()
     end
     return best, lv
 end
-function Rod.hold()
+function Rod.inHand()
+    for _, t in LP.Character and LP.Character:GetChildren() or {} do if t:IsA("Tool") and t:GetAttribute("RodLevel") then return t end end
+end
+function Rod.hold(mine) -- mine = เบ็ดที่อยากถือ (ไม่ระบุ/หายไปแล้ว = อันที่ดีสุด)
     local c, h = char()
     if not c then return nil end
-    local t = Rod.best()
+    local t = mine and mine.Parent and mine or Rod.best()
     if not t then return nil end
     if t.Parent ~= c then
         h:EquipTool(t)
@@ -320,8 +323,8 @@ function Rod.hold()
     end
     return t.Parent == c and t or nil
 end
-local Spot = { bad = {} }
-function Spot.aim(from, rod) -- หาทิศ+แรงโยนที่ลงน้ำจริง ด้วยกฎเดียวกับเกม
+local Spot = {}
+function Spot.aim(from, rod, look) -- หาทิศ+แรงโยนที่ลงน้ำจริง ด้วยกฎเดียวกับเกม
     local lv = G.Rods.get(tonumber(rod:GetAttribute("RodLevel")) or 1)
     local ignore = G.Cast.defaultIgnore()
     local zones = workspace:FindFirstChild("Map") and workspace.Map:FindFirstChild("Zones")
@@ -330,9 +333,10 @@ function Spot.aim(from, rod) -- หาทิศ+แรงโยนที่ล�
     local rp = RaycastParams.new()
     rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = ignore; rp.IgnoreWater = true; rp.RespectCanCollide = true
     local clear = tonumber(G.Fishing.WATER_CLEARANCE) or 0.5
+    local face = look and math.atan2(look.Z, look.X) or 0
     for _, power in { 1, 0.75, 0.5, 0.25 } do
-        for i = 0, 15 do
-            local a = i * math.pi / 8
+        for i = 0, 15 do -- เริ่มจากทางที่หันหน้าอยู่ แล้วค่อยเบี่ยงซ้ายขวา
+            local a = face + math.ceil(i / 2) * (i % 2 == 0 and 1 or -1) * math.pi / 8
             local dir = Vector3.new(math.cos(a), 0, math.sin(a))
             local at = from + dir * (lv.cast.min + (lv.cast.max - lv.cast.min) * power)
             local y = G.Water.getHeight(at.X, at.Z)
@@ -348,29 +352,9 @@ function Spot.aim(from, rod) -- หาทิศ+แรงโยนที่ล�
         end
     end
 end
-function Spot.key(p) return math.floor(p.X / 3) .. ":" .. math.floor(p.Z / 3) end
-function Spot.find(sell, rod) -- ที่ยืนใกล้คนรับซื้อ ที่โยนลงทะเลได้ จะได้ตกแล้วขายโดยไม่ต้องเดิน
-    local _, _, r = char(); if not r then return nil end
-    local rp = RaycastParams.new()
-    rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = G.Cast.defaultIgnore(); rp.IgnoreWater = true; rp.RespectCanCollide = true
-    for ring = 4, SELL_IN - 4, 3 do
-        for i = 0, 11 do
-            local a = i * math.pi / 6 + ring
-            local p = sell + Vector3.new(math.cos(a) * ring, 0, math.sin(a) * ring)
-            if not Spot.bad[Spot.key(p)] then
-                local hit = workspace:Raycast(p + Vector3.new(0, 7, 0), Vector3.new(0, -12, 0), rp)
-                if hit and hit.Normal.Y > 0.9 and math.abs(hit.Position.Y - sell.Y) < 3 and hit.Position.Y > G.Water.getHeight(p.X, p.Z) + 1 then
-                    local stand = hit.Position + Vector3.new(0, 3, 0)
-                    if not G.Cast.indoors(stand + Vector3.new(0, 1.5, 0)) and Spot.aim(stand, rod) then return stand end
-                end
-            end
-        end
-        task.wait()
-    end
-end
 
 ---------------------------------------------------------------- ตกปลา
-local F = { cast = nil, bite = nil, over = nil, params = nil, last = 0, fails = 0 }
+local F = { cast = nil, bite = nil, over = nil, params = nil, last = 0 }
 on(G.Remotes.get("FishingEvent").OnClientEvent, function(kind, d)
     d = type(d) == "table" and d or {}
     if kind == "Bite" then F.bite = d.castId
@@ -411,17 +395,18 @@ function F.fight(id, params) -- เล่นมินิเกมด้วยต
     F.params = nil
     if result == nil then return false end
     local dart = type(params.sur) == "table" and type(params.sur.step) == "number" and params.sur.step or nil
+    local kept = Rod.inHand() ~= nil
     local r = ask("MinigameResult", id, result, trace, sim.steps, dart)
-    return result and r.ok, not result and sim.broken and "ปลาแรงเกินเบ็ด สายขาด" or nil
+    return result and r.ok, not result and sim.broken and "ปลาแรงเกินเบ็ด สายขาด" or nil, kept
 end
 function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าได้ปลา, หรือ false + เหตุผล
     local c, _, r = char()
     if not c then return false, "รอตัวละครเกิด" end
     local ok, why = pcall(G.Cast.why, LP, c, nil, G.Cast.nearHole(r.Position))
     if ok and why then return false, words(why), why end
-    local dir, power = Spot.aim(r.Position, rod)
+    local dir, power = Spot.aim(r.Position, rod, r.CFrame.LookVector)
     if G.Cast.nearHole(r.Position) then dir, power = r.CFrame.LookVector * Vector3.new(1, 0, 1), 0.5 end
-    if not dir then return false, "ตรงนี้โยนไม่ลงน้ำ", "NO_WATER" end
+    if not dir then return false, "ตรงนี้โยนไม่ถึงน้ำ ขยับเข้าใกล้น้ำอีกนิด", "NO_WATER" end
     local rest = (tonumber(G.Fishing.CAST_COOLDOWN) or 1) + 0.1 - (os.clock() - F.last)
     if rest > 0 then task.wait(rest) end
     F.cast, F.bite, F.over = nil, nil, nil
@@ -437,7 +422,7 @@ function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าไ�
     say("รอปลากินเบ็ด")
     local stop = os.clock() + 75
     while X.alive and F.bite ~= id and not F.over and os.clock() < stop do
-        if rod.Parent ~= LP.Character then ask("CancelCast"); F.cast = nil; return false, "เบ็ดหลุดมือ" end
+        if rod.Parent ~= LP.Character then ask("CancelCast"); F.cast = nil; return false, "เก็บเบ็ดแล้ว" end -- เก็บเบ็ดเอง = หยุดโยน
         if rod:GetAttribute("CastState") == "Bite" then break end
         if not Cfg.fish then ask("CancelCast"); F.cast = nil; return false, "ปิดตกปลาแล้ว" end
         if Brain.job then ask("CancelCast"); F.cast = nil; return false, "พักตกปลา ไปทำตามปุ่มที่กดก่อน" end
@@ -450,10 +435,11 @@ function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าไ�
     local params = hk.ok and type(hk.args) == "table" and hk.args.params
     if not params then F.cast = nil; return false, words(hk.key, hk.args) end
     say("กำลังสู้ปลา")
-    local won, lost = F.fight(id, params)
+    local won, lost, kept = F.fight(id, params)
+    if kept and not Rod.inHand() then Brain.grab = true end -- ถืออยู่จนจบ แล้วเกมเอาออกจากมือตอนโชว์ปลา
     F.cast = nil
     if not won then St.lost += 1 end
-    return won, not won and (lost or "ปลาหลุด") or nil
+    return won, not won and (lost or "ปลาหลุด") or nil, nil, kept
 end
 
 ---------------------------------------------------------------- ขาย
@@ -518,7 +504,7 @@ function Up.rod()
             if it.id == "rod_" .. (lv + 1) and tonumber(it.price) and money() >= it.price then task.wait(0.5); r = ask("ShopBuy", "fish_market", it.id, it.price) break end
         end
     end
-    if r.ok then log("ซื้อเบ็ดเลเวล " .. (lv + 1) .. " แล้ว", "ok"); task.wait(1) else log("ซื้อเบ็ดไม่ได้: " .. words(r.key, r.args), "bad"); Up.wait.rod = os.clock() + 120 end
+    if r.ok then log("ซื้อเบ็ดเลเวล " .. (lv + 1) .. " แล้ว", "ok"); task.wait(1); if Brain.rod then Brain.rod = Rod.hold() or Brain.rod end else log("ซื้อเบ็ดไม่ได้: " .. words(r.key, r.args), "bad"); Up.wait.rod = os.clock() + 120 end
     return true
 end
 function Up.rodNext() -- ราคาเบ็ดอันต่อไป (nil = เต็มแล้ว)
@@ -1199,7 +1185,7 @@ local WORK = { "steal", "coco", "trap", "garden", "sell", "rod", "raft", "rebirt
 function Brain.busy() for _, k in WORK do if Cfg[k] then return true end end return false end
 function Brain.stop() -- ปิดทุกงานที่ใช้ตัวละครหรือเงิน (ของฟรี กันหลุด หนี ประกันตัว ไม่แตะ)
     Cfg.fish = false; for _, k in WORK do Cfg[k] = false end
-    Brain.job, Brain.away = nil, nil; Walk.jump += 1; save(); log("หยุดทุกงานแล้ว", "ok")
+    Brain.job, Brain.away, Brain.rod, Brain.grab = nil, nil, nil, false; Walk.jump += 1; save(); log("หยุดทุกงานแล้ว", "ok")
 end
 function Brain.step()
     local c, _, r = char()
@@ -1215,7 +1201,8 @@ function Brain.step()
         if not ok then log(job[1] .. " พลาด: " .. trim(done), "bad") elseif not done then log(job[1] .. " ไม่ได้: " .. tostring(why or "ยังไม่มีอะไรให้ทำ"), "bad") end
         return 0.5
     end
-    local fishing, atMarket = Cfg.fish, Cfg.spot == "market"
+    local fishing = Cfg.fish
+    if not fishing then Brain.away, Brain.rod, Brain.grab = nil, nil, false elseif not Brain.grab then Brain.rod = Rod.inHand() end
     if attr("Carrying") == "FishCrate" and Cfg.sell then local ok, why = Sell.trip(); if not ok then say("ขายลังปลาไม่ได้: " .. tostring(why)) return 5 end return 0.5 end
     -- 1) ปลาในมือ/ถังเต็ม ต้องจัดการก่อน ไม่งั้นโยนต่อไม่ได้
     if held() then
@@ -1254,40 +1241,26 @@ function Brain.step()
         say(Brain.busy() and "รอรอบงานถัดไป" or "ว่าง เลือกงานจากแท็บด้านซ้ายได้เลย")
         return 1
     end
-    -- 4) ตกปลา
-    local rod = Rod.hold()
-    if not rod then say("ไม่เจอเบ็ดในกระเป๋า") return 3 end
-    if atMarket then
-        local sell, d = Mk.near()
-        if Brain.stand and (Brain.stand - sell).Magnitude > SELL_IN then Brain.stand = nil end
-        if not Brain.stand then
-            if d > SELL_IN then local ok, why = Walk.go(sell, 10, "เดินไปตลาดปลา"); if not ok then say("ไปตลาดไม่ได้: " .. tostring(why)) return 5 end end
-            say("หาที่ยืนตกปลาข้างตลาด")
-            Brain.stand = Spot.find(sell, rod)
-            if not Brain.stand then Spot.bad = {}; say("หาที่ยืนตกปลาข้างตลาดไม่เจอ ลองเลือก \"ตกตรงที่ยืนอยู่\"") return 10 end
-        end
-        if flat(r.Position, Brain.stand) > 3 then
-            local ok, why = Walk.go(Brain.stand, 2, "เดินไปจุดตกปลา")
-            if why == "กำลังหนีอยู่" then return 0.5 end
-            if not ok then Spot.bad[Spot.key(Brain.stand)] = true; Brain.stand = nil; say("เปลี่ยนจุดตกปลา: " .. tostring(why)) return 1 end
-        end
-    end
-    if not atMarket and Brain.away then
+    -- 4) ตกปลาตรงที่ยืนอยู่: ถือเบ็ดเมื่อไหร่ก็โยน ไม่พาไปไหน
+    if Brain.away then -- กลับจากขายปลา/งานอื่น
         local back = Brain.away; Brain.away = nil
-        local ok, why = Walk.go(back, 3, "เดินกลับไปที่ตกปลาเดิม")
+        local ok, why = Walk.go(back, 3, "กลับไปที่ตกปลาเดิม")
         if not ok then log("กลับที่เดิมไม่ได้: " .. tostring(why), "bad") end
     end
-    local ok, why, key = F.once(rod)
+    local rod = Rod.inHand() or Brain.grab and Rod.hold(Brain.rod)
+    if rod then Brain.rod, Brain.grab = rod, false end
+    if not rod then say("ถือเบ็ดไว้ แล้วจะโยนให้เอง") return 0.2 end
+    local _, h = char()
+    if h and h.MoveDirection.Magnitude > 0.1 then say("หยุดเดินแล้วจะโยนให้") return 0.2 end
+    local ok, why, key, kept = F.once(rod)
     if ok then
-        F.fails = 0
         local stop = os.clock() + 1.6 -- เกมเก็บปลาเข้าถังเองหลังโชว์ในมือราว 1 วิ
         while held() and os.clock() < stop do task.wait(0.05) end
+        if kept and not Rod.inHand() then Brain.grab = true end
         return 0
     end
     say(tostring(why))
     if key then -- โยนไม่ได้ (ไม่ใช่แค่ปลาหลุด)
-        F.fails += 1
-        if atMarket and (key == "NO_WATER" or F.fails >= 3) and Brain.stand then Spot.bad[Spot.key(Brain.stand)] = true; Brain.stand = nil; F.fails = 0 end
         return 1.5
     end
     return 0.3
@@ -1393,9 +1366,8 @@ do
     for i = 1, 20 do rows[i] = txt(L, "", 12, y, FW - 8, 17, 11, Th.dim); y += 18 end
     ------------------------------------------------ 2
     tab("ตกปลา")
-    head("ตกปลา"); pair({ "fish", "ตกปลา", "โยน+สู้ปลาให้เอง" }, { "sell", "ขายปลา", "ขายเมื่อถังเต็ม" })
-    pick(function() return Cfg.spot == "market" and "จุดตกปลา: ข้างตลาด (ขายได้เลย)" or "จุดตกปลา: ตรงที่ยืนอยู่" end,
-        function() Cfg.spot = Cfg.spot == "market" and "here" or "market"; Brain.stand, Brain.away = nil, nil end)
+    head("ยืนริมน้ำตรงไหนก็ได้ แล้วถือเบ็ด"); wide("fish", "ตกปลา", "ถือเบ็ดแล้วโยน+สู้ปลาให้เอง วนไปเรื่อย ๆ เก็บเบ็ดเพื่อหยุด")
+    wide("sell", "ขายปลาเมื่อถังเต็ม", "ไปตลาด ขาย แล้วกลับมาตกที่เดิม ปิดไว้ถ้าไม่อยากให้ย้ายที่")
     head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Sell.trip), goto_("ไปตลาดปลา", market, 10))
     ------------------------------------------------ 3
     tab("อัปเกรด")
@@ -1438,7 +1410,7 @@ do
     tab("เดินทาง")
     pick(function() return Cfg.travel == "warp" and "เดินทาง: วาร์ป (ไว แต่เสี่ยงกว่า)" or "เดินทาง: เดิน (ช้า แต่เสี่ยงน้อยกว่า)" end,
         function() Cfg.travel = Cfg.travel == "warp" and "walk" or "warp"; Walk.snap, Walk.good, Walk.at = 0, 0, nil end)
-    head("ไปที่ (ถ้าเปิดตกปลาอยู่ จะกลับไปตกต่อเอง)")
+    head("ไปที่ (ถือเบ็ดอยู่ ไปถึงแล้วจะตกตรงนั้นต่อ)")
     acts(goto_("ไปแพของเรา", function() local a = Home.anchor(); return a and a.Position end), goto_("ไปตลาดปลาใกล้สุด", market))
     acts(goto_("ไปร้านเมล็ดผัก", function() return SEEDS end), goto_("ไปที่รับซื้อผัก", function() return VEGBUY end))
     acts(goto_("ไปสวนทุเรียน", function() return SITES[1][2] end), goto_("ไปสวนสะตอ", function() return SITES[2][2] end))
