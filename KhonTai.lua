@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.5"
+local VERSION = "3.6"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -461,6 +461,30 @@ function Enter.tidy() -- ปิดหน้าต่างของเกมท�
     end
     return n
 end
+Enter.ad = setmetatable({}, { __mode = "k" })
+function Enter.poster() -- ป้ายโฆษณาอีเวนต์ (ทุเรียนทอง ปลาในตำนาน ฯลฯ) เกมเด้งเองช้าได้ถึง 2 นาที คืนจำนวนที่ปิด
+    local p, n = LP:FindFirstChild("PlayerGui"), 0
+    for _, g in p and p:GetChildren() or {} do
+        if g:IsA("ScreenGui") and g.Enabled and g.Name:match("^NS_%w*Poster$") then
+            local tries = (Enter.ad[g] or 0) + 1; Enter.ad[g] = tries
+            if tries == 1 then n += 1 end
+            if tries >= 4 then pcall(g.Destroy, g) -- กดปิดแล้วไม่หาย: เอาป้ายออกเลย
+            else
+                for _, name in { "X", "Later", "Dim" } do
+                    local b = g:FindFirstChild(name, true)
+                    if b and b:IsA("GuiButton") and shown(b) and press(b) then break end
+                end
+            end
+        end
+    end
+    return n
+end
+task.spawn(function() -- ป้ายอีเวนต์เด้งเองเท่านั้น ปิดให้ได้ตลอด
+    while X.alive do
+        if Cfg.mini then local ok, n = pcall(Enter.poster); if ok and n > 0 then log("ปิดป้ายอีเวนต์ให้แล้ว", "ok") end end
+        task.wait(1)
+    end
+end)
 task.spawn(function() -- เข้าเกมใหม่ ๆ: ปิดหน้าต่างที่เด้งเอง (หลังจากนั้นไม่ยุ่ง จะได้เปิดดูเองได้)
     if not Cfg.mini then return end
     task.wait(1)
@@ -3435,7 +3459,7 @@ do
     acts(goto_("ไปสวนปาล์ม", function() return SITES[3][2] end), goto_("ไปที่รับซื้อผลไม้", Steal.buyer, 14))
     ------------------------------------------------ 9
     tab("ตั้งค่า")
-    head("ตอนเข้าเกม"); wide("auto", "รันแล้วเริ่มงานเองทันที", "ตกปลา+ขาย+วนเรือ ไม่ต้องกดอะไร ปิดถ้าอยากเลือกงานเอง"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" }); wide("mini", "ย่อทุกหน้าต่างตอนเข้าเกม", "ย่อสคริปต์เหลือปุ่มกลม + ปิดหน้าต่างเกมที่เด้งขึ้นมา")
+    head("ตอนเข้าเกม"); wide("auto", "รันแล้วเริ่มงานเองทันที", "ตกปลา+ขาย+วนเรือ ไม่ต้องกดอะไร ปิดถ้าอยากเลือกงานเอง"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" }); wide("mini", "ย่อทุกหน้าต่างตอนเข้าเกม", "ย่อสคริปต์เหลือปุ่มกลม + ปิดหน้าต่าง/ป้ายอีเวนต์ที่เด้งขึ้นมา")
     head("ระบบกันพัง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
     head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
     acts({ "ปิดสคริปต์", function() X.close() end })
