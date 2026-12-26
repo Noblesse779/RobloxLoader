@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.9"
+local VERSION = "4.0"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -156,6 +156,7 @@ local Cfg = {
     cageAll = false, -- ขุนปลาดีทุกรอบแม้แพไกล (ปิด = แวะเฉพาะรอบที่คุ้มกว่าขายสด)
     fuelAt = 30, -- น้ำมันเหลือกี่ % ถึงขับไปเติม
     float = true, -- กันจมน้ำ: มีพื้นใสรองเท้าบนผิวน้ำ
+    nick = "", -- ชื่อที่โชว์บนจอเราตอนถ่ายคลิป ("" = ชื่อจริง)
     legOn = false, -- เคยล้างระยะวาร์ปที่จำผิดตอนจมน้ำแล้ว (ทำครั้งเดียว)
     leg = 0, -- วาร์ปรวดเดียวไม่ผ่าน: วาร์ปทีละกี่เมตร (0 = รวดเดียว)
     giftOn = false, -- เคยเปิดรับเควส/จดหมายให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
@@ -3700,6 +3701,78 @@ task.spawn(function()
     end
 end)
 
+---------------------------------------------------------------- เปลี่ยนชื่อที่โชว์ (เห็นแค่บนจอเรา ไว้ถ่ายคลิป)
+local Nick = { was = setmetatable({}, { __mode = "k" }), sig = setmetatable({}, { __mode = "k" }), roots = {}, real = {} }
+for _, n in { LP.DisplayName, LP.Name } do if type(n) == "string" and #n >= 2 and not table.find(Nick.real, n) then table.insert(Nick.real, n) end end
+table.sort(Nick.real, function(a, b) return #a > #b end)
+function Nick.clean(t) -- ตัดช่องว่างหัวท้าย ยาวไม่เกิน 30 ตัวอักษร
+    t = tostring(t or ""):gsub("[%c<>&]", ""):match("^%s*(.-)%s*$")
+    local n = utf8.len(t); if not n then return "" end
+    return n > 30 and t:sub(1, utf8.offset(t, 31) - 1) or t
+end
+function Nick.swap(t) -- แทนชื่อจริงทุกจุดในข้อความ (เฉพาะทั้งคำ ไม่โดนคำอื่นที่บังเอิญมีชื่อเราอยู่ข้างใน)
+    for _, n in Nick.real do
+        local out, i = {}, 1
+        while true do
+            local a, b = t:find(n, i, true); if not a then break end
+            local whole = not (n:sub(1, 1):find("[%w_]") and a > 1 and t:sub(a - 1, a - 1):find("[%w_]")) and not (n:sub(-1):find("[%w_]") and t:sub(b + 1, b + 1):find("[%w_]"))
+            table.insert(out, t:sub(i, a - 1) .. (whole and "\0" or n)); i = b + 1
+        end
+        if i > 1 then t = table.concat(out) .. t:sub(i) end
+    end
+    return (t:gsub("%z", function() return Cfg.nick end))
+end
+function Nick.fix(l)
+    pcall(function()
+        local t, w = l.Text, Nick.was[l]
+        if w and t ~= w[2] then w = nil end -- เกมเขียนข้อความใหม่แล้ว
+        local real = w and w[1] or t
+        local new = X.alive and Cfg.nick ~= "" and Nick.swap(real) or real
+        Nick.was[l] = new ~= real and { real, new } or nil
+        if new ~= t then l.Text = new end
+    end)
+end
+function Nick.watch(l)
+    if Nick.sig[l] or not (l:IsA("TextLabel") or l:IsA("TextButton")) or X.gui and l:IsDescendantOf(X.gui) then return end
+    Nick.sig[l] = l:GetPropertyChangedSignal("Text"):Connect(function() if X.alive then Nick.fix(l) end end)
+    Nick.fix(l)
+end
+function Nick.head() -- ป้ายชื่อเหนือหัวแบบของ Roblox
+    local c = LP.Character; local h = c and c:FindFirstChildOfClass("Humanoid"); if not h then return end
+    pcall(function()
+        if X.alive and Cfg.nick ~= "" then
+            if h.DisplayName ~= Cfg.nick then Nick.hum = Nick.hum and Nick.hum[1] == h and Nick.hum or { h, h.DisplayName }; h.DisplayName = Cfg.nick end
+        elseif Nick.hum and Nick.hum[1] == h then h.DisplayName = Nick.hum[2]; Nick.hum = nil end
+    end)
+end
+function Nick.scan() -- ครั้งแรกที่ใช้: ไล่หาป้ายทั้งหมด แบ่งทำทีละนิดไม่ให้กระตุก
+    if Nick.busy or Nick.ready then return end
+    Nick.busy = true
+    local list = { LP:FindFirstChild("PlayerGui"), workspace }
+    pcall(function() table.insert(list, game:GetService("CoreGui")) end) -- รายชื่อผู้เล่น/แชต (ตัวรันบางตัวไม่ให้แตะ)
+    for _, root in list do
+        pcall(function()
+            on(root.DescendantAdded, function(o) pcall(Nick.watch, o) end)
+            for i, o in root:GetDescendants() do
+                pcall(Nick.watch, o)
+                if i % 1500 == 0 then task.wait() end
+            end
+        end)
+    end
+    Nick.busy, Nick.ready = nil, true
+end
+function Nick.set(t)
+    Cfg.nick = Nick.clean(t); save()
+    if Cfg.nick ~= "" then task.spawn(Nick.scan) end
+    for l in table.clone(Nick.sig) do Nick.fix(l) end
+    Nick.head()
+    log(Cfg.nick ~= "" and "เปลี่ยนชื่อบนจอเป็น " .. Cfg.nick .. " แล้ว (เห็นแค่เรา)" or "กลับไปใช้ชื่อจริงแล้ว", "ok")
+end
+task.spawn(function()
+    task.wait(1); if Cfg.nick ~= "" then Nick.scan() end
+    while X.alive do if Cfg.nick ~= "" then Nick.head() end; task.wait(1) end -- เกิดใหม่/เกมเขียนทับ: ใส่ให้อีก
+end)
+
 ---------------------------------------------------------------- หน้าต่าง
 do
     local C3 = Color3.fromRGB
@@ -3730,7 +3803,7 @@ do
     local function show(v) win.Visible = v; ball.Visible = not v end
     on(ball.Activated, function() show(true) end)
     on(UIS.InputBegan, function(i, typing) if not typing and i.KeyCode == Enum.KeyCode.RightShift then show(not win.Visible) end end)
-    function X.close() X.alive = false; ConnectionManager:WipeAll(); pcall(gui.Destroy, gui); if env.__KhonTai == X then env.__KhonTai = nil end end
+    function X.close() X.alive = false; for l, c in table.clone(Nick.sig) do pcall(c.Disconnect, c); Nick.fix(l) end; Nick.head(); ConnectionManager:WipeAll(); pcall(gui.Destroy, gui); if env.__KhonTai == X then env.__KhonTai = nil end end
     if Cfg.mini then show(false); tell("คนใต้", "ย่อหน้าต่างไว้ให้แล้ว กดปุ่มกลม \"คนใต้\" ซ้ายจอเพื่อเปิด", 8) end
     btn(win, "–", W - 78, 12, 28, 28, Th.card, function() show(false) end); btn(win, "×", W - 44, 12, 28, 28, Th.card, function() X.close() end)
     do -- ลากหน้าต่าง
@@ -3875,6 +3948,10 @@ do
     ------------------------------------------------ 9
     tab("ตั้งค่า")
     head("ตอนเข้าเกม"); wide("auto", "รันแล้วเริ่มงานเองทันที", "ตกปลา+ขาย+วนเรือ ไม่ต้องกดอะไร ปิดถ้าอยากเลือกงานเอง"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" }); wide("mini", "ย่อทุกหน้าต่างตอนเข้าเกม", "ย่อสคริปต์เหลือปุ่มกลม + ปิดหน้าต่าง/ป้ายอีเวนต์ที่เด้งขึ้นมา")
+    head("ถ่ายคลิป: เปลี่ยนชื่อที่โชว์ (เห็นแค่บนจอเรา)")
+    local nick = corner(mk("TextBox", { Position = UDim2.fromOffset(8, y), Size = UDim2.fromOffset(FW - 98, 34), BackgroundColor3 = Th.row, Text = Cfg.nick, PlaceholderText = "พิมพ์ชื่อที่อยากให้โชว์", TextSize = 13, Font = Md, TextColor3 = Th.text, PlaceholderColor3 = Th.dim, ClearTextOnFocus = false, BorderSizePixel = 0 }, L), 8)
+    btn(L, "เปลี่ยน", FW - 82, y, 90, 34, Th.row, function() Nick.set(nick.Text); nick.Text = Cfg.nick end); y += 40
+    acts({ "ใช้ชื่อจริง", function() nick.Text = ""; Nick.set("") end })
     head("ระบบกันพัง"); wide("float", "กันจมน้ำ", "มีพื้นใสรองเท้า เดินบนน้ำได้ ถ้ายังเปียกอยู่จะพากลับเรือ/ฝั่ง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
     head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
     acts({ "ปิดสคริปต์", function() X.close() end })
