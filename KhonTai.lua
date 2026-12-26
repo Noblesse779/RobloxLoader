@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.2"
+local VERSION = "3.3"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -147,9 +147,13 @@ local Cfg = {
     crate = true, -- ตกบนเรือ: ใส่ลังสีฟ้าบนเรือให้เต็มก่อนแล้วขายทีเดียว
     boat = true, boatTo = "auto", -- ขึ้นนั่งขับเรือแล้วขับไปจุดตกปลาเอง
     startOn = false, -- เคยเปิดเข้าเกมเอง/ข้ามบทสอนให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
+    auto = true, autoOn = false, -- รันปุ๊บเริ่มตกปลา+ขาย+วนเรือเลย (autoOn = เคยเปิดซื้อเบ็ด/วนเรือให้คนที่มีค่าเก่าแล้ว ทำครั้งเดียว)
+    held = "", -- งานที่ใช้เงินซึ่งถูกปิดด้วยปุ่มหยุดทุกงาน รันรอบหน้าจะเปิดคืนให้
+    lowOn = false, -- เคยปรับภาพเบาสุดให้แล้ว (ทำครั้งเดียว ปรับภาพเองทีหลังได้)
+    giftOn = false, -- เคยเปิดรับเควส/จดหมายให้แล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
 }
-local Fresh = true -- รหัสที่ยังไม่เคยรันสคริปต์นี้: เข้าเกม ข้ามสอน แล้ววนเรือตกปลาเองเลย
+local Fresh = true -- รหัสที่ยังไม่เคยรันสคริปต์นี้
 pcall(function()
     if isfile and isfile(FILE) then
         Fresh = false
@@ -157,9 +161,15 @@ pcall(function()
     end
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
-if not isfile then Fresh = false end -- ตัวรันจำค่าไม่ได้: แยกรหัสใหม่/เก่าไม่ออก ไม่เปิดงานเอง
+if not isfile then Fresh = false end -- ตัวรันจำค่าไม่ได้: แยกรหัสใหม่/เก่าไม่ออก
 if not Cfg.startOn then Cfg.startOn, Cfg.enter, Cfg.tutor = true, true, true; save() end
-if Fresh then Cfg.fish, Cfg.rod = true, true; save() end
+if Cfg.auto then -- ไม่ดูว่ารหัสใหม่หรือเก่า: รหัสที่เคยรันเวอร์ชันก่อนมีค่า "ปิด" จำไว้ เลยยืนเฉย
+    Cfg.fish, Cfg.sell = true, true
+    if not Cfg.autoOn then Cfg.autoOn, Cfg.rod, Cfg.loop = true, true, true end
+    for k in Cfg.held:gmatch("%a+") do if k == "rod" or k == "raft" then Cfg[k] = true end end
+    Cfg.held = ""; save()
+end
+if not Cfg.giftOn then Cfg.giftOn, Cfg.quest, Cfg.mail = true, true, true; save() end
 if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
 if not Cfg.sellOn then Cfg.sellOn, Cfg.sell = true, true; save() end
 local Hold, Fleet_ -- ลังบนเรือ / วนเรือ (นิยามอยู่ด้านล่าง)
@@ -364,7 +374,7 @@ task.spawn(function()
         end
         task.wait(0.5)
     end
-    if Fresh and Cfg.enter and X.alive then Enter.low(true) end -- รหัสใหม่ที่รันไม่ทันหน้าเลือกภาพ
+    if Cfg.enter and not Cfg.lowOn and X.alive and Enter.low(true) then Cfg.lowOn = true; save() end -- รันไม่ทันหน้าเลือกภาพ หรือเกมข้ามหน้านั้นเพราะเคยเลือกไว้
 end)
 
 ---------------------------------------------------------------- เรือ: จำที่ยืนบนเรือไว้ จะได้กลับขึ้นลำเดิมถูก
@@ -782,25 +792,48 @@ function Up.rebirth()
 end
 
 ---------------------------------------------------------------- ของฟรี + เควส (ไม่ต้องเดิน ทำขนานไปกับตกปลา)
-local Free = { quest = "ยังไม่ได้เช็ก" }
+local Free = { quest = "เควส: ยังไม่ได้เช็ก", gift = "รางวัล: ยังไม่ได้เช็ก", got = 0, told = {} }
+function Free.ask(...) -- เกมบอกว่ากดเร็วไป: รอแล้วลองใหม่
+    local r
+    for _ = 1, 4 do r = ask(...); if r.key ~= "TOO_FAST" then break end; task.wait(0.7) end
+    return r
+end
+function Free.once(k, why) if Free.told[k] ~= why then Free.told[k] = why; log(why, "bad") end end -- เรื่องเดิมบอกครั้งเดียว
+function Free.take(what, name, ...) -- รับ 1 อย่าง
+    local r = Free.ask(name, ...)
+    if r.ok then Free.got += 1; log("รับ" .. what .. "แล้ว", "ok") else Free.once(what, "รับ" .. what .. "ไม่ได้: " .. words(r.key, r.args)) end
+    task.wait(0.6)
+    return r.ok
+end
 function Free.quests()
-    local r = ask("QuestAction", "Get")
+    local new = attr("Q3On", false) == true -- เควสระบบใหม่ (วัน/สัปดาห์/เดือน) ใช้คนละคำสั่งกับระบบเก่า
+    local r = Free.ask(new and "Q3Action" or "QuestAction", "Get")
     local d = r.data
-    if type(d) ~= "table" then return end
-    local list, done = d.list or {}, 0
-    for i, q in list do
-        if q.done and not q.claimed then
-            local c = ask("QuestAction", "Claim", i)
-            if c.ok then log("รับรางวัลเควสที่ " .. i, "ok"); q.claimed = true end
-            task.wait(0.6)
+    if type(d) ~= "table" then Free.once("quest", "เปิดหน้าเควสไม่ได้: " .. words(r.key, r.args)) return end
+    local done, all = 0, 0
+    if new then
+        for _, p in { { "d", "day", "วันนี้" }, { "w", "week", "สัปดาห์นี้" }, { "m", "month", "เดือนนี้" } } do
+            local box = d[p[2]]
+            if type(box) == "table" and (p[1] == "d" or box.on == true) then
+                for i, q in type(box.list) == "table" and box.list or {} do
+                    if q.done and not q.claimed and Free.take("รางวัลเควส" .. p[3] .. " ข้อ " .. i, "Q3Action", "Claim", p[1], i) then q.claimed = true end
+                    all += 1; if q.claimed then done += 1 end
+                end
+                local b = box.bonus
+                if type(b) == "table" and b.ready and not b.claimed then Free.take("โบนัสเควส" .. p[3], "Q3Action", "Claim", p[1], "bonus") end
+            end
         end
-        if q.claimed then done += 1 end
+    else
+        for i, q in d.list or {} do
+            if q.done and not q.claimed and Free.take("รางวัลเควสที่ " .. i, "QuestAction", "Claim", i) then q.claimed = true end
+            all += 1; if q.claimed then done += 1 end
+        end
+        for _, k in { "bonus", "week" } do
+            local b = d[k]
+            if type(b) == "table" and b.ready and not b.claimed then Free.take("โบนัสเควส", "QuestAction", "Claim", k) end
+        end
     end
-    for _, k in { "bonus", "week" } do
-        local b = d[k]
-        if type(b) == "table" and b.ready and not b.claimed then if ask("QuestAction", "Claim", k).ok then log("รับโบนัสเควส", "ok") end; task.wait(0.6) end
-    end
-    Free.quest = "เควสวันนี้รับแล้ว " .. done .. "/" .. #list
+    Free.quest = "เควสรับแล้ว " .. done .. "/" .. all
 end
 function Free.waiting(d) -- ของที่กดรับได้ตอนนี้ในหน้า "รางวัล": ล็อกอิน, เวลาเล่น, วันของโบนัสต่อเนื่อง, เข้ากลุ่ม
     local login, play, n = d.login, d.play, 0
@@ -822,15 +855,15 @@ function Free.waiting(d) -- ของที่กดรับได้ตอน�
     return n, can, days, g or nil
 end
 function Free.claim(what, ...) -- คืนข้อมูลชุดใหม่หลังรับ หรือ nil ถ้ารับไม่ได้
-    local r = ask("DailyAction", ...)
-    log(r.ok and "รับ" .. what .. "แล้ว" or "รับ" .. what .. "ไม่ได้: " .. words(r.key, r.args), r.ok and "ok" or "bad")
+    local r = Free.ask("DailyAction", ...)
+    if r.ok then Free.got += 1; log("รับ" .. what .. "แล้ว", "ok") else Free.once(what, "รับ" .. what .. "ไม่ได้: " .. words(r.key, r.args)) end
     task.wait(0.6)
     return r.ok and (type(r.data) == "table" and r.data or {}) or nil
 end
 function Free.daily()
-    local r = ask("DailyAction", "Get")
+    local r = Free.ask("DailyAction", "Get")
     local d = r.data
-    if type(d) ~= "table" then log("เปิดหน้ารางวัลไม่ได้: " .. words(r.key, r.args), "bad") return end
+    if type(d) ~= "table" then Free.gift = "รางวัล: เปิดหน้าไม่ได้"; Free.once("daily", "เปิดหน้ารางวัลไม่ได้: " .. words(r.key, r.args)) return end
     local n, can, days, group = Free.waiting(d)
     if can then Free.claim("รางวัลเวลาเล่น", "ClaimPlay") end
     for _ = 1, 10 do -- รับทีละครั้งจนกว่าเกมจะบอกว่าหมด
@@ -841,19 +874,21 @@ function Free.daily()
     for _, day in days do Free.claim("โบนัสล็อกอินต่อเนื่อง " .. day .. " วัน", "ClaimStreak", day) end
     if group and not Free.grouped then
         local ok, member = pcall(function() return LP:IsInGroup(group) end)
-        if ok and member then Free.grouped = true; Free.claim("รางวัลเข้ากลุ่ม", "GroupClaim") end
+        if ok and member then Free.grouped = true; Free.claim("รางวัลเข้ากลุ่ม", "GroupClaim")
+        elseif ok then Free.once("group", "รางวัลเข้ากลุ่มยังรับไม่ได้: รหัสนี้ยังไม่ได้เข้ากลุ่มของเกม กดเข้ากลุ่มเองในหน้ารางวัลก่อน") end
     end
+    Free.gift = nil
+    local dot = attr("DailyClaimable", 0); dot = dot == true and 1 or tonumber(dot) or 0
+    if dot > 0 and n == 0 and not can and #days == 0 then Free.once("dot", "เกมบอกว่ามีรางวัลรออยู่ แต่สคริปต์หาไม่เจอ เปิดหน้ารางวัลแล้วถ่ายภาพส่งมาให้ดูหน่อย") end
 end
 function Free.mail()
-    local r = ask("MailAction", "List")
+    local r = Free.ask("MailAction", "List")
     if not (r.ok and type(r.letters) == "table") then return end
-    for _, m in r.letters do
-        if type(m.items) == "table" and #m.items > 0 and not m.claimed then
-            task.wait(0.4)
-            if ask("MailAction", "ClaimAll").ok then log("รับของในกล่องจดหมาย", "ok") end
-            return
-        end
-    end
+    local list = {}
+    for _, m in r.letters do if type(m.items) == "table" and #m.items > 0 and not m.claimed then table.insert(list, m) end end
+    if #list == 0 then return end
+    task.wait(0.4)
+    if #list > 1 then Free.take("ของในจดหมาย " .. #list .. " ฉบับ", "MailAction", "ClaimAll") else Free.take("ของในจดหมาย", "MailAction", "Claim", list[1].id) end
 end
 function Free.code(text)
     local r = ask("RedeemAction", "Try", text)
@@ -861,6 +896,7 @@ function Free.code(text)
 end
 task.spawn(function()
     task.wait(4)
+    while X.alive and Enter.busy() do task.wait(1) end -- ยังอยู่หน้าโหลด: เซิร์ฟเวอร์ยังไม่มีข้อมูลของเรา เช็กไปก็ว่าง
     while X.alive do
         for _, j in { { "daily", Free.daily }, { "mail", Free.mail }, { "quest", Free.quests } } do
             if X.alive and Cfg[j[1]] then
@@ -2637,6 +2673,8 @@ end
 local WORK = { "steal", "coco", "trap", "garden", "sell", "rod", "raft", "rebirth" }
 function Brain.busy() for _, k in WORK do if Cfg[k] then return true end end return false end
 function Brain.stop() -- ปิดทุกงานที่ใช้ตัวละครหรือเงิน (ของฟรี กันหลุด หนี ประกันตัว ไม่แตะ)
+    local was = {}; for _, k in { "rod", "raft" } do if Cfg[k] then table.insert(was, k) end end
+    if #was > 0 then Cfg.held = table.concat(was, " ") end
     Cfg.fish = false; for _, k in WORK do Cfg[k] = false end
     Brain.job, Brain.away, Brain.deck, Brain.rod, Brain.grab = nil, nil, nil, nil, false; Walk.jump += 1; save(); log("หยุดทุกงานแล้ว", "ok")
 end
@@ -2939,7 +2977,7 @@ do
     head("ติดคุก"); wide("bail", "ประกันตัวเอง", "ใช้บัตรก่อน ไม่มีค่อยจ่ายเงิน"); wide("pick", "สะเดาะกุญแจ", "พลาดแล้วโทษเพิ่ม")
     ------------------------------------------------ 7
     tab("ของฟรี")
-    head("รับให้เอง"); pair({ "quest", "รางวัลเควส", "รวมโบนัส" }, { "daily", "หน้ารางวัล", "ล็อกอิน+เวลาเล่น" }); wide("mail", "กล่องจดหมาย", "รับของให้หมด")
+    head("รับให้เอง"); pair({ "quest", "รางวัลเควส", "วัน/สัปดาห์/เดือน+โบนัส" }, { "daily", "หน้ารางวัล", "ล็อกอิน+เวลาเล่น" }); wide("mail", "กล่องจดหมาย", "รับของให้หมด")
     local taking = false
     acts({ "รับทั้งหมดตอนนี้", function()
         if taking then return end
@@ -2961,7 +2999,7 @@ do
     acts(goto_("ไปสวนปาล์ม", function() return SITES[3][2] end), goto_("ไปที่รับซื้อผลไม้", Steal.buyer, 14))
     ------------------------------------------------ 9
     tab("ตั้งค่า")
-    head("ตอนเข้าเกม"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" })
+    head("ตอนเข้าเกม"); wide("auto", "รันแล้วเริ่มงานเองทันที", "ตกปลา+ขาย+วนเรือ ไม่ต้องกดอะไร ปิดถ้าอยากเลือกงานเอง"); pair({ "enter", "เข้าเกมเอง", "เลือกภาพเบาสุดให้" }, { "tutor", "ข้ามบทสอน", "ข้ามทั้งหมดเลย" })
     head("ระบบกันพัง"); wide("smooth", "ระยะใกล้ให้เดินแทนวาร์ป", "ไม่เกิน 60 ม. เดินไม่ถึงค่อยวาร์ป")
     head("ทั่วไป"); wide("afk", "กันหลุด 20 นาที", "ยืนนานไม่หลุด")
     acts({ "ปิดสคริปต์", function() X.close() end })
@@ -2978,7 +3016,7 @@ do
             local rl = tonumber(attr("RaftLevel", 1)) or 1; local nx = Up.real or (G.Raft.Levels[rl + 1] or {}).cost
             info[3].Text = "แพเลเวล " .. rl .. (nx and "  •  ขั้นต่อไป ฿" .. comma(nx) or "")
             info[4].Text = "ได้ปลา " .. St.caught .. "  หลุด " .. St.lost .. "  •  ขายได้ ฿" .. comma(St.earned) .. " (฿" .. comma(St.earned / h) .. "/ชม.)"
-            info[5].Text = Free.quest
+            info[5].Text = (Free.gift or "รับของฟรีแล้ว " .. Free.got .. " อย่าง") .. "  •  " .. Free.quest
             info[6].Text = "สวน " .. Steal.n .. " ลูก ฿" .. comma(Steal.money) .. (Steal.time > 60 and " (฿" .. comma(Steal.money / Steal.time * 3600) .. "/ชม.)" or "") .. "  •  โควตา " .. comma(Steal.left()) .. "  หนี " .. Flee.n
             local function line(l, e)
                 l.Text = e and e[1] .. "  " .. e[2] or ""
@@ -2992,5 +3030,5 @@ do
         end
     end)
 end
-log("เปิดสคริปต์แล้ว เลือกงานจากแท็บด้านซ้ายได้เลย", "ok")
-tell("คนใต้ v" .. VERSION, "พร้อมใช้แล้ว เลือกเปิดทีละอย่างในแต่ละแท็บ", 6)
+log(Cfg.auto and "เปิดสคริปต์แล้ว เริ่มตกปลาวนเรือให้เลย" or "เปิดสคริปต์แล้ว เลือกงานจากแท็บด้านซ้ายได้เลย", "ok")
+tell("คนใต้ v" .. VERSION, Cfg.auto and "เริ่มตกปลาวนเรือให้แล้ว กดหยุดได้ในแท็บภาพรวม" or "พร้อมใช้แล้ว เลือกเปิดทีละอย่างในแต่ละแท็บ", 6)
