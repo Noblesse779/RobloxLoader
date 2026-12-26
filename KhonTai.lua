@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.5"
+local VERSION = "2.6"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -105,7 +105,8 @@ local function flat(a, b) return Vector2.new(a.X - b.X, a.Z - b.Z).Magnitude end
 ---------------------------------------------------------------- ตั้งค่า (จำแยกตามรหัส)
 local FILE = "KhonTai_" .. LP.UserId .. ".json"
 local Cfg = {
-    fish = false, sell = false, rod = false, raft = false, rebirth = false, -- ปิดหมดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
+    fish = false, rod = false, raft = false, rebirth = false, -- ปิดไว้ก่อน จะได้ไม่ใช้เงินเองโดยไม่ได้สั่ง
+    sell = true, sellOn = false, -- ขายปลาเอง เปิดไว้ให้ (sellOn = เคยเปิดให้คนที่มีค่าเก่าแล้ว ทำครั้งเดียว)
     quest = false, daily = true, mail = false, afk = false, -- daily = หน้า "รางวัล" รับฟรี ไม่เสียเงิน เลยเปิดไว้ให้
     dailyOn = false, -- เคยเปิด daily ให้คนที่มีค่าเก่าแล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     travel = "warp", enter = false, tutor = false, trap = false, garden = false, bail = false, flee = false, fleeAt = 35,
@@ -120,6 +121,7 @@ pcall(function()
 end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
 if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
+if not Cfg.sellOn then Cfg.sellOn, Cfg.sell = true, true; save() end
 local Brain = { away = nil, rod = nil, grab = false } -- rod = เบ็ดที่ผู้เล่นถือตกอยู่, grab = เบ็ดหลุดมือเพราะเกม/สคริปต์ ต้องหยิบคืน (ผู้เล่นเก็บเอง = ไม่หยิบ)
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
@@ -522,6 +524,26 @@ function Sell.now() -- ขายทุกอย่างที่ขายได
     log("ขาย " .. (#fish + #crab) .. " รายการ ได้ ฿" .. comma(got), "money")
     return true
 end
+function Sell.bucket() -- ทางสำรอง: คำสั่ง "ขายทั้งถัง" ของเกมเอง ใช้เมื่อหน้ารวมไม่ตอบ
+    local n, r = tonumber(attr("BucketCount", 0)) or 0, nil
+    if n <= 0 then return false end
+    r = ask("FishBucket", "Sell")
+    if not r.ok then return false, words(r.key, r.args) end
+    local got = type(r.args) == "table" and tonumber(r.args.amount) or 0
+    St.sold += n; St.earned += got
+    log("ขายปลาทั้งถัง ได้ ฿" .. comma(got), "money")
+    return true
+end
+function Sell.here() -- ยืนอยู่หน้าป้าพอดี
+    local _, _, r = char()
+    for _, p in r and Mk.list() or {} do if (p - r.Position).Magnitude <= 14 then return true end end
+    return false
+end
+function Sell.fail(why) -- ขึ้นป้ายบนจอด้วย จะได้รู้เหตุผลโดยไม่ต้องเปิดหน้าต่างสคริปต์
+    why = tostring(why)
+    say("ขายปลาไม่ได้: " .. why); log("ขายไม่ได้: " .. why, "bad")
+    if Sell.told ~= why or os.clock() - (Sell.toldAt or 0) > 60 then Sell.told, Sell.toldAt = why, os.clock(); tell("ขายปลาไม่ได้", why, 8) end
+end
 function Sell.trip() -- เดินไปขายถ้าอยู่ไกล
     local at, d = Mk.near()
     if not at then return false, "ไม่เจอตลาด" end
@@ -532,11 +554,12 @@ function Sell.trip() -- เดินไปขายถ้าอยู่ไก�
     end
     say("กำลังขายปลา")
     -- เพิ่งวาร์ปมา เซิร์ฟเวอร์อาจยังเห็นเราอยู่ที่เดิม: ลองใหม่ถี่ ๆ แทนที่จะรอรอบหน้า
-    local stop, j, none = os.clock() + 7, Walk.jump, 0
+    local stop, j, none, n = os.clock() + 7, Walk.jump, 0, 0
     while true do
         local ok, why, empty = Sell.now()
         if ok then return true end
         if empty then none += 1 end
+        n += 1; if n == 3 and not empty and Sell.bucket() then return true end
         if Walk.jump ~= j then return false, "สั่งหยุดแล้ว" end
         if Walk.pulled() then return false, "เซิร์ฟเวอร์ดึงตัวกลับ" end
         if none >= 2 or os.clock() > stop or not X.alive then return false, why end
@@ -1682,19 +1705,22 @@ function Brain.step()
         local _, d = Mk.near()
         if Cfg.sell and d <= SELL_IN then
             local ok, why = Sell.trip(); if ok then return 0.3 end
-            say("ขายไม่ได้: " .. tostring(why)); log("ขายไม่ได้: " .. tostring(why), "bad")
+            Sell.fail(why)
         end
         if held() and not Sell.full() and ask("FishBucket", "Put").ok then return 0.6 end
-        if held() and Cfg.sell then local ok, why = Sell.trip(); if not ok then say("ขายปลาในมือไม่ได้: " .. tostring(why)) return 8 end; return 0.5 end
+        if held() and Cfg.sell then local ok, why = Sell.trip(); if not ok then Sell.fail(why) return 3 end; return 0.5 end
         if held() then say("ถือปลาอยู่ในมือ ขายหรือเก็บก่อนถึงจะตกต่อได้") return 2 end
     end
     if Sell.full() then
         if not Cfg.sell then if fishing then say("ถังเต็ม เปิดขายปลาก่อนถึงจะตกต่อได้") return 3 end
         else
             local ok, why = Sell.trip()
-            if not ok then say("ถังเต็มแต่ขายไม่ได้: " .. tostring(why)); log("ขายไม่ได้: " .. tostring(why), "bad") return 8 end
+            if not ok then Sell.fail(why) return 3 end
             return 0.5
         end
+    elseif Cfg.sell and Sell.any() and os.clock() > (Sell.skip or 0) and Sell.here() then -- ยืนหน้าป้าแล้ว ไม่ต้องรอถังเต็ม
+        local ok, why = Sell.trip(); if ok then return 0.3 end
+        Sell.skip = os.clock() + 20; Sell.fail(why)
     end
     -- 2) ใช้เงิน: เบ็ดก่อน (ปลาดีขึ้น+กินไวขึ้น) แล้วค่อยแพ
     if Cfg.rod and Up.rod() then return 0.5 end
@@ -1842,8 +1868,8 @@ do
     ------------------------------------------------ 2
     tab("ตกปลา")
     head("ยืนริมน้ำตรงไหนก็ได้ แล้วถือเบ็ด"); wide("fish", "ตกปลา", "ถือเบ็ดแล้วโยน+สู้ปลาให้เอง วนไปเรื่อย ๆ เก็บเบ็ดเพื่อหยุด")
-    wide("sell", "ขายปลาเมื่อถังเต็ม", "ไปตลาด ขาย แล้วกลับมาตกที่เดิม ปิดไว้ถ้าไม่อยากให้ย้ายที่")
-    head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Sell.trip), goto_("ไปตลาดปลา", market, 10))
+    wide("sell", "ขายปลาเอง", "ถังเต็มจะไปขายแล้วกลับมาที่เดิม หรือยืนหน้าป้าก็ขายให้เลย")
+    head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Sell.trip), goto_("ไปหาป้าขายปลา", market, 10))
     head("เรือ"); wide("boat", "ขึ้นเรือแล้วขับไปจุดตกปลาเอง", "นั่งที่คนขับแล้วไปเลย กดขับเองเมื่อไหร่ก็ยกเลิก")
     pick(function()
         if Cfg.boatTo ~= "auto" then return "จุดหมาย: " .. (Boat.NAME[Cfg.boatTo] or "?") end
