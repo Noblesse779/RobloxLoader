@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "3.0"
+local VERSION = "3.1"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -143,6 +143,7 @@ local Cfg = {
     cage = true, -- ถังเต็ม: เอาตัวที่คุ้มไปขุนในกระชังก่อนขาย
     loop = true, -- วนเรือ: ไปจุดดีสุด ตก กลับมาขาย เติมน้ำมัน วนไป
     smooth = false, -- ระยะใกล้เดินไปแทนวาร์ป
+    hop = 100, -- วาร์ปจากเรือขึ้นฝั่งได้ไกลสุดกี่เมตร (ลดเองเมื่อวาร์ปไม่ผ่าน)
     crate = true, -- ตกบนเรือ: ใส่ลังสีฟ้าบนเรือให้เต็มก่อนแล้วขายทีเดียว
     boat = true, boatTo = "auto", -- ขึ้นนั่งขับเรือแล้วขับไปจุดตกปลาเอง
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
@@ -640,6 +641,21 @@ function Sell.bucket() -- ทางสำรอง: คำสั่ง "ขา�
     log("ขายปลาทั้งถัง ได้ ฿" .. comma(got), "money")
     return true
 end
+function Sell.load() return attr("Carrying") == "FishCrate" and (tonumber(attr("CrateFromBoat", 0)) or 0) or nil end -- ปลาในลังที่แบกอยู่ (nil = ไม่ได้แบก)
+function Sell.crate() -- ทางสำรอง: คำสั่ง "ขายปลาในลัง" ที่เคาน์เตอร์ของเกม
+    local q = ask("CounterSale", "Start", "boat")
+    if not q.ok then return false, words(q.key, q.args) end
+    for _, f in type(q.data) == "table" and type(q.data.items) == "table" and q.data.items or {} do
+        local sp = type(f) == "table" and G.Fish.Species[f.species]
+        if sp and sp.illegal then ask("CounterSale", "Cancel") return false, "ในลังมีปลาผิดกฎหมาย ต้องเอาออกเอง" end
+    end
+    local n, r = Sell.load() or 0, ask("CounterSale", "Confirm")
+    if not r.ok then ask("CounterSale", "Cancel") return false, words(r.key, r.args) end
+    local got = type(r.data) == "table" and tonumber(r.data.total) or 0
+    St.sold += n; St.earned += got
+    log("ขายปลาในลัง ได้ ฿" .. comma(got), "money")
+    return true
+end
 function Sell.here() -- ยืนอยู่หน้าป้าพอดี
     local _, _, r = char()
     for _, p in r and Mk.list() or {} do if (p - r.Position).Magnitude <= 14 then return true end end
@@ -661,11 +677,22 @@ function Sell.trip() -- เดินไปขายถ้าอยู่ไก�
     say("กำลังขายปลา")
     -- เพิ่งวาร์ปมา เซิร์ฟเวอร์อาจยังเห็นเราอยู่ที่เดิม: ลองใหม่ถี่ ๆ แทนที่จะรอรอบหน้า
     local stop, j, none, n = os.clock() + 7, Walk.jump, 0, 0
+    local load = Sell.load()
+    if load then stop += 5 end
+    local function gone() local now = Sell.load(); return now == nil or load > 0 and now < load end -- ลังที่แบกมาออกไปจริงไหม
     while true do
         local ok, why, empty = Sell.now()
+        if load then -- แบกลังมา: ขายแค่ปลาในถังยังไม่นับว่าเสร็จ
+            local till = os.clock() + (ok and 1 or 0)
+            while not gone() and os.clock() < till do task.wait(0.05) end
+            if gone() then return true end
+            if ok or empty then ok, why = false, "ป้ายังไม่รับปลาในลัง" end
+            n += 1; empty = false
+            if n >= 3 and n % 2 == 1 then local fine, no = Sell.crate(); if fine then return true end; why = tostring(why) .. (no and " (" .. tostring(no) .. ")" or "") end
+        end
         if ok then return true end
         if empty then none += 1 end
-        n += 1; if n == 3 and not empty and Sell.bucket() then return true end
+        if not load then n += 1 end; if not load and n == 3 and not empty and Sell.bucket() then return true end
         if Walk.jump ~= j then return false, "สั่งหยุดแล้ว" end
         if Walk.pulled() then return false, "เซิร์ฟเวอร์ดึงตัวกลับ" end
         if none >= 2 or os.clock() > stop or not X.alive then return false, why, none >= 2 end
@@ -1743,8 +1770,45 @@ function Boat.spot(id, p) -- จุดหมาย + ระยะที่ถื
 end
 -- แผนที่คร่าว ๆ ของที่ที่เรือไม่ควรผ่าน (แผ่นดิน ป่าโกงกาง หมู่แพ เกาะ เขตห้าม)
 Boat.RECT = { { -520, 380, 520, 1200, 40 }, { -800, 400, -450, 1180, 40 }, { -810, 1160, -530, 1380, 40 }, { -920, 360, -800, 590, 20 }, { -1310, 400, -1040, 650, 20 }, { -1310, 900, -890, 1180, 20 }, { -200, -75, 200, 380, 4 }, { 210, -75, 640, 380, 4 }, { -420, 220, -205, 420, 4 } }
-function Boat.cost(x, z)
+Boat.WALL = {} -- ของแข็งที่เรือผ่านไม่ได้: หัวท่า สะพานทางเดิน 2 เส้น แพ 20 หลัง
+for _, wx in { 0, 418 } do
+    table.insert(Boat.WALL, { wx - 12, -60, wx + 12, 470 }); table.insert(Boat.WALL, { wx - 42, -88, wx + 42, -5 })
+    for k = 0, 4 do
+        local z = 40 + k * 70
+        table.insert(Boat.WALL, { wx + 12, z - 24, wx + 78, z + 24 }); table.insert(Boat.WALL, { wx - 78, z - 24, wx - 12, z + 24 })
+    end
+end
+local SOLID, NEAR, GRID = 400, 15, 10 -- ค่าผ่านของแข็ง / ค่าผ่านชิดของแข็ง / ขนาดช่องที่สแกน
+Boat.seen = {} -- ช่องที่เจอของแข็งจริง = เวลาหมดอายุ
+local function key_(x, z) return math.floor(x / GRID) * 100000 + math.floor(z / GRID) end
+function Boat.mark(x, z, sec) local k = key_(x, z); local new = (Boat.seen[k] or 0) < os.clock(); Boat.seen[k] = os.clock() + sec; return new end
+function Boat.block(x, z) -- ค่าผ่านจากของแข็งที่สแกนเจอ
+    if next(Boat.seen) == nil then return 1 end
+    local now = os.clock()
+    if (Boat.seen[key_(x, z)] or 0) > now then return SOLID end
+    for dx = -GRID, GRID, GRID do for dz = -GRID, GRID, GRID do if (Boat.seen[key_(x + dx, z + dz)] or 0) > now then return NEAR end end end
+    return 1
+end
+function Boat.scan(p, R, rp) -- มองรอบเรือว่าตรงไหนมีของโผล่พ้นน้ำ: true = เจอของใหม่
+    local y, new = G.Water.getHeight(p.X, p.Z), false
+    for x = p.X - R, p.X + R, GRID do for z = p.Z - R, p.Z + R, GRID do
+        local d = (x - p.X) ^ 2 + (z - p.Z) ^ 2
+        if d < R * R and d > 400 then
+            local cx, cz = (math.floor(x / GRID) + 0.5) * GRID, (math.floor(z / GRID) + 0.5) * GRID
+            local hit = workspace:Blockcast(CFrame.new(Vector3.new(cx, y + 14, cz)), Vector3.new(GRID - 1, 1, GRID - 1), Vector3.new(0, -13, 0), rp)
+            if hit then new = Boat.mark(cx, cz, 90) or new end
+        end
+    end end
+    return new
+end
+function Boat.fixed(x, z) -- ค่าผ่านจากแผนที่ที่รู้อยู่แล้ว
     local c = 1
+    if x > -100 and x < 520 and z > -110 and z < 490 then
+        for _, q in Boat.WALL do
+            local d = math.max(q[1] - x, x - q[3], q[2] - z, z - q[4])
+            if d <= 0 then return SOLID elseif d < 10 then c = NEAR end
+        end
+    end
     for _, q in Boat.RECT do if x >= q[1] and x <= q[3] and z >= q[2] and z <= q[4] then c = math.max(c, q[5]) end end
     if Boat.bad(x, z) then c = math.max(c, 40) end
     for _, o in { { 1250, -1650, 330 }, { -820, -1000, 170 }, { "RockIsland", 110 }, { "KohTapu", 100 } } do
@@ -1754,8 +1818,10 @@ function Boat.cost(x, z)
     end
     return c
 end
-function Boat.plan(from, to) -- เส้นทางอ้อมแผ่นดิน (A* บนตาราง 40 สตัด)
-    local S, X0, Z0, W, D = 40, -1700, -2200, 90, 100
+function Boat.cost(x, z) return math.max(Boat.fixed(x, z), Boat.block(x, z)) end
+Boat.base = {}
+function Boat.plan(from, to) -- เส้นทางอ้อมแผ่นดิน สะพาน และแพ (A* บนตาราง 20 สตัด)
+    local S, X0, Z0, W, D = 20, -1700, -2200, 180, 200
     local function cell(p) return math.clamp(math.floor((p.X - X0) / S), 0, W - 1) + math.clamp(math.floor((p.Z - Z0) / S), 0, D - 1) * W end
     local function mid(i) return X0 + (i % W + 0.5) * S, Z0 + (math.floor(i / W) + 0.5) * S end
     local a, b = cell(from), cell(to)
@@ -1791,7 +1857,7 @@ function Boat.plan(from, to) -- เส้นทางอ้อมแผ่นด
                     local n = nx + nz * W
                     if not shut[n] then
                         local x, z = mid(n)
-                        cost[n] = cost[n] or Boat.cost(x, z)
+                        if not cost[n] then Boat.base[n] = Boat.base[n] or Boat.fixed(x, z); cost[n] = math.max(Boat.base[n], Boat.block(x, z)) end
                         local c = g[i] + (dx ~= 0 and dz ~= 0 and 1.414 or 1) * cost[n]
                         if c < (g[n] or math.huge) then g[n] = c; came[n] = i; push(c + math.sqrt((x - bx) ^ 2 + (z - bz) ^ 2) / S, n) end
                     end
@@ -1803,12 +1869,13 @@ function Boat.plan(from, to) -- เส้นทางอ้อมแผ่นด
     while i and i ~= a do local x, z = mid(i); table.insert(pts, 1, Vector3.new(x, 0, z)); i = came[i] end
     return pts
 end
-function Boat.clear(p, q) -- ทางตรงระหว่างสองจุดไม่แพงกว่าจุดเริ่ม/ปลาย
-    local n = math.max(math.ceil(flat(p, q) / 20), 1)
-    local cap = math.max(Boat.cost(p.X, p.Z), Boat.cost(q.X, q.Z))
-    for k = 1, n - 1 do local v = p:Lerp(q, k / n); if Boat.cost(v.X, v.Z) > cap then return false end end
-    return true
+function Boat.toll(p, q) -- ค่าผ่านรวมของทางตรง
+    local d = flat(p, q); local n = math.max(math.ceil(d / (d < 600 and 10 or 25)), 1)
+    local sum = 0
+    for k = 1, n do local v = p:Lerp(q, (k - 0.5) / n); sum += Boat.cost(v.X, v.Z) end
+    return sum * d / n
 end
+function Boat.clear(p, a, b) return Boat.toll(p, b) <= Boat.toll(p, a) + Boat.toll(a, b) + 1 end -- ลัดไป b เลยไม่แพงกว่าแวะ a ก่อน
 function Boat.seat() -- โมเดลเรือ + ที่คนขับ ถ้ากำลังนั่งขับอยู่
     local _, h = char(); local s = h and h.SeatPart
     if not (s and s.Name == "DriverSeat" and s:IsA("VehicleSeat")) then return nil end
@@ -1829,7 +1896,7 @@ function Boat.free(p, dir, len, rp) -- ระยะโล่งไปทาง�
     local y = G.Water.getHeight(p.X, p.Z) + 2.5
     local o = Vector3.new(p.X, y, p.Z)
     local hit = workspace:Blockcast(CFrame.lookAt(o, o + dir), Vector3.new(9, 4, 1), dir * len, rp)
-    return hit and hit.Distance or len
+    return hit and hit.Distance or len, hit and hit.Position
 end
 Boat.KEYS = { "W", "A", "S", "D", "Up", "Down", "Left", "Right" }
 function Boat.pressed(t, w) -- ผู้เล่นกดขับเองจริงไหม: ดูปุ่มที่กด ไม่เดาจากค่าคันเร่ง (เกม/เซิร์ฟเวอร์เขียนค่าเก่ากลับมาได้)
@@ -1881,11 +1948,13 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
     local to, ring
     if goal then to, ring = goal.to, goal.ring or 20 else to, ring = Boat.spot(id, root.Position) end
     if not to then return false, "หาตำแหน่งจุดตกปลาไม่เจอ" end
+    local rp, scanT, revs = Boat.params(m), os.clock(), 0
+    Boat.scan(root.Position, 150, rp)
     local pts = Boat.plan(root.Position, to)
     local dist, last = 0, root.Position
     for _, p in pts do dist += flat(last, p); last = p end
     if not (goal and goal.push) then local okf, whyf = Boat.fuel(m, dist); if not okf then return false, whyf end end
-    local rp, j, name = Boat.params(m), Walk.jump, goal and goal.name or Boat.NAME[id]
+    local j, name = Walk.jump, goal and goal.name or Boat.NAME[id]
     local t0, i, side, sideT, turn = os.clock(), 1, 0, 0, nil
     local best, bestT, back, tries, slow = math.huge, os.clock(), 0, 0, nil
     local stop = t0 + 60 + dist / 20
@@ -1922,19 +1991,20 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
                 if now - t0 > 20 then return false, "เครื่องเรือไม่ติด" end
             elseif back > now then Boat.t, Boat.s = -1, turn or 0.6
             else
-                while i < #pts and (flat(p, pts[i]) < 45 or Boat.clear(p, pts[i + 1])) do i += 1 end
+                if now - scanT > 1.5 then scanT = now; if Boat.scan(p, 90, rp) then pts, i = Boat.plan(p, to), 1 end end
+                while i < #pts and (flat(p, pts[i]) < 14 or Boat.clear(p, pts[i], pts[i + 1])) do i += 1 end
                 local goal, rest = pts[i], flat(p, pts[i])
                 for k = i + 1, #pts do rest += flat(pts[k - 1], pts[k]) end
-                if rest < best - 8 then best, bestT = rest, now end
+                if rest < best - 8 then best, bestT, revs = rest, now, 0 end
                 local d = Vector3.new(goal.X - p.X, 0, goal.Z - p.Z)
-                local look = math.clamp(math.abs(speed) * 2.2, 70, 190)
+                local look = math.min(math.clamp(math.abs(speed) * 1.7 + 15, 35, 190), flat(p, goal) + 20)
                 local base, pickA, pickB, pickF = math.atan2(d.Z, d.X), nil, nil, 0
                 if now - sideT > 6 then side = 0 end
                 for _, off in { 0, 15, 30, 50, 75, 100, 130 } do -- หาทิศโล่งที่เบี่ยงจากเป้าน้อยสุด เลี้ยวข้างไหนแล้วยึดข้างนั้นไว้ก่อน
                     for _, sg in side < 0 and { -1, 1 } or { 1, -1 } do
                         if off > 0 or sg == 1 then
                             local a = base + math.rad(off) * sg
-                            local len = math.min(look, off == 0 and i == #pts and math.max(left - ring, 20) or look)
+                            local len = math.min(look, i == #pts and math.max(left - ring, 20) or look)
                             local fr = Boat.free(p, Vector3.new(math.cos(a), 0, math.sin(a)), len, rp)
                             if fr >= len - 1 then pickA = a; if off > 0 then side, sideT = sg, now end break end
                             if fr > pickF then pickF, pickB = fr, a end
@@ -1951,11 +2021,17 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
                 local want = math.min(120, math.max(12, math.sqrt(36 * math.max(rest - ring, 0)))) -- ใกล้ถึงแล้วค่อย ๆ ลดความเร็ว
                 if math.abs(err) > 1 then want = math.min(want, 30) end
                 if not pickA then want = math.min(want, 15) end
+                if math.abs(err) > 0.6 and revs < 10 and Boat.free(p, f, 34, rp) < 26 and Boat.free(p, f * -1, 26, rp) > 16 then -- หัวเรือจ่ออยู่ เลี้ยวไม่พ้น: ถอยก่อน
+                    revs += 1; back = now + 2.5; bestT = math.max(bestT, now - 3)
+                end
                 Boat.t = speed > want + 8 and -1 or speed > want and 0 or 1
                 say("ขับเรือไป" .. name .. " (อีก " .. math.floor(math.max(rest - ring, 0)) .. " ม.) กด W A S D ค้างเพื่อขับเอง")
                 if now - bestT > 8 then -- ไม่คืบหน้า: ถอยแล้ววางเส้นทางใหม่
                     tries += 1; if tries > 5 then return false, "เรือติด ไปต่อไม่ได้" end
-                    back = now + 3 + tries; bestT = back; best = math.huge; side = tries % 2 == 0 and 1 or -1; sideT = back
+                    back = now + 3 + tries; bestT = back; revs = 0
+                    for _, w in { f, dir } do local fr, at = Boat.free(p, w, 40, rp); if fr < 40 then at = at or p + w * (fr + 4); Boat.mark(at.X, at.Z, 120) end end -- จำที่ชนไว้ ไม่วางเส้นเดิมซ้ำ
+                    if tries >= 2 then Boat.mark(p.X + dir.X * 25, p.Z + dir.Z * 25, 60) end
+                    best = math.huge; side = tries % 2 == 0 and 1 or -1; sideT = back
                     pts, i = Boat.plan(p, to), 1
                 end
             end
@@ -2003,7 +2079,13 @@ function Boat.step() -- ขึ้นนั่งที่คนขับเม�
     local m = Boat.seat()
     if not m then Boat.used = nil return nil end
     if not Cfg.boat or Boat.used == m then return nil end
-    Boat.used = m; Boat.quiet = true
+    Boat.used = m
+    if Cfg.sell and Hold.full(m) then -- ลังเต็มแล้ว: ไปขายก่อนค่อยออก
+        local ok, why = Hold.trip(); if ok and Hold.free ~= m then ok, why = Hold.sit(m) end
+        if not ok then Sell.fail(why) end
+        if not ok or Hold.free == m then return 0.3 end
+    end
+    Boat.quiet = true
     local ok, why = Boat.go(Cfg.boatTo); Boat.quiet = false
     if not ok then log("ขับเรือไปจุดตกปลาไม่ได้: " .. tostring(why), "bad") end
     return 0.3
@@ -2021,23 +2103,29 @@ function Hold.boat(any) -- เรือของเราที่กำลั�
     local m = Hold.mine()
     if m and (m:FindFirstChild("BoatCrate") or m:FindFirstChild("BoatCrate1")) then return m end
 end
-local HOP = 150 -- ใกล้จุดขายแค่นี้ถึงวาร์ปขึ้นฝั่ง ไกลกว่านี้ขับเรือเข้าไปก่อน
+-- Cfg.hop = ใกล้จุดขายแค่นี้ถึงวาร์ปขึ้นฝั่ง ไกลกว่านี้ขับเรือเข้าไปก่อน (วาร์ปไม่ผ่านเมื่อไหร่ลดลงเองแล้วจำไว้)
 function Hold.far() -- อยู่บนเรือของเราและไกลจุดขาย: วาร์ปกลับไม่ได้ ต้องขับ
     local m = Hold.mine(); if not m then return nil end
     local at = Mk.near()
-    return at and flat(m.PrimaryPart.Position, at) > HOP and m or nil
+    return at and flat(m.PrimaryPart.Position, at) > Cfg.hop and m or nil
 end
 function Hold.water(p) -- น้ำที่เรือเข้าได้ ใกล้จุดนี้ที่สุด
-    for ring = 0, 400, 20 do
-        for i = 0, 15 do
-            local a = i * math.pi / 8
+    for ring = 0, 400, 10 do
+        for i = 0, 23 do
+            local a = i * math.pi / 12
             local x, z = p.X + math.cos(a) * ring, p.Z + math.sin(a) * ring
-            if Boat.cost(x, z) <= 1 then return Vector3.new(x, 0, z) end
+            if Boat.cost(x, z) < NEAR then return Vector3.new(x, 0, z) end
         end
     end
     return p
 end
 local function num(m, k, d) return tonumber(m:GetAttribute(k)) or d end
+function Hold.load(m) return num(m, "CrateFish", 0) + num(m, "CrateTiedCount", 0) end
+function Hold.full(m) return num(m, "CrateFish", 0) >= num(m, "CrateCap", 8) end
+function Hold.due(m) -- ต้องขายก่อนออกเรือไหม: ลังเต็ม หรือยังอยู่ใกล้ร้านทั้งที่มีปลา
+    if not Cfg.sell then return false end
+    return Hold.full(m) or Hold.load(m) > 0 and not Hold.far()
+end
 function Hold.room(m, kg) -- ใส่ตัวนี้เพิ่มได้ไหม (ตัวใหญ่ผูกข้างเรือแทน)
     if m:GetAttribute("CrateLifted") ~= nil then return false end
     if (kg or 0) > 30 then
@@ -2106,19 +2194,19 @@ function Hold.home(m) -- ขับเรือเข้าไปใกล้จ�
     log("ขับเรือกลับไปใกล้จุดขาย")
     local function go(to, name, done)
         for _ = 1, 4 do -- น้ำมันหมดกลางทาง: เทขวดสำรองแล้วไปต่อ
-            ok, why = Boat.drive(nil, { to = to, ring = 30, name = name, done = done, push = true })
+            ok, why = Boat.drive(nil, { to = to, ring = 18, name = name, done = done, push = true })
             if ok or why ~= "น้ำมันหมดกลางทาง" or not Fleet_.gas.bottle(m) or not Hold.sit(m) then break end
         end
         return ok
     end
-    local function near() return flat(m.PrimaryPart.Position, at) <= HOP end
+    local function near() return flat(m.PrimaryPart.Position, at) <= Cfg.hop end
     if not go(Hold.water(at), "ใกล้จุดขาย", nil) then
         if why == nil then return false, "ขับเองแล้ว" end
         if near() and Walk.jump == Hold.j then ok = true end -- ติดของแถวท่า แต่ใกล้พอวาร์ปแล้ว
     end
     if ok and locked() then -- ตรงนี้ยังเอาปลาออกไม่ได้: ไปจอดข้างแพเรา
         local a = Home.anchor()
-        if a then go(a.Position, "แพของเรา", function() return not locked() end); if why == nil and not ok then return false, "ขับเองแล้ว" end; ok = ok or not locked() end
+        if a then go(Hold.water(a.Position), "แพของเรา", function() return not locked() end); if why == nil and not ok then return false, "ขับเองแล้ว" end; ok = ok or not locked() end
     end
     local e = why
     if Boat.seat() then local up, no = Boat.rise(m); if not up then return false, no end end
@@ -2146,7 +2234,7 @@ function Hold.sell(m) -- จอดใกล้จุดขายแล้ว: �
         local ok, why, key = Hold.lift(m); if not ok then return false, why, key end
         n += 1; say("เอาลังไปขาย")
         ok, why = trip(); if not ok then return false, why end
-        if num(m, "CrateFish", 0) >= had then break end -- ลังกลับมาเท่าเดิม ขายไม่ออก
+        if num(m, "CrateFish", 0) >= had then return false, "ลังกลับมาเท่าเดิม ยังไม่ได้ขาย" end
     end
     if Sell.any() and not halt() then local ok, why = trip(); if not ok then return false, why end end
     n = 0
@@ -2160,15 +2248,17 @@ function Hold.sell(m) -- จอดใกล้จุดขายแล้ว: �
 end
 function Hold.trip() -- อยู่บนเรือ: ขับเข้าไปใกล้จุดขาย วาร์ปไปขายทุกอย่าง แล้วขับกลับมาตกที่เดิม
     local m = Hold.mine(); if not m then return false, "ต้องอยู่บนเรือของเราก่อน" end
-    if num(m, "CrateFish", 0) + num(m, "CrateTiedCount", 0) == 0 and not Sell.any() then return false, "ยังไม่มีปลาให้ขาย" end
+    if Hold.load(m) == 0 and not Sell.any() then return false, "ยังไม่มีปลาให้ขาย" end
     local from, rod, drove = m.PrimaryPart.Position, Brain.rod, false
     Hold.j = Walk.jump
     local function halt() return Walk.jump ~= Hold.j or not X.alive end
     local function mine() Hold.free = m; log("ขับเองแล้ว ปล่อยให้เลย ลุกจากที่คนขับเมื่อไหร่จะทำต่อให้") return true end
     local ok, why, key = true, nil, nil
-    if Hold.far() or m:GetAttribute("CrateSeaLock") == true and num(m, "CrateFish", 0) + num(m, "CrateTiedCount", 0) > 0 then drove = true; ok, why = Hold.home(m) end
+    for try = 1, 3 do
+    if Hold.far() or m:GetAttribute("CrateSeaLock") == true and Hold.load(m) > 0 then drove = true; ok, why = Hold.home(m) end
     if halt() then return false, "สั่งหยุดแล้ว" end
     if why == "ขับเองแล้ว" then return mine() end
+    local gap = flat(m.PrimaryPart.Position, (Mk.near()))
     if ok then
         local _, h = char(); if h and h.SeatPart then ok, why = Boat.rise(m) end
         if ok then
@@ -2178,6 +2268,12 @@ function Hold.trip() -- อยู่บนเรือ: ขับเข้าไ
             if not fine then error(a, 0) end
             ok, why, key = a, b, c
         end
+    end
+    m = Hold.mine() or m
+    if ok or halt() or gap <= 40 or not (tostring(why):find("ดึงตัวกลับ") or tostring(why):find(words("TOO_FAR"), 1, true)) then break end
+    Cfg.hop = math.clamp(math.floor(gap * 0.75), 35, Cfg.hop); save() -- วาร์ปไกลขนาดนี้ไม่ผ่าน: ขับเข้าไปใกล้กว่าเดิมแล้วลองใหม่
+    log("วาร์ปจากเรือ " .. math.floor(gap) .. " ม. ไม่ผ่าน จะขับเข้าใกล้กว่านี้ (" .. Cfg.hop .. " ม.)", "bad")
+    ok, why, key = true, nil, nil
     end
     if halt() then return false, "สั่งหยุดแล้ว" end
     m = Hold.mine() or m
@@ -2442,6 +2538,12 @@ function Fleet.step()
         if not Rod.inHand() and Fleet.fresh then Brain.grab, Brain.rod = true, Rod.best() end
         Fleet.fresh = nil
         return nil
+    end
+    if Hold.due(m) then -- ยังไม่ได้ขาย: ห้ามออกเรือ
+        if os.clock() < Hold.off then say("ยังขายปลาในลังไม่ได้ ไม่ออกเรือ: " .. tostring(Hold.why)) return 1 end
+        local ok, why = Hold.trip()
+        if not ok and Walk.jump == j then Hold.off, Hold.why = os.clock() + 20, why; Sell.fail(why) end
+        return 0.3
     end
     local to = Boat.spot(id, p)
     local need = to and (flat(p, to) + flat(to, (Mk.near()))) * 1.3 or 0
