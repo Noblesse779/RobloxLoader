@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.4"
+local VERSION = "2.5"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -158,7 +158,7 @@ function Walk.ground(p, near) -- จุดยืนจริงที่ใก�
 end
 function Walk.put(r, p) r.CFrame = CFrame.new(p) * (r.CFrame - r.CFrame.Position); r.AssemblyLinearVelocity = Vector3.zero end
 function Walk.load(p) pcall(function() LP:RequestStreamAroundAsync(p, 5) end) end
-function Walk.warp(to, near) -- true = ถึงแล้ว
+function Walk.warp(to, near, quick) -- true = ถึงแล้ว
     local _, h, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
     if h.Sit then h.Sit = false; task.wait(0.4) end
     if flat(r.Position, to) > 150 then Walk.load(to) end
@@ -169,7 +169,7 @@ function Walk.warp(to, near) -- true = ถึงแล้ว
     _, _, r = char(); if not r then return false, "ตัวละครยังไม่เกิด" end
     Walk.put(r, g)
     Walk.at = g
-    local till = os.clock() + (Walk.good >= 2 and 0.4 or 3) -- 2 ครั้งแรกเฝ้าดูนานหน่อย เซิร์ฟเวอร์อาจดึงกลับช้า
+    local till = os.clock() + ((quick or Walk.good >= 2) and 0.4 or 3) -- 2 ครั้งแรกเฝ้าดูนานหน่อย เซิร์ฟเวอร์อาจดึงกลับช้า
     repeat
         task.wait(0.1)
         if Walk.jump ~= j then return false, "กำลังหนีอยู่" end
@@ -197,7 +197,7 @@ function Walk.far(from, to) -- ไกลมาก: หาช่วงที่�
         end
     end
 end
-function Walk.go(to, near, why) -- true = ถึงแล้ว
+function Walk.go(to, near, why, quick) -- true = ถึงแล้ว
     near = near or 4
     local stop, stuck, j = os.clock() + 90, 0, Walk.jump
     do local _, _, r = char(); if r then stop += flat(r.Position, to) / 10 end end
@@ -205,7 +205,7 @@ function Walk.go(to, near, why) -- true = ถึงแล้ว
         local _, _, r = char()
         if r and Walk.warping() and (flat(r.Position, to) > math.max(near, 14) or math.abs(r.Position.Y - to.Y) > 10) then
             if why then say(why .. " (วาร์ป)") end
-            local ok, e = Walk.warp(to, near)
+            local ok, e = Walk.warp(to, near, quick)
             if ok then _, _, r = char(); if r and flat(r.Position, to) <= near then return true end end
             if not ok and Walk.warping() then return false, e end
             if Walk.jump ~= j then return false, e or "กำลังหนีอยู่" end
@@ -495,7 +495,7 @@ local function held() local c = LP.Character; return c and c:FindFirstChild("Hel
 function Sell.full() return (tonumber(attr("BucketCount", 0)) or 0) >= (tonumber(attr("BucketCap", 6)) or 6) end
 function Sell.any() return (tonumber(attr("BucketCount", 0)) or 0) > 0 or held() ~= nil end
 function Sell.now() -- ขายทุกอย่างที่ขายได้ในครั้งเดียว
-    if os.clock() - Sell.at < 1.5 then task.wait(1.5) end
+    local gap = Sell.at + 0.7 - os.clock(); if gap > 0 then task.wait(gap) end
     Sell.at = os.clock()
     local q = ask("FishFlow", "SellQuote")
     if not (q.ok and type(q.data) == "table") then return false, words(q.key, q.args) end
@@ -514,7 +514,7 @@ function Sell.now() -- ขายทุกอย่างที่ขายได
         for _, v in t do scan(v, depth + 1) end
     end
     scan(q.data, 0)
-    if #fish + #crab == 0 then return false, "ไม่มีของที่ขายได้" end
+    if #fish + #crab == 0 then return false, "ไม่มีของที่ขายได้", true end
     local r = ask("FishFlow", "SellAll", fish, crab)
     if not r.ok then return false, words(r.key, r.args) end
     local got = type(r.data) == "table" and tonumber(r.data.money) or 0
@@ -527,11 +527,20 @@ function Sell.trip() -- เดินไปขายถ้าอยู่ไก�
     if not at then return false, "ไม่เจอตลาด" end
     if d > SELL_IN then
         Mk.leave()
-        local ok, why = Walk.go(at, 12, "เดินไปขายปลา")
+        local ok, why = Walk.go(at, 12, "เดินไปขายปลา", true) -- ไม่ยืนเฝ้านาน ถ้าโดนดึงกลับจะรู้ตอนขาย
         if not ok then return false, why end
     end
     say("กำลังขายปลา")
-    return Sell.now()
+    -- เพิ่งวาร์ปมา เซิร์ฟเวอร์อาจยังเห็นเราอยู่ที่เดิม: ลองใหม่ถี่ ๆ แทนที่จะรอรอบหน้า
+    local stop, j, none = os.clock() + 7, Walk.jump, 0
+    while true do
+        local ok, why, empty = Sell.now()
+        if ok then return true end
+        if empty then none += 1 end
+        if Walk.jump ~= j then return false, "สั่งหยุดแล้ว" end
+        if Walk.pulled() then return false, "เซิร์ฟเวอร์ดึงตัวกลับ" end
+        if none >= 2 or os.clock() > stop or not X.alive then return false, why end
+    end
 end
 
 ---------------------------------------------------------------- ซื้อเบ็ด / อัปแพ / จุติ
