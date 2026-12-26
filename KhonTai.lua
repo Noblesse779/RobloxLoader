@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "4.0"
+local VERSION = "4.1"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -2398,7 +2398,7 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
                 local cap, shop = tonumber(m:GetAttribute("FuelCapacity")) or 0, Mk.near()
                 local can = Fleet_.fleet.range(m)
                 if cap > 0 and gone > 300 and fuel0 - fu > cap * 0.02 then can = math.min(can, gone / (fuel0 - fu) * fu * 0.9) end
-                if shop and flat(root.Position, shop) > 250 and flat(root.Position, to) > 60 and can < flat(root.Position, shop) * 1.3 + 200 then return false, "น้ำมันเหลือแค่พอกลับ" end
+                if shop and flat(root.Position, shop) > 250 and flat(root.Position, to) > 60 and can < flat(root.Position, shop) * Fleet_.fleet.slack() + 200 then return false, "น้ำมันเหลือแค่พอกลับ" end
             end
             if m:GetAttribute("TowedBy") ~= nil then return false, "เรือโดนลากอยู่" end
             local p, v = root.Position, root.AssemblyLinearVelocity
@@ -2479,11 +2479,15 @@ function Boat.drive(id, goal) -- (goal = {to, name, done} ขับไปพิ�
     return a, b
 end
 function Boat.rise(m) -- ลุกจากที่คนขับ ยืนบนเรือ (นั่งขับอยู่เกมไม่ให้ตกปลา)
-    for _ = 1, 3 do
+    for n = 1, 4 do
         local _, h = char(); if not h then return false, "ตัวละครยังไม่เกิด" end
         if not h.SeatPart then break end
-        h.Jump = true -- ปุ่มกระโดด = ลงจากที่นั่งแบบเดียวกับกดเอง
-        local stop = os.clock() + 2.5
+        local root, calm = m.PrimaryPart, os.clock() + 4
+        while root and h.SeatPart and os.clock() < calm and Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude > 4 do task.wait(0.05) end -- เรือยังไหล เกมไม่ให้ลง
+        if n == 1 or n == 3 then h.Jump = true -- ปุ่มกระโดด = ลงจากที่นั่งแบบเดียวกับกดเอง
+        elseif n == 2 then task.spawn(function() pcall(function() G.Remotes.get("VehicleControl"):FireServer("Exit") end) end) -- คำสั่งเดียวกับที่ปุ่มลงส่ง
+        else h.Sit = false end
+        local stop = os.clock() + 3.5 -- เกมรอเรือช้าลงก่อนให้ลงได้ถึง 3 วิ
         while h.SeatPart and os.clock() < stop do task.wait(0.05) end
     end
     task.wait(1.2)
@@ -2850,7 +2854,7 @@ function Cage.dock(m, late) -- อยู่บนเรือ: คุ้มก�
     local sailed = false
     if not near() then
         if not Cage.fuel(m, at) then -- น้ำมันไม่พอแวะ: จอดใกล้ปั๊มอยู่ก็เติมก่อน ไม่งั้นไปขายเลย
-            if not late or not Fleet_.gas.fill(m) or halt() then return 0 end
+            if not late or Fleet_.gas.share(m) > Cfg.fuelAt or not Fleet_.gas.fill(m) or halt() then return 0 end
             m = Hold.mine() or m; if not Cage.fuel(m, at) then return 0 end
         end
         local ok, why = true, nil
@@ -3076,10 +3080,14 @@ function Fleet.range(m) -- ขับต่อได้อีกกี่เม�
     local f, cap = tonumber(m:GetAttribute("Fuel")), tonumber(m:GetAttribute("FuelCapacity"))
     if not f or not cap or cap <= 0 then return math.huge, math.huge end
     local ok, min = pcall(function() return G.Fuel.boatFullMinutes(nil, tonumber(m:GetAttribute("BoatLevel")) or 1) end)
-    local full = math.min((ok and tonumber(min) or 12) * 60 * 55 / 1.15, Fleet.per and Fleet.per * 0.9 or math.huge) -- วัดจากที่ขับจริงแล้วใช้ค่าจริง
+    local full = math.min((ok and tonumber(min) or 12) * 60 * 55 / 1.15 * (Fleet.per and 1 or 0.8), Fleet.per and Fleet.per * 0.9 or math.huge) -- วัดจากที่ขับจริงแล้วใช้ค่าจริง ยังไม่เคยวัดคิดเผื่อไว้ก่อน
     return f / cap * full, full
 end
 function Fleet.target(m) -- เขตที่ได้เงินดีสุดของเรือขั้นนี้ ที่น้ำมันเต็มถังไปกลับไหว
+    local at = Fleet.there
+    if at and at[3] == Cfg.boatTo and flat(m.PrimaryPart.Position, at[2]) < 60 and Boat.can(at[1], m) then return at[1] end -- ตกอยู่ตรงนี้แล้ว ไม่ย้ายกลางคันให้เปลืองน้ำมัน
+    local alt = Fleet.alt
+    if alt then if Gas.share(m) <= alt[2] + 3 and Boat.can(alt[1], m) then return alt[1] end; Fleet.alt = nil end -- น้ำมันไม่พอไปจุดหลัก ใช้จุดใกล้จนกว่าจะเติม
     local _, full = Fleet.range(m); local home = Mk.near()
     full *= 1.3 - Cfg.fuelAt / 100 -- ไปกลับแล้วต้องเหลือสำรอง (2.6 ด้านล่างเผื่อทางอ้อมไว้ 1.3 เท่าแล้ว)
     if Cfg.boatTo ~= "auto" and Boat.can(Cfg.boatTo, m) then
@@ -3177,14 +3185,20 @@ function Gas.yard(m) -- เข้าอู่ กดเติมเต็มถ�
             if num(m, "Fuel", 1) <= 0 then return false, "น้ำมันหมด เรืออยู่นอกลานอู่" end
             if Boat.seat() ~= m then local ok, why = Hold.sit(m); if not ok then return false, why end end
             log("ขับเรือไปเติมน้ำมันที่อู่")
-            local ok, why = Boat.drive(nil, { to = (Gas.zone()), ring = 10, name = "อู่เรือ", push = true, done = function() return Gas.inYard(m, 8) end })
+            local ok, why = Boat.drive(nil, { to = (Gas.zone()), ring = 10, name = "อู่เรือ", push = true })
             if not ok and why == nil then return false, "ขับเองแล้ว" end
             if halt() then return false, "สั่งหยุดแล้ว" end
             if not Gas.inYard(m) then return false, why or "ขับเข้าลานอู่ไม่ได้" end
         end
         local a
-        for _ = 1, 3 do
+        for n = 1, 4 do
             if Boat.seat() ~= m then local ok, why = Hold.sit(m); if not ok then return false, why end end
+            local v = m.PrimaryPart.AssemblyLinearVelocity
+            if num(m, "Fuel", 1) > 0 and (n > 1 or not Gas.inYard(m, 20) or Vector3.new(v.X, 0, v.Z).Magnitude > 4) then -- ต้องจอดนิ่งกลางลาน (ระหว่างทุ่นเหลือง) เกมถึงให้เข้า
+                local ok, why = Boat.drive(nil, { to = (Gas.zone()), ring = n > 1 and 5 or 10, name = "กลางลานอู่เรือ", push = true })
+                if not ok and why == nil then return false, "ขับเองแล้ว" end
+                if halt() then return false, "สั่งหยุดแล้ว" end
+            end
             local stop = os.clock() + 65
             while os.clock() < stop and not halt() do -- เกมให้เข้าอู่ได้ทุก 60 วิ
                 local left = (tonumber(attr("BoatGarageCooldown", 0)) or 0) - workspace:GetServerTimeNow(); if left <= 0 then break end
@@ -3233,6 +3247,7 @@ function Gas.yard(m) -- เข้าอู่ กดเติมเต็มถ�
     end
     return false, "เติมในอู่ไม่ได้: " .. tostring(why)
 end
+Gas.bad = { yard = 0, pump = 0 } -- ที่นี่เพิ่งเติมไม่ได้ (ถึงเวลาไหน)
 function Gas.fill(m) -- เติมน้ำมัน: อู่กับหัวปั๊ม เลือกที่ใกล้ก่อน ไม่ได้ก็ไปอีกที่
     local j = Walk.jump
     local function over(ok, why) return ok or Walk.jump ~= j or why == "ขับเองแล้ว" or why == "เงินไม่พอเติมน้ำมัน" end
@@ -3243,12 +3258,17 @@ function Gas.fill(m) -- เติมน้ำมัน: อู่กับหั
         m = Hold.mine() or m; if Gas.share(m) > 85 then return true end
     end
     local p = m.PrimaryPart.Position; local _, pp = Gas.pump(p)
-    if Gas.inside() or Gas.inYard(m) or not pp or flat(p, (Gas.zone())) < flat(p, pp) then
+    local now, bad = os.clock(), Gas.bad
+    local yard = flat(p, (Gas.zone())) < (pp and flat(p, pp) or math.huge)
+    if now < bad.yard ~= (now < bad.pump) then yard = now < bad.pump end -- ที่เพิ่งเติมไม่ได้ ไปอีกที่ก่อน จะได้ไม่วิ่งไปกลับ
+    if Gas.inside() or Gas.inYard(m) or not pp or yard then
         ok, why = Gas.yard(m); if over(ok, why) then return ok, why end
+        bad.yard = os.clock() + 900
         log("เติมที่อู่ไม่ได้: " .. tostring(why) .. " ไปหัวปั๊มแทน", "bad")
         return Gas.pour(Hold.mine() or m)
     end
     ok, why = Gas.pour(m); if over(ok, why) then return ok, why end
+    bad.pump = os.clock() + 900
     log("เติมที่หัวปั๊มไม่ได้: " .. tostring(why) .. " ไปอู่แทน", "bad")
     return Gas.yard(Hold.mine() or m)
 end
@@ -3324,12 +3344,40 @@ function Gas.pour(m) -- ขับไปจอดข้างปั๊ม หย�
     log("เติมน้ำมันแล้ว " .. math.floor(num(m, "Fuel", 0) / full * 100) .. "% (฿" .. comma(math.max(spent - money(), 0)) .. ")", "ok")
     return up, no
 end
-function Fleet.enough(m, dist) -- น้ำมันพอไหม ไม่พอไปเติม: true = ไปต่อได้ (กลับมาแล้วต้องยังเหลือ Cfg.fuelAt %)
+function Fleet.slack() return Fleet.per and 1.1 or 1.3 end -- เผื่อทางอ้อม (วัดจากที่ขับจริงแล้ว ทางอ้อมรวมอยู่ในตัว)
+function Fleet.reach(m, dist, out) -- น้ำมันที่มีไปกลับไหวไหม และไปถึง (out) แล้วยังเหลือเกินเกณฑ์เติม ไม่งั้นถึงปุ๊บต้องกลับทันที
     local have, full = Fleet.range(m)
-    if have >= math.min(math.max(dist, dist / 1.3 + full * Cfg.fuelAt / 100), full * 0.9) then return true end -- dist เผื่อทางอ้อมมา 1.3 เท่าแล้ว
+    return have >= math.min(math.max(dist + full * 0.05, out and out + full * (Cfg.fuelAt + 1) / 100 or 0), full * 0.9)
+end
+function Fleet.trip(p, to) -- ระยะไปจุดนั้นแล้วกลับร้าน
+    local k = Fleet.slack()
+    return (flat(p, to) + flat(to, (Mk.near()))) * k, flat(p, to) * k -- ขากลับแวะกระชังไหวไหม Cage.dock เช็กเอง
+end
+function Fleet.nearer(m, not_) -- จุดเงินดีสุดที่น้ำมันตอนนี้ไปกลับไหว
+    local p = m.PrimaryPart.Position
+    local _, lv = Rod.best(); lv = math.clamp(lv, 1, 5)
+    local id, top = nil, 0
+    for k, v in Boat.RATE do
+        if k ~= not_ and v[lv] > top and Boat.can(k, m) then
+            local to = Boat.spot(k, p); if to and Fleet.reach(m, Fleet.trip(p, to)) then id, top = k, v[lv] end
+        end
+    end
+    return id
+end
+function Fleet.enough(m, dist, out) -- น้ำมันพอไหม ไม่พอไปเติม: true = ไปต่อได้
+    if Fleet.reach(m, dist, out) then return true end
+    local _, full = Fleet.range(m)
     local ok, why = true, nil
-    if not (Gas.poor and money() < Gas.poor) then ok, why = Gas.fill(m) end
-    if not ok then return false, why end
+    if os.clock() < (Gas.lowOff or 0) then return false, "เพิ่งเติมน้ำมันไม่สำเร็จ" end
+    local j = Walk.jump
+    if not (Gas.poor and money() < Gas.poor) then
+        log("น้ำมัน " .. math.floor(Gas.share(m)) .. "% ไม่พอไปกลับจุดตกปลา เติมก่อน")
+        ok, why = Gas.fill(m)
+    end
+    if not ok then
+        if Walk.jump == j and why ~= "ขับเองแล้ว" then Gas.lowOff = os.clock() + 30 end
+        return false, why
+    end
     if Fleet.range(m) >= math.min(dist + full * 0.1, full * 0.9) then return true end -- เติมได้แค่ตามเงินที่มี: ดูซ้ำว่าไปกลับไหวจริง
     Gas.poor = money() + 150
     return false, "เงินไม่พอเติมน้ำมันให้ไปกลับไหว ตกแถวนี้หาเงินก่อน"
@@ -3338,7 +3386,7 @@ function Gas.low(m) -- ถึงเวลาไปเติมหรือยั
     local f, cap = tonumber(m:GetAttribute("Fuel")), tonumber(m:GetAttribute("FuelCapacity"))
     if not f or not cap or cap <= 0 or os.clock() < math.max(Gas.off, Gas.lowOff or 0) then return false end
     local gap = flat(m.PrimaryPart.Position, (Mk.near()))
-    if gap > 250 and Fleet.range(m) < gap * 1.3 + 300 then return true end
+    if gap > 250 and Fleet.range(m) < gap * Fleet.slack() + 300 then return true end
     return f / cap * 100 <= Cfg.fuelAt and not (Gas.poor and money() < Gas.poor and gap <= 250)
 end
 function Gas.top(m) -- น้ำมันเหลือน้อย: หมดแล้วเรียกลุงก่อน ขายปลาเอาเงิน แล้วเติม
@@ -3422,9 +3470,17 @@ function Fleet.step()
     end
     if Fleet.swap(m) then return 0.3 end
     local to = Boat.spot(id, p)
-    local a = Cage.ok() and Home.anchor() -- เผื่อแวะกระชังขากลับ
-    local need = to and (flat(p, to) + flat(to, (Mk.near()))) * 1.3 + (a and flat(a.Position, (Mk.near())) * 2.6 or 0) or 0
-    local ok, why = Fleet.enough(m, need)
+    local need, out = 0, nil
+    if to then need, out = Fleet.trip(p, to) end
+    if not Fleet.reach(m, need, out) then -- น้ำมันยังไม่ถึงเกณฑ์เติม แต่จุดนี้ไกลไป: ใช้จุดที่ไปกลับไหวก่อน ไม่ต้องวิ่งไปเติม
+        local k = Fleet.nearer(m, id)
+        if k then
+            Fleet.alt = { k, Gas.share(m) }
+            log("น้ำมัน " .. math.floor(Gas.share(m)) .. "% ไป" .. Boat.NAME[id] .. "กลับไม่ไหว ไป" .. Boat.NAME[k] .. "ก่อน")
+            return 0.1
+        end
+    end
+    local ok, why = Fleet.enough(m, need, out)
     if Walk.jump ~= j then return 0.3 end
     if not ok and why ~= "ขับเองแล้ว" then
         local have, full = Fleet.range(m)
@@ -3448,7 +3504,7 @@ function Fleet.step()
         return Fleet.fail(why)
     end
     log("ถึง" .. Boat.NAME[id] .. "แล้ว", "ok")
-    Fleet.there, Fleet.fresh, Fleet.told, Fleet.bad = { id, m.PrimaryPart.Position }, true, nil, 0
+    Fleet.there, Fleet.fresh, Fleet.told, Fleet.bad = { id, m.PrimaryPart.Position, Cfg.boatTo }, true, nil, 0
     return 0.1
 end
 
