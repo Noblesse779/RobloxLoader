@@ -4,7 +4,7 @@
     ทำงานเบื้องหลังทั้งหมด ไม่ยุ่งกับเมาส์/คีย์บอร์ด ไม่เปิดมินิเกมสู้ปลาบนจอ
     ปุ่มซ่อน/โชว์หน้าต่าง: RightShift (มือถือกดปุ่มกลมบนจอ)
 ]]
-local VERSION = "2.6"
+local VERSION = "2.7"
 local PLACE = 129481103505596
 
 local Players = game:GetService("Players")
@@ -67,6 +67,7 @@ do
     G.Orchard = maybe("Config", "Orchard"); G.Claim = maybe("OrchardClaim")
     G.Trunk = maybe("CoconutTrunk"); G.Climb = maybe("Config", "CoconutClimb"); G.Crab = maybe("Config", "CrabTrap"); G.Garden = maybe("Config", "Garden")
     G.Escape = maybe("Config", "JailEscape"); G.Tutor = maybe("Config", "Tutorial")
+    G.FM = maybe("FishMath"); G.Rim = maybe("CageRim"); G.Plots = maybe("Config", "Plots")
     G.Zones = maybe("Config", "Zones"); G.Shapes = maybe("SeaZoneShapes"); G.Board = maybe("Config", "BoatBoard"); G.Fuel = maybe("Config", "Fuel")
     if G.Orchard and G.Orchard.applyChisel then pcall(G.Orchard.applyChisel) end
 end
@@ -111,6 +112,7 @@ local Cfg = {
     dailyOn = false, -- เคยเปิด daily ให้คนที่มีค่าเก่าแล้ว (ทำครั้งเดียว ปิดเองทีหลังได้)
     travel = "warp", enter = false, tutor = false, trap = false, garden = false, bail = false, flee = false, fleeAt = 35,
     steal = false, coco = false, pick = false, -- สามอันนี้เสี่ยงติดคุก
+    cage = true, -- ถังเต็ม: เอาตัวที่คุ้มไปขุนในกระชังก่อนขาย
     boat = true, boatTo = "auto", -- ขึ้นนั่งขับเรือแล้วขับไปจุดตกปลาเอง
     durian = true, sator = true, palm = true, -- ผลไม้ที่จะเก็บตอนเปิดขโมยสวน
 }
@@ -122,7 +124,8 @@ end)
 local function save() pcall(function() if writefile then writefile(FILE, Http:JSONEncode(Cfg)) end end) end
 if not Cfg.dailyOn then Cfg.dailyOn, Cfg.daily = true, true; save() end
 if not Cfg.sellOn then Cfg.sellOn, Cfg.sell = true, true; save() end
-local Brain = { away = nil, rod = nil, grab = false } -- rod = เบ็ดที่ผู้เล่นถือตกอยู่, grab = เบ็ดหลุดมือเพราะเกม/สคริปต์ ต้องหยิบคืน (ผู้เล่นเก็บเอง = ไม่หยิบ)
+local Brain = { away = nil, rod = nil, grab = Cfg.fish } -- rod = เบ็ดที่ผู้เล่นถือตกอยู่, grab = เบ็ดหลุดมือเพราะเกม/สคริปต์ ต้องหยิบคืน (ผู้เล่นเก็บเอง = ไม่หยิบ)
+on(LP.CharacterAdded, function() if Cfg.fish then Brain.grab = true end end) -- เกิดใหม่: หยิบเบ็ดตกต่อ
 local St = { t0 = os.clock(), caught = 0, lost = 0, sold = 0, earned = 0 }
 
 ---------------------------------------------------------------- เดินทาง: วาร์ป หรือ เดิน (เลือกได้)
@@ -392,7 +395,18 @@ function Spot.aim(from, rod, look, arc) -- arc = เบี่ยงจากท�
                 if not G.Cast.pathBlocked(from + Vector3.new(0, 1.5, 0), dir, land, ignore) then
                     local okb, sure = true, true
                     if G.CastBoat then okb, sure = pcall(G.CastBoat.sure, LP, land) end
-                    if not okb or sure then return dir, power, land end
+                    if not okb or sure then
+                        local zone = Spot.zone and Spot.zone(land.X, land.Z)
+                        for _, p in { 0.1, 0.25, 0.4, 0.6, 0.8 } do -- ง้างสั้นสุดที่ยังลงน้ำเขตเดียวกัน ปลาเหมือนเดิมแต่โยนไวขึ้น
+                            if p >= power then break end
+                            local to = from + dir * (lv.cast.min + (lv.cast.max - lv.cast.min) * p)
+                            local wy = G.Water.getHeight(to.X, to.Z)
+                            local top = workspace:Raycast(Vector3.new(to.X, wy + 60, to.Z), Vector3.new(0, -120, 0), rp)
+                            local close = Vector3.new(to.X, wy, to.Z)
+                            if not (top and top.Position.Y > wy + clear) and not G.Cast.pathBlocked(from + Vector3.new(0, 1.5, 0), dir, close, ignore) and (not Spot.zone or Spot.zone(to.X, to.Z) == zone) then return dir, p, close end
+                        end
+                        return dir, power, land
+                    end
                     deep = true
                 end
             end
@@ -402,7 +416,7 @@ function Spot.aim(from, rod, look, arc) -- arc = เบี่ยงจากท�
 end
 
 ---------------------------------------------------------------- ตกปลา
-local F = { cast = nil, bite = nil, over = nil, params = nil, last = 0 }
+local F = { cast = nil, bite = nil, over = nil, params = nil, last = 0, fish = nil, slow = 0 }
 on(G.Remotes.get("FishingEvent").OnClientEvent, function(kind, d)
     d = type(d) == "table" and d or {}
     if kind == "Bite" then F.bite = d.castId
@@ -412,6 +426,7 @@ on(G.Remotes.get("FishingEvent").OnClientEvent, function(kind, d)
         if d.castId == F.cast and F.params and F.params.sur == nil and type(d.to) == "number" then F.params.sur = { to = d.to } end
     elseif kind == "Caught" and type(d.fish) == "table" then
         local s = G.Fish.Species[d.fish.species]
+        F.fish = d.fish
         St.caught += 1
         local name = s and words(s.nameKey) or tostring(d.fish.species)
         log("ได้ " .. name .. " " .. tostring(d.fish.weightKg or "?") .. " กก.", "ok")
@@ -420,19 +435,51 @@ on(G.Remotes.get("FishingEvent").OnClientEvent, function(kind, d)
         end
     end
 end)
-function F.hold(sim) -- คนคุมคันเบ็ด: เล็งกลางแถบให้ทับปลา โดยเผื่อแรงเฉื่อยของแถบ
-    local center = sim.zonePos + sim.zs / 2 + sim.zoneVel * 0.2
-    return center < sim.shown
+function F.road(params) -- ปลาว่ายทางเดิมไม่ว่าเราคุมแถบยังไง จึงเดินตัวจำลองล่วงหน้าไปดูทางได้
+    local p = table.clone(params); if type(p.sur) == "table" then p.sur = table.clone(p.sur) end
+    local s, road = G.Sim.new(p), {}
+    return function(i) -- ก้าวที่ i: ตำแหน่งปลา, ความกว้างแถบ, ได้/เสียต่อวินาที
+        while #road <= i do
+            G.Sim.step(s, false); s.progress, s.broken = 0.5, false
+            table.insert(road, { p.v2 and s.shown or s.fishPos, s.zs, p.gainPerSec * (s.mood == "tired" and 1.8 or 1), p.lossPerSec * (s.mood == "burst" and 1.3 or 1) })
+        end
+        return road[i + 1]
+    end
+end
+local TRY, AHEAD = { 1, 4, 8, 16 }, { 0, 6, 12 }
+function F.hold(sim, road) -- ลองกด/ปล่อยหลายแบบล่วงหน้า 40 ก้าว (0.7 วิ) แล้วเลือกแบบที่แถบทับปลานานสุด
+    local dt, acc, damp = G.Sim.STEP, G.Sim.ACCEL or 2.6, G.Sim.DAMPING or 0.92
+    local best, pick = -math.huge, false
+    for side = 1, 2 do
+        for _, k in TRY do
+            for _, off in AHEAD do
+                local z, v, sum = sim.zonePos, sim.zoneVel, 0
+                for i = 0, 39 do
+                    local r = road(sim.steps + i)
+                    local w, h = r[2], side == 1
+                    if i >= k then h = z + w / 2 + v * 0.2 < road(sim.steps + i + off)[1] end
+                    v = (v + (h and acc or -acc) * dt) * damp; z += v * dt
+                    if z < 0 then z, v = 0, 0 elseif z > 1 - w then z, v = 1 - w, 0 end
+                    local gap = math.abs(r[1] - z - w / 2)
+                    sum += (gap <= w / 2 and r[3] or -r[4]) - gap * 0.02
+                end
+                if sum > best then best, pick = sum, side == 1 end
+            end
+        end
+    end
+    return pick
 end
 function F.fight(id, params) -- เล่นมินิเกมด้วยตัวจำลองของเกมเอง ตามเวลาจริง ไม่เปิดหน้าจอมินิเกม
     F.params = params
     local sim, trace, hold = G.Sim.new(params), {}, false
     local max, bank, result = G.Sim.maxSteps(params), 0, nil
+    local road, turned = F.road(params), false
     while X.alive and result == nil and not F.over do
         bank += math.min(Run.Heartbeat:Wait(), G.Sim.MAX_FRAME)
         while bank >= G.Sim.STEP and result == nil do
             bank -= G.Sim.STEP
-            local h = F.hold(sim)
+            if not turned and type(params.sur) == "table" and params.sur.step then turned, road = true, F.road(params) end -- ปลาพุ่งกะทันหัน: คิดทางใหม่
+            local h = F.hold(sim, road)
             if h ~= hold and #trace < G.Sim.MAX_TOGGLES then hold = h; table.insert(trace, sim.steps) end
             G.Sim.step(sim, hold)
             if sim.broken then result = false
@@ -462,7 +509,7 @@ function F.once(rod) -- โยน 1 ครั้ง คืน true ถ้าไ�
     if not seat then r.CFrame = CFrame.lookAt(r.Position, r.Position + dir) end
     say("กำลังโยนเบ็ด")
     G.Remotes.get("FishCharge"):FireServer(true)
-    task.wait(power * (tonumber(G.Fishing.CHARGE_TIME) or 1.2))
+    task.wait(power * (tonumber(G.Fishing.CHARGE_TIME) or 1.2) + 0.05)
     local a = ask("CastLine", power, dir)
     F.last = os.clock()
     local id = a.ok and type(a.args) == "table" and a.args.castId
@@ -726,8 +773,10 @@ function Home.anchor()
         if a and a:GetAttribute("OwnerUserId") == LP.UserId then return a, p end
     end
 end
+local function lend() if Cfg.fish and Rod.inHand() then Brain.grab = true end end -- สคริปต์เก็บเบ็ดเองเพื่อไปทำงานอื่น: เสร็จแล้วหยิบคืน
 local function hold(test) -- หยิบของในกระเป๋ามาถือ
     local c, h = char(); if not c then return nil end
+    lend()
     for _, box in { c, LP:FindFirstChild("Backpack") } do
         for _, t in box:GetChildren() do
             if t:IsA("Tool") and test(t) then
@@ -737,10 +786,213 @@ local function hold(test) -- หยิบของในกระเป๋าม
         end
     end
 end
-local function empty() local _, h = char(); if h then h:UnequipTools(); task.wait(0.2) end end
+local function empty() local _, h = char(); if h then lend(); h:UnequipTools(); task.wait(0.2) end end
 local function named(n) return function(t) return t.Name == n end end
 local function fail(k, sec, why) Up.wait[k] = os.clock() + sec; if why then log(why, "bad") end return true end
 local function ready(k) return (Up.wait[k] or 0) <= os.clock() end
+
+---------------------------------------------------------------- กระชัง: ขุนตัวที่คุ้มให้อ้วนก่อนขาย
+-- ปลาอ้วนเต็มที่ขายได้แพงขึ้นตามขั้นแพ แต่ช่องมีจำกัด จึงใส่เฉพาะตัวที่ได้กำไรต่อเวลาที่กินช่องสูงสุด ที่เหลือขายสด
+local Cage = { hist = {}, seen = {}, off = 0, bad = 0, home = nil }
+local BIG = 30 -- หนักกว่านี้ลงถัง/ลังไม่ได้ ต้องอุ้มทีละตัว
+local function again(...) -- เกมบอกว่ากดเร็วไป ลองใหม่
+    local r
+    for _ = 1, 5 do r = ask(...); if r.key ~= "TOO_FAST" then break end; task.wait(0.4) end
+    return r
+end
+local function till(sec, fn) local stop = os.clock() + sec; while not fn() and os.clock() < stop do task.wait(0.05) end; return fn() end
+function Cage.gain(f, st) -- กำไรจากการขุน, วินาทีที่ใช้ (nil = ขุนไม่ได้)
+    local sp = G.Fish.Species[f.species]
+    if not sp or sp.illegal or sp.noCage or f.illegal or f.noCage then return nil end
+    local now, peak = tonumber(f.price), tonumber(f.peak)
+    local up = now and peak and peak - now or G.FM.catchPrice(f) * ((tonumber(st.peak) or 1) - 1)
+    if up <= 0 then return nil end
+    return up, G.FM.growSeconds(f, st.growScale)
+end
+function Cage.look() -- กระชังทั้งหมดตอนนี้
+    local st = ask("GetState").data
+    if type(st) ~= "table" or type(st.cages) ~= "table" or #st.cages == 0 then return nil end
+    local v = { st = st, fish = {}, slots = 0, free = 0, ready = {}, big = {} }
+    for i, c in st.cages do
+        local n = tonumber(c.slots) or 10
+        local all = {}
+        for _, f in type(c.fish) == "table" and c.fish or {} do
+            table.insert(all, f)
+            local sp = G.Fish.Species[f.species]
+            if f.id and not f.loaded and not f.keepBreed and sp and not sp.illegal and G.FM.isReady(f, tonumber(st.clock) or 0, st.growScale) then -- กดหัวใจเก็บไว้ = ไม่แตะ
+                table.insert((tonumber(f.weightKg) or 0) > BIG and v.big or v.ready, { f = f, i = i })
+            end
+        end
+        v.fish[i] = all; v.slots += n; v.free += math.max(n - #all, 0)
+    end
+    return v
+end
+function Cage.room(v, f) -- กระชังแรกที่ใส่ตัวนี้ได้
+    for i, c in v.st.cages do if G.FM.canPlace(v.fish[i], f, { slots = tonumber(c.slots) or 10, depth = c.depth }) then return i end end
+end
+function Cage.note(id, up, sec) -- จำปลาที่ตกได้ไว้คิดว่าตัวแบบไหนคุ้มช่อง
+    if Cage.seen[id] then return end
+    Cage.seen[id] = true
+    table.insert(Cage.hist, { t = os.clock(), s = up / sec, g = sec })
+    if #Cage.hist > 80 then table.remove(Cage.hist, 1) end
+end
+function Cage.bar(slots) -- กำไรต่อวินาทีขั้นต่ำที่ควรได้ช่อง
+    local h = Cage.hist
+    if #h < 14 then return 0 end
+    local room, used, list = slots * math.max(os.clock() - (Cage.from or h[1].t), 60), 0, table.clone(h)
+    if #h >= 80 then room = slots * math.max(os.clock() - h[1].t, 60) end
+    table.sort(list, function(a, b) return a.s > b.s end)
+    for _, x in list do used += x.g; if used > room then return x.s end end
+    return 0
+end
+function Cage.spot(i) -- ที่ยืนริมกระชังที่ i
+    local a, plot = Home.anchor()
+    if not a and Cage.home then Walk.load(Cage.home); till(4, function() a, plot = Home.anchor(); return a ~= nil end) end
+    if not a then return nil, "ไม่เจอแพของเรา" end
+    Cage.home = a.Position
+    local _, _, r = char(); if not r then return nil, "ตัวละครยังไม่เกิด" end
+    if flat(r.Position, a.Position) > 150 then Walk.load(a.Position) end
+    local raft, at = nil, nil
+    till(5, function() raft = plot:FindFirstChild(G.Plots and G.Plots.RAFT_INSTANCE_NAME or "Raft"); return raft ~= nil end)
+    local marks = G.RaftMarkers and G.RaftMarkers.list(raft, G.RaftMarkers.CAGE) or {}
+    at = marks[i] or #marks == 0 and G.Plots and G.Plots.CAGE_CENTER_LOCAL or nil
+    if not at then return nil, "ไม่เจอกระชังที่ " .. i end
+    local half, best, bd = G.Rim.half(raft), nil, math.huge
+    for _, o in { Vector3.new(half.x + 2, 0, 0), Vector3.new(-half.x - 2, 0, 0), Vector3.new(0, 0, half.z + 2), Vector3.new(0, 0, -half.z - 2) } do
+        local p = a.CFrame * Vector3.new(at.X + o.X, (G.Rim.DECK_Y or 0.5) + 3, at.Z + o.Z)
+        local g = rayDown(p, 2, 8)
+        if g and math.abs(g.Y - p.Y) < 4 and flat(p, r.Position) < bd then best, bd = g, flat(p, r.Position) end
+    end
+    if not best then return nil, "ไม่เจอที่ยืนริมกระชัง" end
+    return best
+end
+function Cage.stand(i)
+    if Cage.at == i then return true end
+    local p, why = Cage.spot(i); if not p then return false, why end
+    local _, _, r = char()
+    if r and flat(r.Position, p) > 1.5 then
+        local ok, e = Walk.warp(p, 2, true); if not ok then return false, e end
+    end
+    Cage.at = i
+    return true
+end
+function Cage.fail(why) -- ทำไม่ได้ 2 รอบติด: พักกระชังไว้ ขายสดไปก่อน
+    Cage.bad += 1
+    log("ใส่กระชังไม่ได้: " .. tostring(why) .. (Cage.bad >= 2 and " พัก 10 นาที ขายสดไปก่อน" or ""), "bad")
+    if Cage.bad >= 2 then Cage.bad = 0; Cage.off = os.clock() + 600 end
+    return false
+end
+function Cage.put(v, pick, all) -- ย้ายจากถังลงกระชัง คืนจำนวนที่ลงได้
+    local n, why = 0, nil
+    local first = pick[1] and pick[1].i
+    if all then for _, x in pick do if x.i ~= first then all = false end end end
+    if all and #pick > 1 then -- ลงกระชังเดียวกันหมดทั้งถัง: เททีเดียว
+        local ok, e = Cage.stand(first); if not ok then return 0, e end
+        if hold(function(t) return t:GetAttribute("FishBucketItem") == true or t.Name == "Fish bucket" end) and till(1.2, function() return attr("BucketPourTarget", "") == "cage" .. first end) then
+            local had = tonumber(attr("BucketCount", 0)) or 0
+            if again("FishBucket", "Pour").ok then till(2, function() return (tonumber(attr("BucketCount", 0)) or 0) < had end); empty(); return had - (tonumber(attr("BucketCount", 0)) or 0) end
+        end
+        empty()
+    end
+    for _, x in pick do
+        if Walk.jump ~= v.j then return n, "สั่งหยุดแล้ว" end
+        local ok, e = Cage.stand(x.i); if not ok then return n, e end
+        say("เอาปลาลงกระชัง " .. (n + 1) .. "/" .. #pick)
+        local r = again("FishBucket", "TakeOut", x.f.id)
+        if r.ok and till(1.5, held) then
+            r = again("PlaceHeldFish", x.i)
+            if r.ok then n += 1; till(1.5, function() return not held() end) else why = words(r.key, r.args); again("FishBucket", "Put"); if n == 0 then return 0, why end end
+        else why = words(r.key, r.args); if n == 0 then return 0, why end end
+    end
+    return n, why
+end
+function Cage.take(v) -- เอาตัวที่อ้วนแล้วออกมาเตรียมขาย คืนจำนวน
+    if #v.ready > 0 then
+        local ok, e = Cage.stand(v.ready[1].i); if not ok then return 0, e end
+        say("ยกปลาอ้วนใส่ลัง"); empty()
+        local r = (Cage.nocrate or 0) < 2 and again("LoadBike") or { ok = false, key = "LOAD_BIKE_FAR" } -- เกมยกทุกตัวที่อ้วนแล้วใส่ลังให้ในครั้งเดียว
+        if r.ok and till(2, function() return attr("Carrying") == "FishCrate" end) then return type(r.args) == "table" and tonumber(r.args.count) or #v.ready end
+        Cage.nocrate = (Cage.nocrate or 0) + 1
+        if Sell.full() then -- ถังเต็มอยู่ หยิบใส่ไม่ได้: ขายถังก่อนแล้วกลับมาหยิบ
+            local sold, no = Sell.trip(); if not sold then return 0, no end
+            Cage.at = nil
+            if Walk.jump ~= v.j then return 0, "สั่งหยุดแล้ว" end
+        end
+        local n = 0 -- ยกลังไม่ได้ (เช่นไม่มีมอไซค์): หยิบทีละตัวใส่ถังแทน
+        for _, x in v.ready do
+            if Sell.full() or Walk.jump ~= v.j then break end
+            if not Cage.stand(x.i) then break end
+            r = again("TakeOutFish", x.f.id)
+            if not (r.ok and till(1.5, held)) then break end
+            n += 1
+            if not again("FishBucket", "Put").ok then break end
+            till(1, function() return not held() end)
+        end
+        if n > 0 then return n end
+        if #v.big == 0 then return 0, words(r.key, r.args) end
+    end
+    local x = v.big[1]
+    if x and Cage.stand(x.i) then empty(); if again("TakeOutFish", x.f.id).ok and till(1.5, held) then return 1 end end
+    return 0, "หยิบปลาอ้วนออกไม่ได้"
+end
+function Cage.on() return Cfg.cage and Cfg.sell and G.FM ~= nil and G.Rim ~= nil and Walk.warping() and os.clock() > Cage.off end
+function Cage.round(force) -- true = จัดการแล้ว ไม่ต้องไปขายสด; false = ให้ขายตามปกติ
+    if not force and not Cage.on() then return false end
+    Cage.from = Cage.from or os.clock() - 300
+    local v = Cage.look(); if not v then return false, "เกมไม่บอกข้อมูลกระชัง" end
+    v.j = Walk.jump; Cage.at = nil
+    local pick, sum, items = {}, 0, {}
+    if not force then
+        local d = ask("FishBucket", "List").data
+        items = type(d) == "table" and type(d.items) == "table" and d.items or {}
+        local c = {}
+        for _, f in items do local up, sec = nil, nil; if f.id then up, sec = Cage.gain(f, v.st) end; if up then Cage.note(f.id, up, sec); table.insert(c, { f = f, up = up, s = up / sec }) end end
+        table.sort(c, function(a, b) return a.s > b.s end)
+        local bar, free = Cage.bar(v.slots), v.free
+        for _, x in c do
+            if x.s >= bar or free > v.slots / 2 then
+                x.i = Cage.room(v, x.f)
+                if x.i then table.insert(v.fish[x.i], x.f); table.insert(pick, x); sum += x.up; free -= 1 end
+            end
+        end
+        table.sort(pick, function(a, b) if a.i == b.i then return a.s > b.s end return a.i < b.i end)
+        if sum < 30 then pick = {} end -- น้อยไป ไม่คุ้มเวลาวิ่งไปแพ
+        if #pick == 0 and #v.ready < 5 and #v.big == 0 then return false end
+    elseif #v.ready + #v.big == 0 then return false, "ยังไม่มีตัวที่อ้วนเต็มที่" end
+    Mk.leave(); say("ไปกระชัง"); empty()
+    local n, why = 0, nil
+    if #pick > 0 then
+        n, why = Cage.put(v, pick, #pick == #items)
+        if n > 0 then log("ขุนปลาในกระชัง " .. n .. " ตัว", "ok") end
+    end
+    local got = 0
+    if Walk.jump == v.j and not held() and (force or #v.ready >= 5 or #v.big > 0 or Sell.full() and #v.ready > 0) then
+        local e; got, e = Cage.take(v); why = why or e
+        if got > 0 then log("เอาปลาอ้วนไปขาย " .. got .. " ตัว", "ok") end
+    end
+    if Walk.jump ~= v.j then return false, "สั่งหยุดแล้ว" end
+    if n + got == 0 then return Cage.fail(why) end
+    Cage.bad = 0
+    if got > 0 or held() or Sell.full() then return Sell.trip() end
+    return true
+end
+function Cage.lift() -- ตัวใหญ่ในมือที่ลงถังไม่ได้: คุ้มก็เอาลงกระชังเลย
+    if not Cage.on() then return false end
+    local v = Cage.look(); local f = v and type(v.st.held) == "table" and v.st.held
+    if not f or not f.id or type(v.st.held2) == "table" then return false end
+    local up, sec = Cage.gain(f, v.st); if not up then return false end
+    Cage.from = Cage.from or os.clock() - 300
+    Cage.note(f.id, up, sec)
+    local i = Cage.room(v, f)
+    if not i or up < 30 or up / sec < Cage.bar(v.slots) then return false end
+    Mk.leave(); say("เอาตัวใหญ่ไปลงกระชัง"); Cage.at = nil
+    local ok, why = Cage.stand(i); if not ok then return Cage.fail(why) end
+    local r = again("PlaceHeldFish", i)
+    if not r.ok then return Cage.fail(words(r.key, r.args)) end
+    till(1.5, function() return not held() end); Cage.bad = 0
+    log("ขุนตัวใหญ่ " .. tostring(f.weightKg or "?") .. " กก. ในกระชัง", "ok")
+    return true
+end
 
 ---------------------------------------------------------------- หนีเมื่อตำรวจ/หมา/เจ้าของสวนเข้าใกล้
 local Flee = { n = 0, at = -9, busy = false, near = nil, hp = nil }
@@ -1390,6 +1642,11 @@ function Boat.inside(id, x, z, m) -- อยู่ในเขต id ลึกเ
     local cx, cz, r = Boat.circle(id)
     return cx ~= nil and math.sqrt((x - cx) ^ 2 + (z - cz) ^ 2) < r - m
 end
+function Spot.zone(x, z) -- ลายเซ็นของเขต ใช้เทียบว่าสองจุดได้ปลาชุดเดียวกันไหม
+    local t = {}
+    for _, id in G.Fishing.ZONE_ORDER or {} do table.insert(t, Boat.inside(id, x, z, 0) and "1" or "0") end
+    return table.concat(t)
+end
 function Boat.at(id, x, z, m) -- เหมือน inside แต่คิดเขตที่ทับกันด้วย
     if id == "OpenSea" then
         for _, o in { "RaftHole", "Mangrove", "RockIsland", "KohTapu", "DeepSea" } do if Boat.inside(o, x, z, -m) then return false end end
@@ -1708,12 +1965,15 @@ function Brain.step()
             Sell.fail(why)
         end
         if held() and not Sell.full() and ask("FishBucket", "Put").ok then return 0.6 end
+        if held() and not Sell.full() and Cage.lift() then return 0.5 end
         if held() and Cfg.sell then local ok, why = Sell.trip(); if not ok then Sell.fail(why) return 3 end; return 0.5 end
         if held() then say("ถือปลาอยู่ในมือ ขายหรือเก็บก่อนถึงจะตกต่อได้") return 2 end
     end
     if Sell.full() then
         if not Cfg.sell then if fishing then say("ถังเต็ม เปิดขายปลาก่อนถึงจะตกต่อได้") return 3 end
         else
+            local j = Walk.jump
+            if Cage.round() or Walk.jump ~= j then return 0.3 end -- กดหยุด/หนีกลางทาง: อย่าไปขายต่อ
             local ok, why = Sell.trip()
             if not ok then Sell.fail(why) return 3 end
             return 0.5
@@ -1747,7 +2007,7 @@ function Brain.step()
         if deck then ok, why = Deck.back(deck) else ok, why = Walk.go(back, 3, "กลับไปที่ตกปลาเดิม") end
         if not ok then log("กลับที่เดิมไม่ได้: " .. tostring(why), "bad") end
     end
-    local rod = Rod.inHand() or Brain.grab and Rod.hold(Brain.rod)
+    local rod = Rod.inHand() or Brain.grab and not Boat.seat() and Rod.hold(Brain.rod)
     if rod then Brain.rod, Brain.grab = rod, false end
     if not rod and Boat.seat() then say("ขับเรืออยู่ ลุกจากที่คนขับแล้วถือเบ็ดถึงจะตกได้") return 0.5 end
     if not rod then say("ถือเบ็ดไว้ แล้วจะโยนให้เอง") return 0.2 end
@@ -1756,7 +2016,14 @@ function Brain.step()
     local ok, why, key, kept = F.once(rod)
     if ok then
         local stop = os.clock() + 1.6 -- เกมเก็บปลาเข้าถังเองหลังโชว์ในมือราว 1 วิ
-        while held() and os.clock() < stop do task.wait(0.05) end
+        while held() and os.clock() < stop do
+            local f = F.fish; F.fish = nil
+            local s = f and G.Fish.Species[f.species]
+            if s and not s.illegal and (tonumber(f.weightKg) or 99) <= 30 and F.slow < 3 and not Sell.full() then -- เก็บเข้าถังเองเลย ไม่ต้องรอ 1 วิ
+                if ask("FishBucket", "Put").ok then F.slow = 0 else F.slow += 1 end
+            end
+            task.wait()
+        end
         if kept and not Rod.inHand() then Brain.grab = true end
         return 0
     end
@@ -1837,7 +2104,7 @@ do
         local t = corner(mk("Frame", { Position = UDim2.fromOffset(w - 46, 11), Size = UDim2.fromOffset(34, 18), BorderSizePixel = 0 }, f), 9)
         local k = corner(mk("Frame", { Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Th.text, BorderSizePixel = 0 }, t), 7)
         table.insert(paint, function() local v = Cfg[key]; t.BackgroundColor3 = v and Th.on or Th.bg; k.Position = UDim2.fromOffset(v and 18 or 2, 2) end)
-        on(f.Activated, function() Cfg[key] = not Cfg[key]; save() end)
+        on(f.Activated, function() Cfg[key] = not Cfg[key]; if key == "fish" then Brain.grab = Cfg.fish end; save() end)
     end
     local function head(t) txt(L, t, 12, y, FW, 18, 12, Th.on, Bd); y += 21 end
     local function wide(k, n, h) toggle(8, FW, k, n, h); y += 44 end
@@ -1867,8 +2134,10 @@ do
     for i = 1, 20 do rows[i] = txt(L, "", 12, y, FW - 8, 17, 11, Th.dim); y += 18 end
     ------------------------------------------------ 2
     tab("ตกปลา")
-    head("ยืนริมน้ำตรงไหนก็ได้ แล้วถือเบ็ด"); wide("fish", "ตกปลา", "ถือเบ็ดแล้วโยน+สู้ปลาให้เอง วนไปเรื่อย ๆ เก็บเบ็ดเพื่อหยุด")
+    head("ยืนริมน้ำตรงไหนก็ได้ แล้วเปิด"); wide("fish", "ตกปลา", "เปิดปุ๊บหยิบเบ็ดแล้วโยน+สู้ปลาให้เอง เก็บเบ็ดเพื่อพัก")
     wide("sell", "ขายปลาเอง", "ถังเต็มจะไปขายแล้วกลับมาที่เดิม หรือยืนหน้าป้าก็ขายให้เลย")
+    wide("cage", "ขุนตัวที่คุ้มในกระชังก่อนขาย", "ถังเต็มจะเลือกตัวที่คุ้มไปขุน อ้วนแล้วเอาไปขายให้ (ใช้คู่กับขายปลาเอง)")
+    acts(job("ขายปลาอ้วนในกระชังตอนนี้", function() return Cage.round(true) end))
     head("สั่งทำทันที"); acts(job("ขายปลาตอนนี้", Sell.trip), goto_("ไปหาป้าขายปลา", market, 10))
     head("เรือ"); wide("boat", "ขึ้นเรือแล้วขับไปจุดตกปลาเอง", "นั่งที่คนขับแล้วไปเลย กดขับเองเมื่อไหร่ก็ยกเลิก")
     pick(function()
